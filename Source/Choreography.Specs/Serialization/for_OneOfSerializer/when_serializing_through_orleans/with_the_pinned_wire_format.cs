@@ -111,6 +111,24 @@ public class with_the_pinned_wire_format : given.a_configured_orleans_serializer
             Convert.ToHexString(_serializer.SerializeToArray(create())).ShouldEqual(expectedHex);
         });
 
+    [Fact]
+    public void should_read_the_legacy_bytes_as_the_same_type_case_and_payload() =>
+        Assert.All(_wireCases.Keys, name =>
+        {
+            var (create, hex) = _wireCases[name];
+            var expected = create();
+            var actual = _serializer.Deserialize<object>(Convert.FromHexString(hex));
+            (actual.GetType(), ReadCase(actual)).ShouldEqual((expected.GetType(), ReadCase(expected)));
+        });
+
+    static (int Index, object? Value) ReadCase(object value)
+    {
+        var (index, payload) = value is IMonadValue monad
+            ? (monad.CaseIndex, monad.Value)
+            : (((IOneOf)value).Index, ((IOneOf)value).Value);
+        return (index, payload is Exception exception ? (exception.GetType(), exception.Message) : payload);
+    }
+
     static Exception Fault() => new InvalidOperationException("fault");
 
     public class TextOrNumber(OneOf<string, int> input) : OneOfBase<string, int>(input);

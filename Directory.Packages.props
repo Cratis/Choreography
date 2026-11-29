@@ -45,7 +45,7 @@
     <PackageVersion Include="Cratis.Arc.MongoDB" Version="24.6.0" />
     <PackageVersion Include="Cratis.Chronicle" Version="19.187.0" />
     <PackageVersion Include="Cratis.Chronicle.XUnit.Integration" Version="19.187.0" />
-    <PackageVersion Include="Cratis.Fundamentals" Version="7.34.4" />
+    <PackageVersion Include="Cratis.Fundamentals" Version="7.35.0" />
     <PackageVersion Include="Cratis.Metrics.Roslyn" Version="7.34.4" />
     <PackageVersion Include="Cratis.Specifications.XUnit.v3" Version="5.3.0" />
     <!-- Serialization & primitives -->
