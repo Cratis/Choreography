@@ -124,13 +124,43 @@ public class OneOfSerializer : IGeneralizedCodec, IGeneralizedCopier, ITypeFilte
 
     static object ReconstructMonad(Type type, int index, object? payload)
     {
-        if (IsSyntheticEmptyCase(type, index))
-        {
-            // The wire always carries OneOf.None; the installed Fundamentals supplies its local empty case type.
-            payload = Activator.CreateInstance(MonadTypes.GetCaseTypes(type)[index]);
-        }
+        var caseType = MonadTypes.GetCaseTypes(type)[index];
+
+        // The wire always carries OneOf.None for a synthetic empty case; the installed Fundamentals supplies its local empty case type.
+        payload = IsSyntheticEmptyCase(type, index) ? Activator.CreateInstance(caseType) : ConvertToCaseType(payload, caseType);
 
         return MonadTypes.Create(type, index, payload);
+    }
+
+    /// <summary>
+    /// Converts a decoded payload to the case type the way reflection binding does for the OneOf path.
+    /// </summary>
+    /// <remarks>
+    /// The untyped object codec decodes an enum without a generated codec as its underlying integral value.
+    /// The OneOf path accepted that through reflection binding; the monad factory checks the type strictly.
+    /// </remarks>
+    /// <param name="payload">The decoded payload.</param>
+    /// <param name="caseType">The type of the active case.</param>
+    /// <returns>The payload as an instance of the case type, or the payload unchanged when no conversion applies.</returns>
+    static object? ConvertToCaseType(object? payload, Type caseType)
+    {
+        if (payload is null || caseType.IsInstanceOfType(payload))
+        {
+            return payload;
+        }
+
+        var targetType = Nullable.GetUnderlyingType(caseType) ?? caseType;
+        if (targetType.IsEnum && payload.GetType().IsPrimitive)
+        {
+            return Enum.ToObject(targetType, payload);
+        }
+
+        if (targetType.IsPrimitive && (payload.GetType().IsPrimitive || payload.GetType().IsEnum))
+        {
+            return Convert.ChangeType(payload, targetType, System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        return payload;
     }
 
     static bool IsSyntheticEmptyCase(Type type, int index)
