@@ -9,6 +9,7 @@ namespace Cratis.Choreography.Serialization.for_OneOfSerializer.given;
 
 public class a_configured_orleans_serializer : Specification
 {
+    protected ServiceProvider _provider;
     protected Serializer _serializer;
 
     void Establish()
@@ -17,9 +18,11 @@ public class a_configured_orleans_serializer : Specification
         var services = new ServiceCollection();
         services.AddSingleton(options);
         services.AddCratisChoreographySerializers();
-        var provider = services.BuildServiceProvider();
-        _serializer = provider.GetRequiredService<Serializer>();
+        _provider = services.BuildServiceProvider();
+        _serializer = _provider.GetRequiredService<Serializer>();
     }
+
+    void Destroy() => _provider.Dispose();
 
     protected T RoundTrip<T>(T value) => _serializer.Deserialize<T>(_serializer.SerializeToArray(value)!)!;
 }

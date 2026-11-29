@@ -4,7 +4,7 @@ description: The Orleans codecs Choreography registers for Cratis types, how the
 ---
 
 Orleans generates codecs for types it knows at compile time. Cratis types cross grain boundaries without one: concepts
-(`ConceptAs<T>`), OneOf values, expando objects and LINQ iterators. If the silo cannot encode them, a grain call that works on
+(`ConceptAs<T>`), monads, OneOf values, expando objects and LINQ iterators. If the silo cannot encode them, a grain call that works on
 one silo fails the moment it crosses to another. `AddCratisChoreography` registers the missing codecs for you; this page
 explains what they own, so you can tell when a type of yours needs its own.
 
@@ -16,7 +16,7 @@ explains what they own, so you can tell when a type of yours needs its own.
 | Serializer | Owns |
 | --- | --- |
 | `ConceptSerializer` | Every `ConceptAs<T>` that crosses a grain boundary, such as job ids and names. It writes the concept type, then the underlying primitive value. |
-| `OneOfSerializer` | `OneOf<T0, T1, ...>` values and `OneOfBase` derivatives such as `Result<,>`. It writes the concrete type, the active case index and the active value. |
+| `OneOfSerializer` | Cratis monads (`Result`, `Option`, and `Catch`), `OneOf<T0, T1, ...>` values, and `OneOfBase` derivatives. It writes the concrete type, the active case index and the active value. |
 | `ExpandoObjectSerializer` | `ExpandoObject` payloads, copied through the dictionary copier. |
 | `LinqCollectionCopier` | Deep copies of the internal types LINQ and collection expressions produce, which Orleans cannot copy. It materializes them to an array. |
 | `CratisJsonSerializer` | Everything else that is Cratis-owned and has no generated codec, carried as System.Text.Json. |
@@ -40,9 +40,10 @@ shared only among the members of one interface. Put state that must be shared in
 ## What the JSON fallback owns
 
 `CratisJsonSerializer` claims a type when it lives in a namespace that starts with `Cratis`, is in `OneOf.Types`, or is a
-`JsonObject`. It never claims abstract or framework types, interfaces or `OneOfBase` derivatives; the OneOf serializer owns the
-last. Because the test is the namespace, a type of yours in a `Cratis.*` namespace goes through JSON without any attribute, and a
-type in any other namespace needs a generated Orleans codec (`[GenerateSerializer]`) or a serializer you register.
+`JsonObject`. It never claims abstract or framework types, interfaces, Cratis monads, or `OneOfBase` derivatives. The OneOf
+serializer owns the monads and `OneOfBase` derivatives. Otherwise, a type of yours in a `Cratis.*` namespace goes through
+JSON without any attribute. A type in any other namespace needs a generated Orleans codec (`[GenerateSerializer]`) or a
+serializer you register.
 
 The fallback is a codec of its own, not a claim on Orleans' shared `JsonCodec`. The shared codec keeps one set of
 `JsonSerializerOptions`, and every `AddJsonSerializer` call overwrites it. A host registering a JSON serializer for its own
@@ -54,8 +55,11 @@ polymorphic `JobState.Request` through `JobStateConverter`, which resolves the c
 The wire format matches Orleans' own JSON codec: the concrete type, then the JSON payload, so the runtime type round-trips
 between silos. A deep copy inside one silo is the same serialize and deserialize pair.
 
-When a OneOf type cannot be rebuilt on read, the serializer throws `CannotReconstructOneOf`. The type must be a `OneOf<...>` or
-expose a constructor that takes the underlying `OneOf<...>` value.
+Cratis monads keep the same wire format across versions: their built-in empty cases travel as `OneOf.Types.None`,
+while payload cases use the payload's own codec. A `None` supplied as a type argument is an ordinary payload.
+
+For non-monads, the type must be a `OneOf<...>` or expose a constructor that takes the underlying `OneOf<...>` value.
+If a `OneOfBase` derivative lacks that constructor, the serializer throws `CannotReconstructOneOf`.
 
 ## Typed grain keys
 

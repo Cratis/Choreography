@@ -7,6 +7,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Cratis.Choreography.Jobs;
 using Cratis.Json;
+using Cratis.Monads;
 using Orleans.Serialization;
 using Orleans.Serialization.Buffers;
 using Orleans.Serialization.Buffers.Adaptors;
@@ -212,7 +213,7 @@ public class CratisJsonSerializer : IGeneralizedCodec, IGeneralizedCopier, IType
     /// <summary>
     /// Whether a type belongs to the set this serializer owns: the Cratis namespaces, the OneOf marker
     /// types Cratis payloads embed, and <see cref="JsonObject"/> - the same set that used to be claimed
-    /// on the shared codec. <c language="csharp">OneOfBase</c> derivatives are excluded; <see cref="OneOfSerializer"/> owns
+    /// on the shared codec. Cratis monads and <c language="csharp">OneOfBase</c> derivatives are excluded; <see cref="OneOfSerializer"/> owns
     /// those, and abstract types and interfaces carry no payload of their own - the runtime type is what
     /// gets serialized.
     /// </summary>
@@ -230,7 +231,7 @@ public class CratisJsonSerializer : IGeneralizedCodec, IGeneralizedCopier, IType
             return false;
         }
 
-        if (IsOneOfDerivative(type))
+        if (MonadTypes.IsMonad(type) || IsOneOfDerivative(type))
         {
             return false;
         }
