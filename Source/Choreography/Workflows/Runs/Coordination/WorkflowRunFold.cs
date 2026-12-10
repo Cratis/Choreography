@@ -1,6 +1,7 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
+using Cratis.Choreography.Workflows.Adapters;
 using Cratis.Choreography.Workflows.Contracts;
 using Cratis.Choreography.Workflows.Graphs;
 
@@ -77,7 +78,8 @@ public static class WorkflowRunFold
             case WorkflowNodeOutcomeAmbiguous ambiguous:
                 Ended(state, ambiguous.Execution, NodeExecutionStatus.ReconciliationRequired, ambiguous.Reason);
                 break;
-            case WorkflowNodeReconciled:
+            case WorkflowNodeReconciled reconciled:
+                state.Reconciliations[reconciled.Execution] = new(reconciled.Attempt, reconciled.Actor, DecisionRequestId.None);
                 Reconciled(state);
                 break;
             case WorkflowNodesUnreachable unreachable:
@@ -109,6 +111,7 @@ public static class WorkflowRunFold
                 break;
             case WorkflowWaitResolved resolved when state.OpenWaits.Remove(resolved.Wait, out var wait):
                 Succeeded(state, wait.Execution, resolved.Outlet, resolved.Payload);
+                state.DecidedWaits[resolved.Wait] = new(DecisionRequestId.None, resolved.Actor, WorkflowNodeOutcomeStatus.Succeeded, resolved.Outlet, resolved.Payload);
                 break;
             case WorkflowWaitCancelled cancelled when state.OpenWaits.Remove(cancelled.Wait, out var wait):
                 state.ExecutionFor(wait.Execution).Status = NodeExecutionStatus.Cancelled;
@@ -124,6 +127,23 @@ public static class WorkflowRunFold
                 break;
             case WorkflowRunCancelled:
                 Cancelled(state);
+                break;
+            default:
+                ApplyDecisionRequest(state, @event);
+                break;
+        }
+    }
+
+    static void ApplyDecisionRequest(WorkflowRunState state, object @event)
+    {
+        switch (@event)
+        {
+            case WorkflowWaitResolvedByRequest resolved when state.DecidedWaits.TryGetValue(resolved.Wait, out var decision):
+                state.DecidedWaits[resolved.Wait] = decision with { Request = resolved.Request };
+                break;
+            case WorkflowNodeReconciledByRequest reconciled when state.Reconciliations.TryGetValue(reconciled.Execution, out var reconciliation)
+                && reconciliation.Attempt == reconciled.Attempt:
+                state.Reconciliations[reconciled.Execution] = reconciliation with { Request = reconciled.Request };
                 break;
         }
     }

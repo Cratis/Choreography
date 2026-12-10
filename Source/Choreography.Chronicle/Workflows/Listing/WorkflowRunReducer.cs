@@ -97,6 +97,13 @@ public class WorkflowRunReducer : IReducerFor<WorkflowRun>
     /// <returns>The updated model.</returns>
     public WorkflowRun? On(WorkflowWaitResolved @event, WorkflowRun? current, EventContext context) => Close(current, @event.Wait, NodeExecutionStatus.Succeeded, context);
 
+    /// <summary>Tracks wait resolution request activity.</summary>
+    /// <param name="event">The event.</param>
+    /// <param name="current">The model.</param>
+    /// <param name="context">The context.</param>
+    /// <returns>The updated model.</returns>
+    public WorkflowRun? On(WorkflowWaitResolvedByRequest @event, WorkflowRun? current, EventContext context) => Touch(current, context);
+
     /// <summary>Tracks a cancelled wait.</summary>
     /// <param name="event">The event.</param>
     /// <param name="current">The model.</param>
@@ -204,6 +211,13 @@ public class WorkflowRunReducer : IReducerFor<WorkflowRun>
     /// <returns>The updated model.</returns>
     public WorkflowRun? On(WorkflowNodeReconciled @event, WorkflowRun? current, EventContext context) =>
         current is null ? null : Touch(current with { CompletedAt = null, Status = WorkflowRunStatus.Running }, context);
+
+    /// <summary>Tracks reconciliation request activity.</summary>
+    /// <param name="event">The event.</param>
+    /// <param name="current">The model.</param>
+    /// <param name="context">The context.</param>
+    /// <returns>The updated model.</returns>
+    public WorkflowRun? On(WorkflowNodeReconciledByRequest @event, WorkflowRun? current, EventContext context) => Touch(current, context);
 
     static WorkflowRun? Track(WorkflowRun? current, NodeExecutionKey execution, NodeExecutionStatus status, EventContext context, WorkflowJobReference? job = null)
     {

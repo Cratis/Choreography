@@ -26,7 +26,7 @@ public interface IWorkflowCompletions
     /// The waits are found in the <see cref="Listing.OpenWorkflowWait"/> read model, which can lag the run: an answer that arrives
     /// before the suspension is visible there completes nothing and is not remembered, so the caller retries until it completes
     /// one or the invocation is over. A caller that holds the run and the execution of the invocation skips the lookup and calls
-    /// <see cref="Cratis.Choreography.Workflows.Runs.IWorkflowRun.ResolveWait"/> with
+    /// <see cref="Cratis.Choreography.Workflows.Runs.IWorkflowRun.ResolveWait(WorkflowWaitId, OutletName, WorkflowData, WorkflowActor)"/> with
     /// <see cref="Cratis.Choreography.Workflows.Runs.Coordination.WaitHandling.WaitIdFor"/>. A wait that was completed or has expired is not completed again.
     /// </remarks>
     Task<int> Complete(WorkflowScope scope, WorkflowCompletionKey key, OutletName outlet, WorkflowData payload, WorkflowActor actor);

@@ -15,6 +15,8 @@ public class a_journal : IWorkflowRunJournal
 
     public bool ConflictOnFirstAppend { get; set; }
 
+    public IReadOnlyList<object> CompetingFacts { get; set; } = [];
+
     public Func<WorkflowJournalPosition, WorkflowJournalAppendResult>? RejectAppend { get; set; }
 
     public Task<WorkflowRunJournalSnapshot> Load(WorkflowRunKey key)
@@ -25,6 +27,13 @@ public class a_journal : IWorkflowRunJournal
 
     public Task<WorkflowJournalAppendResult> Append(WorkflowRunKey key, WorkflowJournalPosition expectedTail, IReadOnlyList<object> facts)
     {
+        // A competing append lands after the caller decided from the old tail.
+        if (CompetingFacts.Count > 0)
+        {
+            Facts.AddRange(CompetingFacts.Select(fact => new WorkflowRecordedFact(fact, DateTimeOffset.UtcNow)));
+            CompetingFacts = [];
+        }
+
         Appends++;
         if (RejectAppend is { } reject)
         {

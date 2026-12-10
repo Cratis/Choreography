@@ -79,7 +79,20 @@ public static class WaitHandling
     /// <param name="payload">What came with the resolution.</param>
     /// <param name="actor">The <see cref="WorkflowActor"/> who resolved it.</param>
     /// <returns>True if the wait was open and the outlet is one it can be resolved through.</returns>
-    public static bool Resolve(CoordinatorWork work, WorkflowWaitId wait, OutletName outlet, WorkflowData payload, WorkflowActor actor)
+    public static bool Resolve(CoordinatorWork work, WorkflowWaitId wait, OutletName outlet, WorkflowData payload, WorkflowActor actor) =>
+        Resolve(work, wait, outlet, payload, actor, DecisionRequestId.None);
+
+    /// <summary>
+    /// Resolves an open wait and records the winning request id when supplied.
+    /// </summary>
+    /// <param name="work">The <see cref="CoordinatorWork"/>.</param>
+    /// <param name="wait">The <see cref="WorkflowWaitId"/>.</param>
+    /// <param name="outlet">The <see cref="OutletName"/> to leave through.</param>
+    /// <param name="payload">What came with the resolution.</param>
+    /// <param name="actor">The <see cref="WorkflowActor"/> who resolved it.</param>
+    /// <param name="request">The id of the request.</param>
+    /// <returns>True if the resolution was recorded.</returns>
+    public static bool Resolve(CoordinatorWork work, WorkflowWaitId wait, OutletName outlet, WorkflowData payload, WorkflowActor actor, DecisionRequestId request)
     {
         if (!work.State.OpenWaits.TryGetValue(wait, out var open) || !CanBeResolved(work.State, open, outlet, payload))
         {
@@ -87,6 +100,11 @@ public static class WaitHandling
         }
 
         work.Record(new WorkflowWaitResolved(wait, outlet, payload, actor));
+        if (request != DecisionRequestId.None)
+        {
+            work.Record(new WorkflowWaitResolvedByRequest(wait, request));
+        }
+
         return true;
     }
 

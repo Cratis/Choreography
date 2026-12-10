@@ -139,5 +139,5 @@ The journal records the types in `WorkflowRunFacts.Types`, named by their bare t
 `WorkflowNodeScheduled`, `WorkflowNodeOperationCompleted`, `WorkflowNodeSucceeded`, `WorkflowNodeSkipped`,
 `WorkflowNodeAttemptFailed`, `WorkflowNodeFailed`, `WorkflowNodeOutcomeAmbiguous`, `WorkflowNodesUnreachable`,
 `WorkflowBranchesFannedOut`, `WorkflowBranchesJoined`, `WorkflowWaitOpened`, `WorkflowWaitResolved`, `WorkflowWaitCancelled`,
-`WorkflowRunSucceeded`, `WorkflowRunFailed`, `WorkflowRunCancelled`, `WorkflowRunNeedsReconciliation`, `WorkflowNodeInputPinned` and
-`WorkflowJobStopped`.
+`WorkflowRunSucceeded`, `WorkflowRunFailed`, `WorkflowRunCancelled`, `WorkflowRunNeedsReconciliation`, `WorkflowNodeInputPinned`,
+`WorkflowJobStopped`, `WorkflowNodeReconciled`, `WorkflowWaitResolvedByRequest` and `WorkflowNodeReconciledByRequest`.

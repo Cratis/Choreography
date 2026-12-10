@@ -60,6 +60,8 @@ public static class WorkflowFactSamples
         new WorkflowRunNeedsReconciliation(),
         new WorkflowNodeInputPinned(_execution, "{\"input\":1}"),
         new WorkflowJobStopped("job-1"),
-        new WorkflowNodeReconciled(_execution, 2, "operator")
+        new WorkflowNodeReconciled(_execution, 2, "operator"),
+        new WorkflowWaitResolvedByRequest("wait-1", "request-1"),
+        new WorkflowNodeReconciledByRequest(_execution, 2, "request-1")
     ];
 }

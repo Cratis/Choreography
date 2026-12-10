@@ -26,6 +26,11 @@ public record CoordinatorDecision(
     public bool IsEmpty => !Events.Any() && !ToStop.Any();
 
     /// <summary>
+    /// Gets the receipt for a wait resolution or reconciliation, if requested of the coordinator.
+    /// </summary>
+    public DecisionReceipt? Receipt { get; init; }
+
+    /// <summary>
     /// Gets the wave job the items run in.
     /// </summary>
     /// <param name="run">The <see cref="WorkflowRunId"/>.</param>

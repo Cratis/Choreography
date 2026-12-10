@@ -118,11 +118,19 @@ public class WorkflowRunGrain(
 
     /// <inheritdoc/>
     public Task ResolveWait(WorkflowWaitId wait, OutletName outlet, WorkflowData payload, WorkflowActor actor) =>
-        Execute(state => WorkflowCoordinator.ResolveWait(_key, state, wait, outlet, payload, actor, Now));
+        ResolveWait(wait, outlet, payload, actor, DecisionRequestId.None);
+
+    /// <inheritdoc/>
+    public async Task<DecisionReceipt> ResolveWait(WorkflowWaitId wait, OutletName outlet, WorkflowData payload, WorkflowActor actor, DecisionRequestId request) =>
+        (await Execute(state => WorkflowCoordinator.ResolveWait(_key, state, wait, outlet, payload, actor, request, Now))).Receipt!;
 
     /// <inheritdoc/>
     public Task Reconcile(NodeExecutionKey execution, WorkflowNodeOutcome outcome, WorkflowActor actor) =>
-        Execute(state => WorkflowCoordinator.Reconcile(_key, state, execution, outcome, actor, Now));
+        Reconcile(execution, outcome, actor, DecisionRequestId.None);
+
+    /// <inheritdoc/>
+    public async Task<DecisionReceipt> Reconcile(NodeExecutionKey execution, WorkflowNodeOutcome outcome, WorkflowActor actor, DecisionRequestId request) =>
+        (await Execute(state => WorkflowCoordinator.Reconcile(_key, state, execution, outcome, actor, request, Now))).Receipt!;
 
     /// <inheritdoc/>
     public Task ExpireDueWaits(DateTimeOffset now) =>
@@ -186,7 +194,7 @@ public class WorkflowRunGrain(
         _lastActivity = snapshot.Facts.Count > 0 ? snapshot.Facts[^1].Occurred : DateTimeOffset.MinValue;
     }
 
-    async Task Execute(Func<WorkflowRunState, CoordinatorDecision> decide, bool deliverStops = true)
+    async Task<CoordinatorDecision> Execute(Func<WorkflowRunState, CoordinatorDecision> decide, bool deliverStops = true)
     {
         for (var attempt = 1; ; attempt++)
         {
@@ -199,7 +207,7 @@ public class WorkflowRunGrain(
                 }
 
                 await Settle();
-                return;
+                return decision;
             }
 
             if (decision.Events.Any())
@@ -224,7 +232,7 @@ public class WorkflowRunGrain(
             }
 
             await Settle();
-            return;
+            return decision;
         }
     }
 

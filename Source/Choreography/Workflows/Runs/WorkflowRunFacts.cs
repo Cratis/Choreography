@@ -38,7 +38,9 @@ public static class WorkflowRunFacts
         typeof(WorkflowRunNeedsReconciliation),
         typeof(WorkflowNodeInputPinned),
         typeof(WorkflowJobStopped),
-        typeof(WorkflowNodeReconciled)
+        typeof(WorkflowNodeReconciled),
+        typeof(WorkflowWaitResolvedByRequest),
+        typeof(WorkflowNodeReconciledByRequest)
     ];
 
     static readonly Dictionary<string, Type> _byName = Types.ToDictionary(NameOf);

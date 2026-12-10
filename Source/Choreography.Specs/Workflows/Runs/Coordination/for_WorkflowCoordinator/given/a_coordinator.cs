@@ -22,6 +22,8 @@ public class a_coordinator : Specification
     protected CoordinatorDecision Decision = null!;
     protected List<object> History = [];
 
+    protected DecisionReceipt Receipt => Decision.Receipt!;
+
     protected static WorkflowNode Trigger(string id = "trigger") =>
         new(id, WorkflowNodeKind.Trigger, new("workflows.trigger.manual", 1), WorkflowNodeConfiguration.Empty, [WellKnownOutlets.Next], WorkflowNodePolicy.Default);
 
@@ -78,12 +80,18 @@ public class a_coordinator : Specification
     protected void ResolveWaitOf(NodeExecutionKey execution, string outlet, string payload = "{}") =>
         Apply(WorkflowCoordinator.ResolveWait(Run, State, WaitHandling.WaitIdFor(Run.Run, execution), outlet, payload, "someone", Now));
 
+    protected void ResolveWaitOf(NodeExecutionKey execution, string outlet, DecisionRequestId request, string payload = "{}", string actor = "someone") =>
+        Apply(WorkflowCoordinator.ResolveWait(Run, State, WaitHandling.WaitIdFor(Run.Run, execution), outlet, payload, actor, request, Now));
+
     protected void ExpireWaitsAt(DateTimeOffset at) => Apply(WorkflowCoordinator.ExpireDueWaits(Run, State, at));
 
     protected void StartRetriesAt(DateTimeOffset at) => Apply(WorkflowCoordinator.StartDueRetries(Run, State, at));
 
     protected void Reconcile(NodeExecutionKey execution, WorkflowNodeOutcome outcome) =>
         Apply(WorkflowCoordinator.Reconcile(Run, State, execution, outcome, "operator", Now));
+
+    protected void Reconcile(NodeExecutionKey execution, WorkflowNodeOutcome outcome, DecisionRequestId request, string actor = "operator") =>
+        Apply(WorkflowCoordinator.Reconcile(Run, State, execution, outcome, actor, request, Now));
 
     protected void Cancel() => Apply(WorkflowCoordinator.Cancel(Run, State, "called off", Now));
 

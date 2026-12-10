@@ -35,6 +35,12 @@ public class WorkflowRunState(WorkflowRunId run)
     /// <summary>Gets the open waits.</summary>
     public IDictionary<WorkflowWaitId, WorkflowOpenWait> OpenWaits { get; private init; } = new Dictionary<WorkflowWaitId, WorkflowOpenWait>();
 
+    /// <summary>Gets resolutions recorded for waits.</summary>
+    public IDictionary<WorkflowWaitId, RecordedDecision> DecidedWaits { get; private init; } = new Dictionary<WorkflowWaitId, RecordedDecision>();
+
+    /// <summary>Gets decisions recorded for ambiguous node executions.</summary>
+    public IDictionary<NodeExecutionKey, WorkflowReconciliation> Reconciliations { get; private init; } = new Dictionary<NodeExecutionKey, WorkflowReconciliation>();
+
     /// <summary>Gets the immutable inputs of logical executions.</summary>
     public IDictionary<NodeExecutionKey, WorkflowData> Inputs { get; private init; } = new Dictionary<NodeExecutionKey, WorkflowData>();
 
@@ -130,6 +136,8 @@ public class WorkflowRunState(WorkflowRunId run)
         FanOuts = new Dictionary<NodeExecutionKey, WorkflowFanOut>(FanOuts),
         Branches = new Dictionary<WorkflowBranchKey, WorkflowBranchOrigin>(Branches),
         OpenWaits = new Dictionary<WorkflowWaitId, WorkflowOpenWait>(OpenWaits),
+        DecidedWaits = new Dictionary<WorkflowWaitId, RecordedDecision>(DecidedWaits),
+        Reconciliations = new Dictionary<NodeExecutionKey, WorkflowReconciliation>(Reconciliations),
         Operations = new Dictionary<(NodeExecutionKey Execution, WorkflowAttempt Attempt, WorkflowOperationName Operation), WorkflowData>(Operations),
         Inputs = new Dictionary<NodeExecutionKey, WorkflowData>(Inputs),
         PendingJobStops = new HashSet<WorkflowJobReference>(PendingJobStops),
