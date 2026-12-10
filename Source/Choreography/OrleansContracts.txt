@@ -129,6 +129,10 @@ interface [GrainInterfaceType("Cratis.Choreography.Workflows.Runs.IWorkflowRun")
   7F378E64: Tend(System.DateTimeOffset) -> Task
   0440185D: TryStartInvocation(Cratis.Choreography.Workflows.Runs.NodeExecutionKey, Cratis.Choreography.Workflows.Runs.WorkflowAttempt) -> Task<bool>
 
+interface [GrainInterfaceType("Cratis.Choreography.Workflows.Runs.IWorkflowRunReceipts")] Cratis.Choreography.Workflows.Runs.IWorkflowRunReceipts [Version(0)]
+  E92C545B: Reconcile(Cratis.Choreography.Workflows.Runs.NodeExecutionKey, Cratis.Choreography.Workflows.Adapters.WorkflowNodeOutcome, Cratis.Choreography.Workflows.WorkflowActor, Cratis.Choreography.Workflows.Runs.DecisionRequestId) -> Task<Cratis.Choreography.Workflows.Runs.DecisionReceipt>
+  6CD67E08: ResolveWait(Cratis.Choreography.Workflows.Waits.WorkflowWaitId, Cratis.Choreography.Workflows.Graphs.OutletName, Cratis.Choreography.Workflows.Contracts.WorkflowData, Cratis.Choreography.Workflows.WorkflowActor, Cratis.Choreography.Workflows.Runs.DecisionRequestId) -> Task<Cratis.Choreography.Workflows.Runs.DecisionReceipt>
+
 # Cratis.Choreography.Workflows.Runs.WorkflowRunGrain
 class [GrainType("cratis-orleans-workflow-run")] Cratis.Choreography.Workflows.Runs.WorkflowRunGrain
 

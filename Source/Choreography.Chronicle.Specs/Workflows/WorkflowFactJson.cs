@@ -31,6 +31,8 @@ public static class WorkflowFactJson
         ["WorkflowRunNeedsReconciliation"] = "{}",
         ["WorkflowNodeInputPinned"] = """{"execution":{"node":"publish","branch":"each//2:one","visit":2},"input":"{\u0022input\u0022:1}"}""",
         ["WorkflowJobStopped"] = """{"job":"job-1"}""",
-        ["WorkflowNodeReconciled"] = """{"execution":{"node":"publish","branch":"each//2:one","visit":2},"attempt":2,"actor":"operator"}"""
+        ["WorkflowNodeReconciled"] = """{"execution":{"node":"publish","branch":"each//2:one","visit":2},"attempt":2,"actor":"operator"}""",
+        ["WorkflowWaitResolvedByRequest"] = """{"wait":"wait-1","request":"request-1"}""",
+        ["WorkflowNodeReconciledByRequest"] = """{"execution":{"node":"publish","branch":"each//2:one","visit":2},"attempt":2,"request":"request-1"}"""
     };
 }

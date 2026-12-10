@@ -79,7 +79,19 @@ public static class OutcomeRecording
     /// must leave through an outlet the node declares with bounded JSON output. The run's nodes recorded as unreachable because of the stop become
     /// reachable again, and the chosen outcome is routed like any other.
     /// </remarks>
-    public static bool Reconcile(CoordinatorWork work, NodeExecutionKey execution, WorkflowNodeOutcome outcome, WorkflowActor actor)
+    public static bool Reconcile(CoordinatorWork work, NodeExecutionKey execution, WorkflowNodeOutcome outcome, WorkflowActor actor) =>
+        Reconcile(work, execution, outcome, actor, DecisionRequestId.None);
+
+    /// <summary>
+    /// Records the outcome a person chose for an ambiguous execution and the winning request id when supplied.
+    /// </summary>
+    /// <param name="work">The <see cref="CoordinatorWork"/>.</param>
+    /// <param name="execution">The <see cref="NodeExecutionKey"/>.</param>
+    /// <param name="outcome">The chosen <see cref="WorkflowNodeOutcome"/> - succeeded, skipped or failed.</param>
+    /// <param name="actor">The <see cref="WorkflowActor"/> who chose it.</param>
+    /// <param name="request">The id of the request.</param>
+    /// <returns>True if the reconciliation was recorded.</returns>
+    public static bool Reconcile(CoordinatorWork work, NodeExecutionKey execution, WorkflowNodeOutcome outcome, WorkflowActor actor, DecisionRequestId request)
     {
         var state = work.State;
         if (!TryFindReconcilable(state, execution, out var attempt, out var node))
@@ -94,6 +106,11 @@ public static class OutcomeRecording
         }
 
         work.Record(new WorkflowNodeReconciled(execution, attempt, actor));
+        if (request != DecisionRequestId.None)
+        {
+            work.Record(new WorkflowNodeReconciledByRequest(execution, attempt, request));
+        }
+
         work.Record(chosen);
         return true;
     }

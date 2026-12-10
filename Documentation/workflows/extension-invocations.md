@@ -61,7 +61,8 @@ It returns how many waits it completed. Two things to know:
   completed or has expired is not completed again, so repeating the call is safe.
 
 A completion must leave through an outlet the node declares and carry JSON within `WorkflowData.MaxBytes`; anything else is
-ignored, and the wait stays open.
+ignored, and the wait stays open. To find out whose resolution was recorded, use `IWorkflowRunReceipts.ResolveWait`
+(see [Knowing whose decision was recorded](#knowing-whose-decision-was-recorded)).
 
 ## Limit concurrent calls per capability
 
@@ -122,9 +123,30 @@ Reconciliation records nothing, and is safe to repeat, when:
 - the execution is inside a `for-each` branch. Reconciling branch executions is not supported, because the join has already
   gathered the branch.
 
+## Knowing whose decision was recorded
+
+Get `IWorkflowRunReceipts` from the grain factory with the same `WorkflowRunKey` text you use for `IWorkflowRun`. On that
+interface, `ResolveWait(waitId, outlet, payload, actor, request)` and `Reconcile(execution, outcome, actor, request)` take a
+`DecisionRequestId` and return a `DecisionReceipt`:
+
+| Outcome | What happened |
+| --- | --- |
+| `Accepted` | This request's decision was recorded, now or on an earlier attempt with the same id. |
+| `AlreadyDecided` | The same decision was recorded, but not under this request id. |
+| `Conflict` | A different decision was recorded, even if the caller reused its original request id. |
+| `Refused` | The request could not be accepted and no decision was recorded for that wait or execution. |
+
+A wait resolution matches when its outlet and payload match. A reconciliation matches when its outcome status matches and, for
+success, its outlet and output also match. The actor and reason do not affect the comparison.
+
+For a particular wait or execution, retry the winning id with the same choice to get the same receipt, even after a restart.
+The receipt includes the recorded winner except on `Refused`. If the winning decision was recorded without an id (including
+when a wait expires), the winner's `Request` is `DecisionRequestId.None`. Passing `None` does not record an extra fact.
+
 ## Rolling upgrades
 
-`IWorkflowRun.Reconcile` is a new grain method, so `IWorkflowRun` is at `[Version(1)]`; see
-[Mixed-release clusters](../upgrading/mixed-release-clusters.md). Do not call it until every silo of the cluster runs a release
-that has it. `WorkflowNodeOutcomeStatus.Suspended` and `WaitKind.Completion` are new enum values that a silo of an earlier release
-does not know, so hold back performers that suspend until the whole cluster has upgraded.
+`IWorkflowRunReceipts` is a new grain interface; `IWorkflowRun` remains at `[Version(1)]`. Do not call the new interface
+until every silo runs a release that supports it: an earlier silo cannot read `WorkflowWaitResolvedByRequest` or
+`WorkflowNodeReconciledByRequest` in a run's journal. See [Mixed-release clusters](../upgrading/mixed-release-clusters.md).
+When upgrading from a release without reconciliation or suspension support, also hold back reconciliation calls and performers
+that suspend until the whole cluster supports them.

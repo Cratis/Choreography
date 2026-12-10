@@ -96,7 +96,27 @@ public static class WorkflowCoordinator
     /// <param name="now">The time.</param>
     /// <returns>The <see cref="CoordinatorDecision"/>.</returns>
     public static CoordinatorDecision ResolveWait(WorkflowRunKey run, WorkflowRunState state, WorkflowWaitId wait, OutletName outlet, WorkflowData payload, WorkflowActor actor, DateTimeOffset now) =>
-        Decide(new(run, state, now), work => WaitHandling.Resolve(work, wait, outlet, payload, actor));
+        ResolveWait(run, state, wait, outlet, payload, actor, DecisionRequestId.None, now);
+
+    /// <summary>
+    /// Resolves an open wait and returns a receipt for the decision.
+    /// </summary>
+    /// <param name="run">The <see cref="WorkflowRunKey"/>.</param>
+    /// <param name="state">The <see cref="WorkflowRunState"/>.</param>
+    /// <param name="wait">The <see cref="WorkflowWaitId"/>.</param>
+    /// <param name="outlet">The <see cref="OutletName"/>.</param>
+    /// <param name="payload">What came with it.</param>
+    /// <param name="actor">The <see cref="WorkflowActor"/>.</param>
+    /// <param name="request">The id of the request.</param>
+    /// <param name="now">The time.</param>
+    /// <returns>The <see cref="CoordinatorDecision"/> and its receipt.</returns>
+    public static CoordinatorDecision ResolveWait(WorkflowRunKey run, WorkflowRunState state, WorkflowWaitId wait, OutletName outlet, WorkflowData payload, WorkflowActor actor, DecisionRequestId request, DateTimeOffset now)
+    {
+        var before = DecisionReceipts.WinnerOfWait(state, wait);
+        var decision = Decide(new(run, state, now), work => before is null && WaitHandling.Resolve(work, wait, outlet, payload, actor, request));
+        var after = DecisionReceipts.WinnerOfWait(decision.State, wait);
+        return decision with { Receipt = DecisionReceipts.For(before, after, request, winner => winner.Outlet == outlet && winner.Data == payload) };
+    }
 
     /// <summary>
     /// Takes a run stopped on an ambiguous outcome forward with the outcome a person chose.
@@ -109,7 +129,26 @@ public static class WorkflowCoordinator
     /// <param name="now">The time.</param>
     /// <returns>The <see cref="CoordinatorDecision"/>.</returns>
     public static CoordinatorDecision Reconcile(WorkflowRunKey run, WorkflowRunState state, NodeExecutionKey execution, WorkflowNodeOutcome outcome, WorkflowActor actor, DateTimeOffset now) =>
-        Decide(new(run, state, now), work => OutcomeRecording.Reconcile(work, execution, outcome, actor));
+        Reconcile(run, state, execution, outcome, actor, DecisionRequestId.None, now);
+
+    /// <summary>
+    /// Takes a run stopped on an ambiguous outcome forward and returns a receipt for the decision.
+    /// </summary>
+    /// <param name="run">The <see cref="WorkflowRunKey"/>.</param>
+    /// <param name="state">The <see cref="WorkflowRunState"/>.</param>
+    /// <param name="execution">The <see cref="NodeExecutionKey"/> whose outcome was ambiguous.</param>
+    /// <param name="outcome">The chosen <see cref="WorkflowNodeOutcome"/>.</param>
+    /// <param name="actor">The <see cref="WorkflowActor"/> who chose it.</param>
+    /// <param name="request">The id of the request.</param>
+    /// <param name="now">The time.</param>
+    /// <returns>The <see cref="CoordinatorDecision"/> and its receipt.</returns>
+    public static CoordinatorDecision Reconcile(WorkflowRunKey run, WorkflowRunState state, NodeExecutionKey execution, WorkflowNodeOutcome outcome, WorkflowActor actor, DecisionRequestId request, DateTimeOffset now)
+    {
+        var before = DecisionReceipts.WinnerOfReconciliation(state, execution);
+        var decision = Decide(new(run, state, now), work => before is null && OutcomeRecording.Reconcile(work, execution, outcome, actor, request));
+        var after = DecisionReceipts.WinnerOfReconciliation(decision.State, execution);
+        return decision with { Receipt = DecisionReceipts.For(before, after, request, winner => Matches(winner, outcome)) };
+    }
 
     /// <summary>
     /// Expires every wait whose deadline has passed.
@@ -191,6 +230,10 @@ public static class WorkflowCoordinator
             }
             return false;
         });
+
+    static bool Matches(RecordedDecision winner, WorkflowNodeOutcome outcome) =>
+        winner.Status == outcome.Status &&
+        (winner.Status != WorkflowNodeOutcomeStatus.Succeeded || (winner.Outlet == outcome.Outlet && winner.Data == outcome.Output));
 
     static CoordinatorDecision Decide(CoordinatorWork work, Func<CoordinatorWork, bool> handle, bool plan = true)
     {

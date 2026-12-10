@@ -29,6 +29,8 @@ public class a_run : Specification
     protected WorkflowRunKey Key = new(new WorkflowScope("tenant"), Guid.NewGuid().ToString());
     protected List<WorkflowRecordedFact> History => Journal.Facts;
 
+    protected IWorkflowRunReceipts Receipts => Grain;
+
     protected int Reads => Journal.Reads;
 
     protected int Appends => Journal.Appends;
