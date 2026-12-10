@@ -122,7 +122,7 @@ public class WorkflowRunGrain(
 
     /// <inheritdoc/>
     public async Task<DecisionReceipt> ResolveWait(WorkflowWaitId wait, OutletName outlet, WorkflowData payload, WorkflowActor actor, DecisionRequestId request) =>
-        (await Execute(state => WorkflowCoordinator.ResolveWait(_key, state, wait, outlet, payload, actor, request, Now))).Receipt!;
+        (await Execute(state => WorkflowCoordinator.ResolveWait(_key, state, wait, outlet, payload, actor, request ?? DecisionRequestId.None, Now))).Receipt!;
 
     /// <inheritdoc/>
     public Task Reconcile(NodeExecutionKey execution, WorkflowNodeOutcome outcome, WorkflowActor actor) =>
@@ -130,7 +130,7 @@ public class WorkflowRunGrain(
 
     /// <inheritdoc/>
     public async Task<DecisionReceipt> Reconcile(NodeExecutionKey execution, WorkflowNodeOutcome outcome, WorkflowActor actor, DecisionRequestId request) =>
-        (await Execute(state => WorkflowCoordinator.Reconcile(_key, state, execution, outcome, actor, request, Now))).Receipt!;
+        (await Execute(state => WorkflowCoordinator.Reconcile(_key, state, execution, outcome, actor, request ?? DecisionRequestId.None, Now))).Receipt!;
 
     /// <inheritdoc/>
     public Task ExpireDueWaits(DateTimeOffset now) =>
