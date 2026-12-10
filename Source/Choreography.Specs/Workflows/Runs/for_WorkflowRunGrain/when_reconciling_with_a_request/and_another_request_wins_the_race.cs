@@ -24,7 +24,7 @@ public class and_another_request_wins_the_race : given.a_run
         ];
     }
 
-    async Task Because() => _receipt = await Grain.Reconcile(_execution, WorkflowNodeOutcome.Succeeded("next"), "operator", "request-b");
+    async Task Because() => _receipt = await Receipts.Reconcile(_execution, WorkflowNodeOutcome.Succeeded("next"), "operator", "request-b");
 
     [Fact] void should_report_that_the_request_lost_the_race() => _receipt.Outcome.ShouldEqual(DecisionReceiptOutcome.Conflict);
     [Fact] void should_name_the_winning_request() => _receipt.Winner!.Request.ShouldEqual(new DecisionRequestId("request-a"));

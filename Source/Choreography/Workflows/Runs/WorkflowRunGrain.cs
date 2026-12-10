@@ -20,7 +20,7 @@ using Microsoft.Extensions.Options;
 namespace Cratis.Choreography.Workflows.Runs;
 
 /// <summary>
-/// Represents an implementation of <see cref="IWorkflowRun"/>.
+/// Represents an implementation of <see cref="IWorkflowRun"/> and <see cref="IWorkflowRunReceipts"/>.
 /// </summary>
 /// <param name="journal">The <see cref="IWorkflowRunJournal"/> the run's facts are read from and appended to.</param>
 /// <param name="scopes">The <see cref="IWorkflowExecutionScopes"/> that say where the run's wave jobs live.</param>
@@ -49,7 +49,7 @@ public class WorkflowRunGrain(
     WorkflowScopes knownScopes,
     IOptions<WorkflowsOptions> options,
     TimeProvider timeProvider,
-    ILogger<WorkflowRunGrain> logger) : Grain, IWorkflowRun, IIdentifiable, IRemindable
+    ILogger<WorkflowRunGrain> logger) : Grain, IWorkflowRun, IWorkflowRunReceipts, IIdentifiable, IRemindable
 {
     /// <summary>
     /// The Orleans grain type name of a workflow run.

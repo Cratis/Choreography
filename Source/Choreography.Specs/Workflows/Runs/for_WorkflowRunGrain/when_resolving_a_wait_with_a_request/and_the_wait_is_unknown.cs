@@ -14,7 +14,7 @@ public class and_the_wait_is_unknown : given.a_run
         _appendsBefore = Appends;
     }
 
-    async Task Because() => _receipt = await Grain.ResolveWait("unknown", "resumed", "{}", "operator", "request-a");
+    async Task Because() => _receipt = await Receipts.ResolveWait("unknown", "resumed", "{}", "operator", "request-a");
 
     [Fact] void should_refuse_without_a_winner() => _receipt.ShouldEqual(new DecisionReceipt(DecisionReceiptOutcome.Refused, "request-a", null));
     [Fact] void should_not_append_to_the_journal() => Appends.ShouldEqual(_appendsBefore);

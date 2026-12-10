@@ -15,11 +15,11 @@ public class again_after_a_restart : given.a_run
     {
         await Grain.Admit(Definition, Trigger);
         await Grain.CompleteNode(_execution, WorkflowAttempt.First, WorkflowNodeOutcome.Ambiguous("unknown"));
-        _original = await Grain.Reconcile(_execution, WorkflowNodeOutcome.Succeeded("next"), "operator", "request-a");
+        _original = await Receipts.Reconcile(_execution, WorkflowNodeOutcome.Succeeded("next"), "operator", "request-a");
         await Reactivate();
     }
 
-    async Task Because() => _receipt = await Grain.Reconcile(_execution, WorkflowNodeOutcome.Succeeded("next"), "operator", "request-a");
+    async Task Because() => _receipt = await Receipts.Reconcile(_execution, WorkflowNodeOutcome.Succeeded("next"), "operator", "request-a");
 
     [Fact] void should_accept_the_retry() => _receipt.Outcome.ShouldEqual(DecisionReceiptOutcome.Accepted);
     [Fact] void should_return_the_original_receipt() => _receipt.ShouldEqual(_original);

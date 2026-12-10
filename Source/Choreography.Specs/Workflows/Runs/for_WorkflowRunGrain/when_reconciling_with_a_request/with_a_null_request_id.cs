@@ -16,7 +16,7 @@ public class with_a_null_request_id : given.a_run
         await Grain.CompleteNode(_execution, WorkflowAttempt.First, WorkflowNodeOutcome.Ambiguous("unknown"));
     }
 
-    async Task Because() => _receipt = await Grain.Reconcile(_execution, WorkflowNodeOutcome.Succeeded("next"), "operator", null!);
+    async Task Because() => _receipt = await Receipts.Reconcile(_execution, WorkflowNodeOutcome.Succeeded("next"), "operator", null!);
 
     [Fact] void should_accept_the_reconciliation() => _receipt.Outcome.ShouldEqual(DecisionReceiptOutcome.Accepted);
     [Fact] void should_record_one_reconciliation() => History.Count(item => item.Fact is WorkflowNodeReconciled).ShouldEqual(1);
