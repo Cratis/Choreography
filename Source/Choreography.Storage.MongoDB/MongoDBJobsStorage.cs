@@ -15,7 +15,9 @@ namespace Cratis.Choreography.Storage.MongoDB;
 /// Represents a <see cref="IJobsStorage"/> implementation for MongoDB.
 /// </summary>
 /// <remarks>
-/// Initializes a new instance of the <see cref="MongoDBJobsStorage"/> class.
+/// A scope and namespace are the same storage in any casing: MongoDB refuses a second database whose name differs from
+/// an existing one only in case, so the storage is cached without regard to casing and its database is opened under
+/// the spelling it already has.
 /// </remarks>
 /// <param name="client">The <see cref="IMongoClient"/> to resolve databases from.</param>
 /// <param name="jobTypes"><see cref="IJobTypes"/> that knows about the job type associations.</param>
@@ -27,7 +29,8 @@ public class MongoDBJobsStorage(
     ICustomSerializers customSerializers,
     IOptions<MongoDBJobsStorageOptions> options) : IJobsStorage
 {
-    readonly ConcurrentDictionary<string, JobsStorage> _storageByScopeAndNamespace = new();
+    readonly ConcurrentDictionary<string, JobsStorage> _storageByScopeAndNamespace = new(StringComparer.OrdinalIgnoreCase);
+    readonly ExistingDatabaseSpelling _spelling = new(TimeProvider.System);
     readonly ILoggerFactory _loggerFactory = NullLoggerFactory.Instance;
 
     /// <summary>
@@ -61,7 +64,7 @@ public class MongoDBJobsStorage(
         customSerializers.Register();
         var databaseName = options.Value.DatabaseNameResolver?.Invoke(scope, @namespace)
             ?? DatabaseNames.ForJobs(scope, @namespace);
-        var database = client.GetDatabase(databaseName);
+        var database = client.GetDatabase(_spelling.For(client, databaseName));
         var retry = new TransientRetry(
             options.Value.TransientRetryCount,
             options.Value.TransientRetryBaseDelay,
@@ -73,8 +76,7 @@ public class MongoDBJobsStorage(
         {
             StepPlans = new Jobs.JobStepPlanStorage(database, retry)
         };
-        _storageByScopeAndNamespace.TryAdd(key, storage);
-        return storage;
+        return _storageByScopeAndNamespace.GetOrAdd(key, storage);
     }
 
     /// <inheritdoc/>

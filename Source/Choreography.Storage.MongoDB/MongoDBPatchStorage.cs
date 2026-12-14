@@ -16,7 +16,9 @@ namespace Cratis.Choreography.Storage.MongoDB;
 /// <param name="options"><see cref="MongoDBPatchStorageOptions"/> to use.</param>
 public class MongoDBPatchStorage(IMongoClient client, IOptions<MongoDBPatchStorageOptions> options) : IPatchStorage
 {
-    IMongoDatabase Database => client.GetDatabase(options.Value.DatabaseName);
+    readonly ExistingDatabaseSpelling _spelling = new(TimeProvider.System);
+
+    IMongoDatabase Database => client.GetDatabase(_spelling.For(client, options.Value.DatabaseName));
 
     IMongoCollection<PatchDocument> Patches => Database.GetCollection<PatchDocument>(WellKnownCollectionNames.Patches);
 
