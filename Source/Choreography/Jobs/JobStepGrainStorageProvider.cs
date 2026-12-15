@@ -1,12 +1,12 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
+using System.Collections.Concurrent;
+using System.Diagnostics;
 using Cratis.Choreography.Storage;
 using Cratis.Choreography.Storage.Jobs;
 using Cratis.Monads;
 using OneOf.Types;
-using System.Collections.Concurrent;
-using System.Diagnostics;
 using Orleans.Storage;
 
 namespace Cratis.Choreography.Jobs;
@@ -21,8 +21,6 @@ namespace Cratis.Choreography.Jobs;
 /// <param name="writeTimeout">The deadline for one state write, retries included. Reads are not bounded.</param>
 public class JobStepGrainStorageProvider(IJobsStorage jobsStorage, TimeSpan writeTimeout) : IGrainStorage
 {
-    readonly ConcurrentDictionary<(JobStepKey Key, JobStepId Step), Task> _inFlight = new();
-
     /// <summary>
     /// The default deadline for one state write.
     /// </summary>
@@ -38,6 +36,8 @@ public class JobStepGrainStorageProvider(IJobsStorage jobsStorage, TimeSpan writ
         JobStepStatus.Running,
         JobStepStatus.Scheduled
     ];
+
+    readonly ConcurrentDictionary<(JobStepKey Key, JobStepId Step), Task> _inFlight = new();
 
     /// <summary>
     /// Initializes a new instance of the <see cref="JobStepGrainStorageProvider"/> class with the default write deadline.
