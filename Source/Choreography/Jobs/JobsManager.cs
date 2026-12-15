@@ -46,6 +46,7 @@ public class JobsManager(
     /// </summary>
     static readonly Func<JobState, bool> _needsRehydration = state => !(state.Status is JobStatus.Stopped && state.StopFinalized);
 
+    readonly Dictionary<JobId, (DateTimeOffset Since, int StatusChanges)> _unresolvableSince = [];
     CancellationTokenSource _rehydrationCancellation = null!;
     IDisposable? _deactivationSubscription;
     bool _deactivationNotificationsUnavailable;
@@ -323,6 +324,7 @@ public class JobsManager(
                 return Task.CompletedTask;
             });
 
+        await FailUnresolvableJobs();
         await FinalizeStartingJobsWithAllStepsCompleted(deadJobCutoff);
         await CleanupOrphanedStepPlans();
 
@@ -740,6 +742,111 @@ public class JobsManager(
         }
     }
 
+    /// <summary>
+    /// Fails the interrupted jobs whose job type no host has registered for longer than the configured timeout.
+    /// </summary>
+    /// <returns>Awaitable task.</returns>
+    async Task FailUnresolvableJobs()
+    {
+        var timeout = options.Value.UnresolvableJobTimeout;
+        if (timeout <= TimeSpan.Zero || timeout == Timeout.InfiniteTimeSpan)
+        {
+            _unresolvableSince.Clear();
+            return;
+        }
+
+        var result = await _jobStorage!.GetJobs(new JobQuery
+        {
+            Statuses = _interruptedStatuses,
+            Take = Math.Max(1, options.Value.MaxTerminalJobsPerCleanup)
+        });
+        await result.Match(
+            async jobs =>
+            {
+                foreach (var job in jobs)
+                {
+                    await TrackOrFailUnresolvable(job);
+                }
+            },
+            exception =>
+            {
+                logger.FailedToGetJobsForCleanup(exception);
+                return Task.CompletedTask;
+            });
+    }
+
+    /// <summary>
+    /// Starts the unresolvable clock for an interrupted job no host can resolve, or fails it once the clock has expired.
+    /// </summary>
+    /// <param name="state">The stored job state.</param>
+    /// <returns><see langword="true"/> if the job's type cannot be resolved (so it must not be resumed); otherwise <see langword="false"/>.</returns>
+    async Task<bool> TrackOrFailUnresolvable(JobState state)
+    {
+        if (!_interruptedStatuses.Contains(state.Status))
+        {
+            _unresolvableSince.Remove(state.Id);
+            return false;
+        }
+
+        if (jobTypes.GetClrTypeFor(state.Type).IsSuccess)
+        {
+            _unresolvableSince.Remove(state.Id);
+            return false;
+        }
+
+        var timeout = options.Value.UnresolvableJobTimeout;
+        if (timeout <= TimeSpan.Zero || timeout == Timeout.InfiniteTimeSpan)
+        {
+            return true;
+        }
+
+        var now = DateTimeOffset.UtcNow;
+        if (!_unresolvableSince.TryGetValue(state.Id, out var sighting))
+        {
+            _unresolvableSince[state.Id] = (now, state.StatusChanges.Count);
+            logger.WaitingForUnresolvableJob(state.Id, state.Type);
+            return true;
+        }
+
+        if (now - sighting.Since < timeout)
+        {
+            return true;
+        }
+
+        try
+        {
+            // Re-read so a job that moved on (stopped, completed, removed) since discovery is left alone.
+            var current = await _jobStorage!.GetJob(state.Id);
+            var currentState = current.Match<JobState?>(job => job, _ => null, _ => null);
+
+            // A host that knows the type and resumed the job moves its status on; leave such a job alone.
+            if (currentState is null || !_interruptedStatuses.Contains(currentState.Status) || currentState.StatusChanges.Count != sighting.StatusChanges)
+            {
+                _unresolvableSince.Remove(state.Id);
+                return true;
+            }
+
+            logger.FailingUnresolvableJob(state.Id, state.Type, timeout);
+            currentState.Status = JobStatus.Failed;
+            currentState.StatusChanges.Add(new JobStatusChanged
+            {
+                Status = JobStatus.Failed,
+                Occurred = now,
+                ExceptionMessages = [$"Job type '{state.Type}' is not registered on any host"]
+            });
+            var saved = await _jobStorage.Save(state.Id, currentState);
+            if (saved.IsSuccess)
+            {
+                _unresolvableSince.Remove(state.Id);
+            }
+        }
+        catch (Exception ex)
+        {
+            logger.UnknownError(ex, state.Id);
+        }
+        return true;
+    }
+
     async Task<bool> ResumeJobAndHandleResult(JobId jobId)
     {
         var outcome = await DoActionOnJobGrain(jobId, ResumeAction(jobId));
@@ -748,6 +855,11 @@ public class JobsManager(
 
     async Task<bool> ResumeJobAndHandleResult(JobState state, CancellationToken cancellationToken)
     {
+        if (await TrackOrFailUnresolvable(state))
+        {
+            return false;
+        }
+
         // Discovery is a snapshot. Storage has no status-only read, so reload once at dispatch to preserve
         // a Stop issued while this job was queued. Reuse that fresh state for grain resolution, without a
         // second read. Explicit Resume remains unrestricted.

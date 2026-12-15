@@ -78,6 +78,17 @@ public class JobsOptions
     public int MaxConcurrentCleanup { get; init; } = 4;
 
     /// <summary>
+    /// Gets how long a stored, interrupted job whose job type no host has registered is waited for before it is failed.
+    /// </summary>
+    /// <remarks>
+    /// During a rolling deployment the host that knows the type may not have started yet, so the first time
+    /// a manager sees such a job it only starts the clock. Once the job has stayed unresolvable for this long it is
+    /// moved to <see cref="JobStatus.Failed"/>. The clock is kept in memory, so a manager restart restarts it.
+    /// Defaults to 1 hour; a value of zero or less, or <see cref="Timeout.InfiniteTimeSpan"/>, waits forever.
+    /// </remarks>
+    public TimeSpan UnresolvableJobTimeout { get; init; } = TimeSpan.FromHours(1);
+
+    /// <summary>
     /// Gets how long immutable terminal jobs are retained before cleanup.
     /// </summary>
     /// <remarks>
