@@ -54,6 +54,9 @@ public class Jobs(
     public Task<DeleteJobResult> Delete(JobKey key, JobId jobId) => OnJob(key, jobId, job => RemoveJob(job, jobId), DeleteMissing);
 
     /// <inheritdoc/>
+    public Task<RestartJobResult> Restart(JobKey key, JobId jobId) => OnJob(key, jobId, job => RestartJob(job, jobId), RestartMissing);
+
+    /// <inheritdoc/>
     public async Task<DrainJobResult> StopAndDrain(JobKey key, JobId jobId, TimeSpan timeout)
     {
         return await OnJob<DrainJobResult>(
@@ -75,6 +78,15 @@ public class Jobs(
         (await job.Remove()).Match<DeleteJobResult>(
             _ => new DeleteJobResult.Deleted(jobId),
             error => new DeleteJobResult.Refused(jobId, error));
+
+    static async Task<RestartJobResult> RestartJob(IJob job, JobId jobId) =>
+        (await job.Restart()).Match<RestartJobResult>(
+            _ => new RestartJobResult.Restarted(jobId),
+            error => new RestartJobResult.Refused(jobId, error));
+
+    static RestartJobResult RestartMissing(JobId jobId, JobType? type) => type is null
+        ? new RestartJobResult.NotFound(jobId)
+        : new RestartJobResult.UnknownJobType(jobId, type);
 
     static StopJobResult StopMissing(JobId jobId, JobType? type) => type is null
         ? new StopJobResult.NotFound(jobId)

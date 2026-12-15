@@ -167,6 +167,11 @@ public abstract partial class Job<TRequest, TJobState> : Grain<TJobState>, IJob<
             return refused;
         }
 
+        return await BeginStart(request);
+    }
+
+    async Task<Result<StartJobError>> BeginStart(TRequest request)
+    {
         // Nothing is changed or written before the owner has been asked: a refused job leaves no trace.
         if (await AnswerStartFromAdmission(request) is { } notAdmitted)
         {

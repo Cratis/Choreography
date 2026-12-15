@@ -29,6 +29,52 @@ public abstract partial class Job<TRequest, TJobState>
         return null;
     }
 
+    /// <inheritdoc/>
+    public async Task<Result<StartJobError>> Restart()
+    {
+        using var scope = _logger.BeginJobScope(JobId, JobKey);
+        if (State.Status is not JobStatus.Failed)
+        {
+            return StartJobError.NotFailed;
+        }
+
+        // Steps only start once the job has entered StartingSteps, so a job that never did has run none of them.
+        if (JobIsPrepared() || State.Request is not TRequest request)
+        {
+            return JobIsPrepared() ? StartJobError.StepsMayHaveRun : StartJobError.Unknown;
+        }
+
+        var ranOrProgressed = await Storage.JobSteps.CountForJob(
+            JobId,
+            JobStepStatus.Running,
+            JobStepStatus.CompletedSuccessfully,
+            JobStepStatus.CompletedWithFailure,
+            JobStepStatus.Stopped,
+            JobStepStatus.Failed,
+            JobStepStatus.Removing,
+            JobStepStatus.Unreachable);
+        if (!ranOrProgressed.TryGetResult(out var count))
+        {
+            return StartJobError.Unknown;
+        }
+        if (count > 0)
+        {
+            return StartJobError.StepsMayHaveRun;
+        }
+
+        // Steps that were prepared but never started carry nothing to keep, and the new attempt prepares its own.
+        if ((await Storage.JobSteps.RemoveAllForJob(JobId)).TryGetException(out _))
+        {
+            return StartJobError.Unknown;
+        }
+
+        _jobStepGrains = null;
+        State.Progress = new();
+        State.StepPlan = null;
+        State.HasStoredStepPlan = false;
+        return await BeginStart(request);
+    }
+
     /// <summary>
     /// Asks whether the job may start.
     /// </summary>

@@ -33,6 +33,7 @@ interface [GrainInterfaceType("Cratis.Choreography.Jobs.IJob")] Cratis.Choreogra
   8A2A07DD: OnStepStopped(Cratis.Choreography.Jobs.JobStepId, Cratis.Choreography.Jobs.JobStepResult) -> Task<Cratis.Monads.Result<Cratis.Choreography.Jobs.JobError>>
   53D37F34: OnStepSucceeded(Cratis.Choreography.Jobs.JobStepId, Cratis.Choreography.Jobs.JobStepResult) -> Task<Cratis.Monads.Result<Cratis.Choreography.Jobs.JobError>>
   1553DC89: Remove() -> Task<Cratis.Monads.Result<Cratis.Choreography.Jobs.RemoveJobError>>
+  9FF32ED7: Restart() -> Task<Cratis.Monads.Result<Cratis.Choreography.Jobs.StartJobError>>
   45A33396: Resume() -> Task<Cratis.Monads.Result<Cratis.Choreography.Jobs.ResumeJobSuccess, Cratis.Choreography.Jobs.ResumeJobError>>
   D593E0D0: ResumeIfRunning() -> Task<Cratis.Monads.Result<Cratis.Choreography.Jobs.ResumeJobSuccess, Cratis.Choreography.Jobs.ResumeJobError>>
   868CF237: RetryFailed() -> Task<Cratis.Monads.Result<int, Cratis.Choreography.Jobs.RetryFailedStepsError>>

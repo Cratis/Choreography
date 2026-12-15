@@ -44,6 +44,19 @@ public interface IJob : IGrainWithGuidCompoundKey
     Task<Result<ResumeJobSuccess, ResumeJobError>> ResumeIfRunning();
 
     /// <summary>
+    /// Run a failed job again under its identity, with the request it was started with, when no step of it ever ran.
+    /// </summary>
+    /// <returns>The outcome of the new start, or the reason the job cannot be restarted.</returns>
+    /// <remarks>
+    /// Only a job that failed before its steps started qualifies, for instance because the start could not be persisted or
+    /// its steps could not all be prepared. A job that failed after its steps started, or any of whose steps has run or
+    /// recorded progress, answers <see cref="StartJobError.StepsMayHaveRun"/>, because running it again could repeat a step's
+    /// work. A job that is not failed answers <see cref="StartJobError.NotFailed"/>. Steps that were prepared but never
+    /// started are discarded.
+    /// </remarks>
+    Task<Result<StartJobError>> Restart();
+
+    /// <summary>
     /// Removed a running job.
     /// Remove is different from Stop in that a removed Job cannot be Resumed while a Stopped Job can.
     /// </summary>
