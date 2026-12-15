@@ -17,6 +17,7 @@ public sealed class JobStepStorage : IJobStepStorage
 {
     readonly ConcurrentDictionary<JobStepIdentifier, JobStepState> _steps = new();
     readonly ConcurrentDictionary<JobStepIdentifier, JobStepState> _failedSteps = new();
+    readonly Lock _stepTransitions = new();
 
     /// <inheritdoc/>
     public Task<Catch> RemoveAllForJob(JobId jobId) => Attempt(() =>
@@ -133,16 +134,19 @@ public sealed class JobStepStorage : IJobStepStorage
 
             var key = new JobStepIdentifier(jobId, jobStepId);
             var actualState = (state as JobStepState)!.CopyForStorage();
-            if (ShouldBeStoredInFailedCollection(actualState.Status))
+            lock (_stepTransitions)
             {
-                _failedSteps[key] = actualState;
-            }
-            else
-            {
-                _steps[key] = actualState;
+                if (ShouldBeStoredInFailedCollection(actualState.Status))
+                {
+                    _failedSteps[key] = actualState;
+                }
+                else
+                {
+                    _steps[key] = actualState;
 
-                // A step that runs again after it failed leaves the failed collection.
-                _failedSteps.TryRemove(key, out _);
+                    // A step that runs again after it failed leaves the failed collection.
+                    _failedSteps.TryRemove(key, out _);
+                }
             }
 
             return Task.FromResult<Catch<None, JobStepError>>(default(None));
@@ -164,8 +168,11 @@ public sealed class JobStepStorage : IJobStepStorage
             }
 
             var key = new JobStepIdentifier(jobId, jobStepId);
-            _failedSteps[key] = (jobStepState as JobStepState)!.CopyForStorage();
-            _steps.TryRemove(key, out _);
+            lock (_stepTransitions)
+            {
+                _failedSteps[key] = (jobStepState as JobStepState)!.CopyForStorage();
+                _steps.TryRemove(key, out _);
+            }
             return Task.FromResult<Catch<None, JobStepError>>(default(None));
         }
         catch (Exception ex)
@@ -227,12 +234,15 @@ public sealed class JobStepStorage : IJobStepStorage
     {
         try
         {
-            var steps = ForJob(_steps, jobId, statuses, executionId)
-                .Concat(ForJob(_failedSteps, jobId, statuses, executionId))
-                .Select(step => step.CopyForStorage())
-                .ToImmutableList();
-
-            return Task.FromResult<Catch<IImmutableList<JobStepState>>>(steps);
+            // A transition must not move a step from one collection to the other while both are being read.
+            lock (_stepTransitions)
+            {
+                var steps = ForJob(_steps, jobId, statuses, executionId)
+                    .Concat(ForJob(_failedSteps, jobId, statuses, executionId))
+                    .Select(step => step.CopyForStorage())
+                    .ToImmutableList();
+                return Task.FromResult<Catch<IImmutableList<JobStepState>>>(steps);
+            }
         }
         catch (Exception ex)
         {

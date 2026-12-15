@@ -255,6 +255,12 @@ public class JobStepStorage(IMongoDatabase database, TransientRetry retry) : IJo
     static Task<DeleteResult> DeleteAllForJob(IMongoCollection<JobStepState> collection, JobId jobId) =>
         collection.DeleteManyAsync(GetJobIdFilter<JobStepState>(jobId));
 
+    static async Task<List<JobStepState>> ReadMatchingSteps(IMongoCollection<JobStepState> collection, FilterDefinition<JobStepState> filter)
+    {
+        using var cursor = await collection.FindAsync(filter).ConfigureAwait(false);
+        return await cursor.ToListAsync().ConfigureAwait(false);
+    }
+
     static async Task AddCounts(
         IMongoCollection<JobStepState> collection,
         FilterDefinition<JobStepState> filter,
@@ -333,30 +339,48 @@ public class JobStepStorage(IMongoDatabase database, TransientRetry retry) : IJo
         {
             await EnsureIndexes().ConfigureAwait(false);
             var includeAll = ShouldIncludeAllJobSteps(statuses);
-            var failedJobSteps = new List<JobStepState>();
-            var jobSteps = new List<JobStepState>();
+            var includeActive = includeAll || !statuses.All(ShouldBeStoredInFailedCollection);
+            var includeFailed = includeAll || ShouldBeStoredInFailedCollection(statuses);
             var filter = StepFilter(jobId, executionId, statuses);
 
             return await retry.Execute($"getting job steps of job {jobId}", async () =>
             {
-                if (ShouldBeStoredInFailedCollection(statuses) || includeAll)
+                if (!includeFailed)
                 {
-                    using var failedCursor = await FailedCollection.FindAsync(filter).ConfigureAwait(false);
-                    failedJobSteps = await failedCursor.ToListAsync();
+                    return (await ReadMatchingSteps(Collection, filter).ConfigureAwait(false)).ToImmutableList();
                 }
-                if (!statuses.All(ShouldBeStoredInFailedCollection) || includeAll)
+                if (!includeActive)
                 {
-                    using var cursor = await Collection.FindAsync(filter).ConfigureAwait(false);
-                    jobSteps = await cursor.ToListAsync();
+                    return (await ReadMatchingSteps(FailedCollection, filter).ConfigureAwait(false)).ToImmutableList();
+                }
+                if (executionId is not null)
+                {
+                    return await ReadExecutionStepsAcrossCollections(filter).ConfigureAwait(false);
                 }
 
-                return jobSteps.Concat(failedJobSteps).ToImmutableList();
+                var failed = await ReadMatchingSteps(FailedCollection, filter).ConfigureAwait(false);
+                var active = await ReadMatchingSteps(Collection, filter).ConfigureAwait(false);
+                return active.Concat(failed).ToImmutableList();
             }).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
             return ex;
         }
+    }
+
+    async Task<ImmutableList<JobStepState>> ReadExecutionStepsAcrossCollections(FilterDefinition<JobStepState> filter)
+    {
+        // A step is copied to the failed collection before it is deleted from the active collection.
+        // Read active first so a step that fails between reads does not vanish from the watchdog's counts.
+        var active = await ReadMatchingSteps(Collection, filter).ConfigureAwait(false);
+        var failed = await ReadMatchingSteps(FailedCollection, filter).ConfigureAwait(false);
+
+        // A retry can move a step back to active. Recheck active, but keep the first observation when
+        // neither of the later reads sees the step.
+        var currentActive = await ReadMatchingSteps(Collection, filter).ConfigureAwait(false);
+        return currentActive.Concat(failed).Concat(active)
+            .DistinctBy(step => (step.Id, step.ExecutionStamp)).ToImmutableList();
     }
 
     async Task<Catch<int>> CountSteps(JobId jobId, Guid? executionId, JobStepStatus[] statuses)

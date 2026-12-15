@@ -166,9 +166,9 @@ public abstract partial class Job<TRequest, TJobState>
             return exception;
         }
 
-        IReadOnlyDictionary<JobStepStatus, int> counts = steps.AsT0.GroupBy(step => step.Status)
+        var counts = steps.AsT0.GroupBy(step => step.Status)
             .ToDictionary(group => group.Key, group => group.Count());
-        return Catch.Success(counts);
+        return Catch.Success<IReadOnlyDictionary<JobStepStatus, int>>(counts);
     }
 
     void EnsureWatchdog(TimeSpan dueTime)

@@ -45,7 +45,18 @@ public partial class JobGrainStorageProvider(IJobsStorage jobsStorage) : IGrainS
             var jobStorage = storage.Jobs;
             var jobStepStorage = storage.JobSteps;
 
-            await HandleCatch(jobStepStorage.RemoveAllForJob(jobId), type, nameof(ClearStateAsync));
+            if (grainState.State is JobState { Status: JobStatus.CompletedSuccessfully or JobStatus.CompletedWithFailures } completed)
+            {
+                // Automatic cleanup owns only the completed execution. Unstamped steps cannot be attributed to it.
+                if (completed.ExecutionId is { } executionId)
+                {
+                    await HandleCatch(jobStepStorage.RemoveAllForJob(jobId, executionId), type, nameof(ClearStateAsync));
+                }
+            }
+            else
+            {
+                await HandleCatch(jobStepStorage.RemoveAllForJob(jobId), type, nameof(ClearStateAsync));
+            }
             await HandleCatch(jobStorage.Remove(jobId), type, nameof(ClearStateAsync));
 
             // Only once the job is gone: until then a job document that still says it has a plan needs it.
