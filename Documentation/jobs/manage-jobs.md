@@ -92,8 +92,8 @@ metadata-only read, because the compatibility fallback reads the full job and ca
 `IJobs.Restart(jobKey, jobId)` starts a job again with the request it stored, when it ended in `Failed` before any of
 its steps could have run. It answers `RestartJobResult.Restarted(JobId)`, `NotFound`, `UnknownJobType`, or
 `Refused(JobId, StartJobError)`. The job refuses with `StartJobError.NotFailed` when it is not failed, and with
-`StartJobError.StepsMayHaveRun` when it reached `StartingSteps` or a stored step shows any progress, because starting
-over could repeat work. Steps that were prepared but never started are discarded, and the new attempt prepares its own.
+`StartJobError.StepsMayHaveRun` when it reached `StartingSteps` or any step is stored for it, because a step is
+persisted before it is dispatched and starting over could repeat work. A refused restart leaves the failed job as it was.
 
 ## Stop a job and wait until it is drained
 

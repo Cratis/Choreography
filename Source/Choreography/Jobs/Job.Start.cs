@@ -44,16 +44,10 @@ public abstract partial class Job<TRequest, TJobState>
             return JobIsPrepared() ? StartJobError.StepsMayHaveRun : StartJobError.Unknown;
         }
 
-        var ranOrProgressed = await Storage.JobSteps.CountForJob(
-            JobId,
-            JobStepStatus.Running,
-            JobStepStatus.CompletedSuccessfully,
-            JobStepStatus.CompletedWithFailure,
-            JobStepStatus.Stopped,
-            JobStepStatus.Failed,
-            JobStepStatus.Removing,
-            JobStepStatus.Unreachable);
-        if (!ranOrProgressed.TryGetResult(out var count))
+        // Scheduled steps are persisted before they are dispatched, so a stored step in any status may already have run.
+        // Only a job that failed before preparing any step is safe to start again.
+        var storedSteps = await Storage.JobSteps.CountForJob(JobId, Enum.GetValues<JobStepStatus>());
+        if (!storedSteps.TryGetResult(out var count))
         {
             return StartJobError.Unknown;
         }
@@ -62,17 +56,23 @@ public abstract partial class Job<TRequest, TJobState>
             return StartJobError.StepsMayHaveRun;
         }
 
-        // Steps that were prepared but never started carry nothing to keep, and the new attempt prepares its own.
-        if ((await Storage.JobSteps.RemoveAllForJob(JobId)).TryGetException(out _))
-        {
-            return StartJobError.Unknown;
-        }
-
+        var progress = State.Progress;
+        var stepPlan = State.StepPlan;
+        var hasStoredStepPlan = State.HasStoredStepPlan;
         _jobStepGrains = null;
         State.Progress = new();
         State.StepPlan = null;
         State.HasStoredStepPlan = false;
-        return await BeginStart(request);
+        var started = await BeginStart(request);
+        if (started.TryGetError(out var error) && error is StartJobError.NotAdmitted)
+        {
+            // A refused restart leaves the failed job as it was.
+            State.Progress = progress;
+            State.StepPlan = stepPlan;
+            State.HasStoredStepPlan = hasStoredStepPlan;
+        }
+
+        return started;
     }
 
     /// <summary>

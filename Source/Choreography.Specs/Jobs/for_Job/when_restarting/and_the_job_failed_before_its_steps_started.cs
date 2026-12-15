@@ -18,7 +18,6 @@ public class and_the_job_failed_before_its_steps_started : given.the_job
         _jobStep = AddJobStep(_jobStepId);
         _jobStep.Setup(_ => _.Start(It.IsAny<GrainId>())).ReturnsAsync(Result<StartJobStepError>.Failed(StartJobStepError.Completed));
         _jobStepStorage.CountForJob(Arg.Any<JobId>(), Arg.Any<JobStepStatus[]>()).Returns(Task.FromResult(Cratis.Monads.Catch<int>.Success(0)));
-        _jobStepStorage.RemoveAllForJob(Arg.Any<JobId>()).Returns(Task.FromResult(Cratis.Monads.Catch.Success()));
         _job.CurrentState.Status = JobStatus.Failed;
         _job.CurrentState.Request = new given.SomeRequest();
     }
