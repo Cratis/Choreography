@@ -39,8 +39,14 @@ Restart and recovery ignore steps stamped for a different execution. Unstamped s
 ownership cannot be determined. Terminal retention checks the selected execution and age before deleting a job, then
 deletes only that execution's steps.
 Later sweeps retry failed step deletes. An unstamped pre-upgrade step is never automatically deleted by these sweeps; it
-remains until the job is explicitly removed or the step is cleaned up manually. SQL adds two nullable columns without
-rewriting existing rows.
+remains until the job is explicitly removed or the step is cleaned up manually. If a new job reuses the same ID, a
+retained unstamped step can make Restart refuse with `StepsMayHaveRun`. Refusing is safe because storage cannot prove
+that the step belongs to an earlier execution. SQL adds two nullable columns without rewriting existing rows.
+
+For a stamped execution in MongoDB, the watchdog defers finalization if job steps change during its read or a write
+is still in flight. MongoDB keeps one transition record per job ID, including after step cleanup. If a writer stops
+before confirming the transition finished, the watchdog keeps deferring rather than assuming a missing step succeeded.
+During a rolling upgrade, the counter does not detect writes by older versions that do not update it.
 
 Custom providers can implement `IJobStorage.TryReopenFailed` as an update-only check of `Failed` and the expected execution
 ID (null matches only a pre-upgrade row). Without it, Restart reports `StartJobError.Unknown`. To protect reused job IDs,

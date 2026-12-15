@@ -24,6 +24,14 @@ namespace Cratis.Choreography.Storage.MongoDB.Jobs;
 /// <param name="retry">The <see cref="TransientRetry"/> applied to storage operations.</param>
 public class JobStepStorage(IMongoDatabase database, TransientRetry retry) : IJobStepStorage
 {
+    /// <summary>
+    /// The collection that tracks step writes by job ID.
+    /// </summary>
+    internal const string StepTransitionsCollectionName = "job-step-transitions";
+
+    const string TransitionVersion = "version";
+    const string TransitionsInFlight = "inFlight";
+
     readonly ConcurrentDictionary<string, byte> _ensuredIndexes = new();
 
     /// <summary>
@@ -35,22 +43,22 @@ public class JobStepStorage(IMongoDatabase database, TransientRetry retry) : IJo
     {
     }
 
-    IMongoCollection<JobStepState> Collection => database.GetCollection<JobStepState>(WellKnownCollectionNames.JobSteps);
+    IMongoCollection<JobStepState> Collection => GetTypedCollection<JobStepState>();
 
-    IMongoCollection<JobStepState> FailedCollection => database.GetCollection<JobStepState>(WellKnownCollectionNames.FailedJobSteps);
+    IMongoCollection<JobStepState> FailedCollection => GetTypedFailedCollection<JobStepState>();
+
+    IMongoCollection<BsonDocument> StepTransitions => database.GetCollection<BsonDocument>(StepTransitionsCollectionName);
 
     /// <inheritdoc/>
-    public Task<Catch> RemoveAllForJob(JobId jobId) => Attempt(async () =>
+    public Task<Catch> RemoveAllForJob(JobId jobId) => AttemptStepTransition(jobId, async () =>
     {
-        await EnsureIndexes().ConfigureAwait(false);
         await DeleteAllForJob(Collection, jobId).ConfigureAwait(false);
         await DeleteAllForJob(FailedCollection, jobId).ConfigureAwait(false);
     });
 
     /// <inheritdoc/>
-    public Task<Catch> RemoveAllForJob(JobId jobId, Guid executionId) => Attempt(async () =>
+    public Task<Catch> RemoveAllForJob(JobId jobId, Guid executionId) => AttemptStepTransition(jobId, async () =>
     {
-        await EnsureIndexes().ConfigureAwait(false);
         var filter = GetJobIdFilter<JobStepState>(jobId) & ExecutionStampFilter(executionId);
         await Collection.DeleteManyAsync(filter).ConfigureAwait(false);
         await FailedCollection.DeleteManyAsync(filter).ConfigureAwait(false);
@@ -73,18 +81,18 @@ public class JobStepStorage(IMongoDatabase database, TransientRetry retry) : IJo
     }
 
     /// <inheritdoc/>
-    public Task<Catch> RemoveAllNonFailedForJob(JobId jobId) => Attempt(async () =>
-    {
-        await EnsureIndexes().ConfigureAwait(false);
-        await DeleteAllForJob(Collection, jobId).ConfigureAwait(false);
-    });
+    public Task<Catch> RemoveAllNonFailedForJob(JobId jobId) =>
+        AttemptStepTransition(jobId, () => DeleteAllForJob(Collection, jobId));
 
     /// <inheritdoc/>
-    public Task<Catch> Remove(JobId jobId, JobStepId jobStepId) => Attempt(async () =>
-    {
-        await Collection.DeleteOneAsync(GetIdFilter<JobStepState>(jobId, jobStepId)).ConfigureAwait(false);
-        await FailedCollection.DeleteOneAsync(GetIdFilter<JobStepState>(jobId, jobStepId)).ConfigureAwait(false);
-    });
+    public Task<Catch> Remove(JobId jobId, JobStepId jobStepId) => AttemptStepTransition(
+        jobId,
+        async () =>
+        {
+            await Collection.DeleteOneAsync(GetIdFilter<JobStepState>(jobId, jobStepId)).ConfigureAwait(false);
+            await FailedCollection.DeleteOneAsync(GetIdFilter<JobStepState>(jobId, jobStepId)).ConfigureAwait(false);
+        },
+        ensureIndexes: false);
 
     /// <inheritdoc/>
     public Task<Catch<IImmutableList<JobStepState>>> GetForJob(JobId jobId, params JobStepStatus[] statuses) =>
@@ -182,21 +190,7 @@ public class JobStepStorage(IMongoDatabase database, TransientRetry retry) : IJo
                 return error;
             }
 
-            var actualState = (state as JobStepState)!;
-            var collection = ShouldBeStoredInFailedCollection(actualState.Status)
-                ? GetTypedFailedCollection<TJobStepState>()
-                : GetTypedCollection<TJobStepState>();
-            await retry.Execute(
-                $"saving job step {jobStepId} of job {jobId}",
-                () => collection.ReplaceOneAsync(GetIdFilter<TJobStepState>(jobId, jobStepId), state, new ReplaceOptions { IsUpsert = true })).ConfigureAwait(false);
-
-            // A step that runs again after it failed leaves the failed collection; only a step on a later attempt can be there.
-            if (actualState.Attempt > 1 && !ShouldBeStoredInFailedCollection(actualState.Status))
-            {
-                await retry.Execute(
-                    $"removing the failed record of job step {jobStepId} of job {jobId}",
-                    () => GetTypedFailedCollection<TJobStepState>().DeleteOneAsync(GetIdFilter<TJobStepState>(jobId, jobStepId))).ConfigureAwait(false);
-            }
+            await WithStepTransition(jobId, () => SaveStep(jobId, jobStepId, state)).ConfigureAwait(false);
             return default(None);
         }
         catch (Exception ex)
@@ -218,27 +212,12 @@ public class JobStepStorage(IMongoDatabase database, TransientRetry retry) : IJo
                 return error;
             }
 
-            var saveResult = await Save(jobId, jobStepId, jobStepState);
-            if (!saveResult.IsSuccess)
+            await WithStepTransition(jobId, async () =>
             {
-                return saveResult;
-            }
-
-            await GetTypedCollection<TJobStepState>().DeleteOneAsync(GetIdFilter<TJobStepState>(jobId, jobStepId)).ConfigureAwait(false);
+                await SaveStep(jobId, jobStepId, jobStepState).ConfigureAwait(false);
+                await GetTypedCollection<TJobStepState>().DeleteOneAsync(GetIdFilter<TJobStepState>(jobId, jobStepId)).ConfigureAwait(false);
+            }).ConfigureAwait(false);
             return default(None);
-        }
-        catch (Exception ex)
-        {
-            return ex;
-        }
-    }
-
-    static async Task<Catch> Attempt(Func<Task> action)
-    {
-        try
-        {
-            await action().ConfigureAwait(false);
-            return Catch.Success();
         }
         catch (Exception ex)
         {
@@ -320,9 +299,91 @@ public class JobStepStorage(IMongoDatabase database, TransientRetry retry) : IJo
 
     static bool ShouldIncludeAllJobSteps(JobStepStatus[] statuses) => statuses.Length == 0;
 
-    IMongoCollection<TJobStepState> GetTypedCollection<TJobStepState>() => database.GetCollection<TJobStepState>(WellKnownCollectionNames.JobSteps);
+    static FilterDefinition<BsonDocument> StepTransitionFilter(JobId jobId) =>
+        Builders<BsonDocument>.Filter.Eq("_id", new BsonBinaryData(jobId.Value, GuidRepresentation.Standard));
 
-    IMongoCollection<TJobStepState> GetTypedFailedCollection<TJobStepState>() => database.GetCollection<TJobStepState>(WellKnownCollectionNames.FailedJobSteps);
+    static Task<UpdateResult> ChangeStepTransition(
+        IMongoCollection<BsonDocument> transitions,
+        FilterDefinition<BsonDocument> filter,
+        int inFlightDelta) =>
+        transitions.UpdateOneAsync(
+            filter,
+            Builders<BsonDocument>.Update.Inc(TransitionVersion, 1L).Inc(TransitionsInFlight, inFlightDelta),
+            new UpdateOptions { IsUpsert = true });
+
+    static async Task<(long Version, int InFlight)> ReadStepTransition(
+        IMongoCollection<BsonDocument> transitions,
+        FilterDefinition<BsonDocument> filter)
+    {
+        using var cursor = await transitions.FindAsync(filter).ConfigureAwait(false);
+        var state = await cursor.FirstOrDefaultAsync().ConfigureAwait(false);
+        return state is null ? default : (state[TransitionVersion].AsInt64, state[TransitionsInFlight].AsInt32);
+    }
+
+    static InvalidOperationException UncertainStepCount(JobId jobId) =>
+        new($"Job {jobId} has an in-flight step transition or its steps changed during the read.");
+
+    IMongoCollection<TJobStepState> GetTypedCollection<TJobStepState>() => GetStepCollection<TJobStepState>(WellKnownCollectionNames.JobSteps);
+
+    IMongoCollection<TJobStepState> GetTypedFailedCollection<TJobStepState>() => GetStepCollection<TJobStepState>(WellKnownCollectionNames.FailedJobSteps);
+
+    IMongoCollection<TJobStepState> GetStepCollection<TJobStepState>(string name)
+    {
+        var collection = database.GetCollection<TJobStepState>(name);
+
+        // Do not close the transition until MongoDB acknowledges the step writes.
+        return database.Settings is { WriteConcern.IsAcknowledged: false }
+            ? collection.WithWriteConcern(WriteConcern.Acknowledged)
+            : collection;
+    }
+
+    async Task SaveStep<TJobStepState>(JobId jobId, JobStepId jobStepId, TJobStepState state)
+    {
+        var actualState = (state as JobStepState)!;
+        var failed = ShouldBeStoredInFailedCollection(actualState.Status);
+        var collection = failed ? GetTypedFailedCollection<TJobStepState>() : GetTypedCollection<TJobStepState>();
+        var filter = GetIdFilter<TJobStepState>(jobId, jobStepId);
+        await retry.Execute(
+            $"saving job step {jobStepId} of job {jobId}",
+            () => collection.ReplaceOneAsync(filter, state, new ReplaceOptions { IsUpsert = true })).ConfigureAwait(false);
+
+        // A step that runs again after it failed leaves the failed collection; only a step on a later attempt can be there.
+        if (actualState.Attempt > 1 && !failed)
+        {
+            await retry.Execute(
+                $"removing the failed record of job step {jobStepId} of job {jobId}",
+                () => GetTypedFailedCollection<TJobStepState>().DeleteOneAsync(filter)).ConfigureAwait(false);
+        }
+    }
+
+    async Task<Catch> AttemptStepTransition(JobId jobId, Func<Task> action, bool ensureIndexes = true)
+    {
+        try
+        {
+            if (ensureIndexes)
+            {
+                await EnsureIndexes().ConfigureAwait(false);
+            }
+
+            await WithStepTransition(jobId, action).ConfigureAwait(false);
+            return Catch.Success();
+        }
+        catch (Exception ex)
+        {
+            return ex;
+        }
+    }
+
+    async Task WithStepTransition(JobId jobId, Func<Task> action)
+    {
+        var transitions = StepTransitions.WithWriteConcern(WriteConcern.WMajority);
+        var filter = StepTransitionFilter(jobId);
+        await ChangeStepTransition(transitions, filter, 1).ConfigureAwait(false);
+        await action().ConfigureAwait(false);
+
+        // Leave the marker open if a write was not confirmed: it could still finish on the server.
+        await ChangeStepTransition(transitions, filter, -1).ConfigureAwait(false);
+    }
 
     async Task EnsureIndexes()
     {
@@ -343,7 +404,7 @@ public class JobStepStorage(IMongoDatabase database, TransientRetry retry) : IJo
             var includeFailed = includeAll || ShouldBeStoredInFailedCollection(statuses);
             var filter = StepFilter(jobId, executionId, statuses);
 
-            return await retry.Execute($"getting job steps of job {jobId}", async () =>
+            return await retry.Execute<Catch<IImmutableList<JobStepState>>>($"getting job steps of job {jobId}", async () =>
             {
                 if (!includeFailed)
                 {
@@ -355,7 +416,7 @@ public class JobStepStorage(IMongoDatabase database, TransientRetry retry) : IJo
                 }
                 if (executionId is not null)
                 {
-                    return await ReadExecutionStepsAcrossCollections(filter).ConfigureAwait(false);
+                    return await ReadExecutionStepsAcrossCollections(jobId, filter).ConfigureAwait(false);
                 }
 
                 var failed = await ReadMatchingSteps(FailedCollection, filter).ConfigureAwait(false);
@@ -369,16 +430,27 @@ public class JobStepStorage(IMongoDatabase database, TransientRetry retry) : IJo
         }
     }
 
-    async Task<ImmutableList<JobStepState>> ReadExecutionStepsAcrossCollections(FilterDefinition<JobStepState> filter)
+    async Task<Catch<IImmutableList<JobStepState>>> ReadExecutionStepsAcrossCollections(JobId jobId, FilterDefinition<JobStepState> filter)
     {
-        // A step is copied to the failed collection before it is deleted from the active collection.
-        // Read active first so a step that fails between reads does not vanish from the watchdog's counts.
-        var active = await ReadMatchingSteps(Collection, filter).ConfigureAwait(false);
-        var failed = await ReadMatchingSteps(FailedCollection, filter).ConfigureAwait(false);
+        var transitions = StepTransitions.WithReadPreference(ReadPreference.Primary);
+        var transitionFilter = StepTransitionFilter(jobId);
+        var before = await ReadStepTransition(transitions, transitionFilter).ConfigureAwait(false);
+        if (before.InFlight != 0)
+        {
+            return UncertainStepCount(jobId);
+        }
 
-        // A retry can move a step back to active. Recheck active, but keep the first observation when
-        // neither of the later reads sees the step.
-        var currentActive = await ReadMatchingSteps(Collection, filter).ConfigureAwait(false);
+        var activeCollection = Collection.WithReadPreference(ReadPreference.Primary);
+        var active = await ReadMatchingSteps(activeCollection, filter).ConfigureAwait(false);
+        var failed = await ReadMatchingSteps(FailedCollection.WithReadPreference(ReadPreference.Primary), filter).ConfigureAwait(false);
+        var currentActive = await ReadMatchingSteps(activeCollection, filter).ConfigureAwait(false);
+
+        var after = await ReadStepTransition(transitions, transitionFilter).ConfigureAwait(false);
+        if (after != before)
+        {
+            return UncertainStepCount(jobId);
+        }
+
         return currentActive.Concat(failed).Concat(active)
             .DistinctBy(step => (step.Id, step.ExecutionStamp)).ToImmutableList();
     }

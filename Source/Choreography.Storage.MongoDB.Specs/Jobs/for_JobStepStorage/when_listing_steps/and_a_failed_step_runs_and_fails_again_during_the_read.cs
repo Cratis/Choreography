@@ -10,7 +10,7 @@ using MongoDB.Driver.Core.Events;
 
 namespace Cratis.Choreography.Storage.MongoDB.Jobs.for_JobStepStorage.when_listing_steps;
 
-public class and_a_step_fails_during_the_read : Jobs.given.a_database
+public class and_a_failed_step_runs_and_fails_again_during_the_read : Jobs.given.a_database
 {
     readonly string _databaseName = $"step-transition-specs-{Guid.NewGuid():N}";
     readonly JobId _jobId = JobId.New();
@@ -19,7 +19,8 @@ public class and_a_step_fails_during_the_read : Jobs.given.a_database
     MongoClient _reader;
     MongoClient _writer;
     JobStepStorage _writes;
-    int _finds;
+    int _activeReads;
+    int _completedMoves;
     Catch<IImmutableList<JobStepState>> _result;
 
     async Task Establish()
@@ -28,7 +29,7 @@ public class and_a_step_fails_during_the_read : Jobs.given.a_database
         var settings = new MongoClientSettings { Server = new("127.0.0.1", port), ServerSelectionTimeout = TimeSpan.FromSeconds(5) };
         _writer = new(settings);
         _writes = new(_writer.GetDatabase(_databaseName));
-        (await _writes.Save(_jobId, _stepId, Step(JobStepStatus.Running))).IsSuccess.ShouldBeTrue();
+        (await _writes.Save(_jobId, _stepId, Step(JobStepStatus.Failed, 1))).IsSuccess.ShouldBeTrue();
 
         settings = settings.Clone();
         settings.ClusterConfigurator = cluster => cluster.Subscribe<CommandSucceededEvent>(AfterRead);
@@ -37,7 +38,12 @@ public class and_a_step_fails_during_the_read : Jobs.given.a_database
 
     async Task Because() => _result = await new JobStepStorage(_reader.GetDatabase(_databaseName)).GetForExecution(_jobId, _executionId);
 
-    [Fact] void should_account_for_the_failed_step_once() => _result.AsT0.Select(step => step.Status).ShouldEqual([JobStepStatus.Failed]);
+    [Fact]
+    void should_report_an_uncertain_read_instead_of_an_empty_execution()
+    {
+        _completedMoves.ShouldEqual(2);
+        _result.TryGetException(out _).ShouldBeTrue();
+    }
 
     async Task Destroy()
     {
@@ -51,12 +57,30 @@ public class and_a_step_fails_during_the_read : Jobs.given.a_database
 
     void AfterRead(CommandSucceededEvent command)
     {
-        if (command.CommandName == "find" && Interlocked.Increment(ref _finds) == 1)
+        if (command.CommandName != "find")
         {
-            // Complete the move before the next collection read can start. The separate client has no read hook.
-            _writes.MoveToFailed(_jobId, _stepId, Step(JobStepStatus.Failed)).GetAwaiter().GetResult().IsSuccess.ShouldBeTrue();
+            return;
+        }
+
+        var collection = command.Reply["cursor"]["ns"].AsString;
+
+        // Each move completes before the next read starts, leaving the collection it exited empty for that read.
+        if (collection == $"{_databaseName}.{WellKnownCollectionNames.JobSteps}" && Interlocked.Increment(ref _activeReads) == 1)
+        {
+            if (_writes.Save(_jobId, _stepId, Step(JobStepStatus.Running, 2)).GetAwaiter().GetResult().IsSuccess)
+            {
+                Interlocked.Increment(ref _completedMoves);
+            }
+        }
+        else if (collection == $"{_databaseName}.{WellKnownCollectionNames.FailedJobSteps}" &&
+            _writes.MoveToFailed(_jobId, _stepId, Step(JobStepStatus.Failed, 2)).GetAwaiter().GetResult().IsSuccess)
+        {
+            Interlocked.Increment(ref _completedMoves);
         }
     }
 
-    JobStepState Step(JobStepStatus status) => new() { Id = new(_jobId, _stepId), ExecutionStamp = _executionId, Status = status };
+    JobStepState Step(JobStepStatus status, int attempt) => new()
+    {
+        Id = new(_jobId, _stepId), ExecutionStamp = _executionId, Status = status, Attempt = attempt
+    };
 }

@@ -31,6 +31,8 @@ public class a_database : Specification
     {
         _database = Substitute.For<IMongoDatabase>();
         _database.DatabaseNamespace.Returns(new DatabaseNamespace(DatabaseName));
+        var transitions = Collection<BsonDocument>(JobStepStorage.StepTransitionsCollectionName);
+        transitions.WithWriteConcern(WriteConcern.WMajority).Returns(transitions);
     }
 
     protected IMongoCollection<TDocument> Collection<TDocument>(string name)
