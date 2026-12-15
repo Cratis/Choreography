@@ -5,6 +5,8 @@ using Cratis.Choreography.Storage;
 using Cratis.Choreography.Storage.Jobs;
 using Cratis.Monads;
 using OneOf.Types;
+using System.Collections.Concurrent;
+using System.Diagnostics;
 using Orleans.Storage;
 
 namespace Cratis.Choreography.Jobs;
@@ -19,6 +21,8 @@ namespace Cratis.Choreography.Jobs;
 /// <param name="writeTimeout">The deadline for one state write, retries included. Reads are not bounded.</param>
 public class JobStepGrainStorageProvider(IJobsStorage jobsStorage, TimeSpan writeTimeout) : IGrainStorage
 {
+    readonly ConcurrentDictionary<(JobStepKey Key, JobStepId Step), Task> _inFlight = new();
+
     /// <summary>
     /// The default deadline for one state write.
     /// </summary>
@@ -98,15 +102,15 @@ public class JobStepGrainStorageProvider(IJobsStorage jobsStorage, TimeSpan writ
         {
             case JobStepStatus.CompletedWithFailure:
             case JobStepStatus.Failed:
-                await Bounded(HandleCatchNone(jobStepStorage.MoveToFailed(key.JobId, jobStepId, grainState.State), type, methodName), type, methodName);
+                await Bounded((key, jobStepId), () => HandleCatchNone(jobStepStorage.MoveToFailed(key.JobId, jobStepId, grainState.State), type, methodName), type, methodName);
                 break;
 
             case JobStepStatus.CompletedSuccessfully:
             case JobStepStatus.Removing:
-                await Bounded(HandleCatch(jobStepStorage.Remove(key.JobId, jobStepId), type, methodName), type, methodName);
+                await Bounded((key, jobStepId), () => HandleCatch(jobStepStorage.Remove(key.JobId, jobStepId), type, methodName), type, methodName);
                 break;
             default:
-                await Bounded(HandleCatchNone(jobStepStorage.Save(key.JobId, jobStepId, grainState.State), type, methodName), type, methodName);
+                await Bounded((key, jobStepId), () => HandleCatchNone(jobStepStorage.Save(key.JobId, jobStepId, grainState.State), type, methodName), type, methodName);
                 break;
         }
     }
@@ -142,13 +146,38 @@ public class JobStepGrainStorageProvider(IJobsStorage jobsStorage, TimeSpan writ
         return Task.CompletedTask;
     }
 
-    async Task Bounded(Task write, Type type, string methodName)
+    async Task Bounded((JobStepKey Key, JobStepId Step) step, Func<Task> startWrite, Type type, string methodName)
     {
-        // The storage write takes no cancellation token, so a write that never settles is abandoned
-        // rather than awaited, which releases the step gate the caller holds.
+        // The storage write takes no cancellation token, so a write that never settles is abandoned rather than
+        // awaited, which releases the step gate the caller holds. An abandoned write may still land later, so the
+        // next write for the same step waits for it first (within the same deadline); otherwise the stale write
+        // could overwrite newer state or resurrect a removed or failed step.
+        var clock = Stopwatch.StartNew();
         try
         {
-            await write.WaitAsync(writeTimeout);
+            if (_inFlight.TryGetValue(step, out var previous))
+            {
+                await previous.WaitAsync(writeTimeout);
+            }
+        }
+        catch (TimeoutException ex)
+        {
+            throw new JobStepGrainStorageProviderError(type, ex, methodName);
+        }
+        catch
+        {
+            // The previous write settled with its own error; it can no longer land, so go on.
+        }
+
+        var write = startWrite();
+        _inFlight[step] = write;
+        _ = write.ContinueWith(
+            settled => _inFlight.TryRemove(new KeyValuePair<(JobStepKey, JobStepId), Task>(step, settled)),
+            TaskScheduler.Default);
+
+        try
+        {
+            await write.WaitAsync(writeTimeout - clock.Elapsed > TimeSpan.Zero ? writeTimeout - clock.Elapsed : TimeSpan.Zero);
         }
         catch (TimeoutException ex)
         {
