@@ -236,15 +236,29 @@ public class JobStorage(
     }
 
     /// <inheritdoc/>
-    public async Task<Catch<bool>> RemoveTerminal(JobId jobId)
+    public Task<Catch<bool>> RemoveTerminal(JobId jobId) => RemoveTerminalCore(jobId, false, null, null);
+
+    /// <inheritdoc/>
+    public Task<Catch<bool>> RemoveTerminal(JobId jobId, Guid? expectedExecutionId, DateTimeOffset? createdBefore) =>
+        RemoveTerminalCore(jobId, true, expectedExecutionId, createdBefore);
+
+    /// <inheritdoc/>
+    public async Task<Catch<bool>> TryReopenFailed<TJobState>(JobId jobId, Guid? expectedExecutionId, TJobState reopened)
     {
         try
         {
+            var state = (JobState)(object)reopened!;
+            var json = JsonSerializer.Serialize(reopened, _jsonSerializerOptions);
             await using var dbContext = contextFactory();
-            var deleted = await dbContext.Jobs
-                .Where(job => job.Id == jobId.Value && _terminalStatuses.Contains(job.Status))
-                .ExecuteDeleteAsync();
-            return deleted == 1;
+            var updated = await dbContext.Jobs
+                .Where(job => job.Id == jobId.Value && job.Status == JobStatus.Failed && job.ExecutionId == expectedExecutionId)
+                .ExecuteUpdateAsync(update => update
+                    .SetProperty(job => job.Type, state.Type.Value)
+                    .SetProperty(job => job.Status, state.Status)
+                    .SetProperty(job => job.Created, state.Created)
+                    .SetProperty(job => job.ExecutionId, state.ExecutionId)
+                    .SetProperty(job => job.StateJson, json));
+            return updated == 1;
         }
         catch (Exception ex)
         {
@@ -276,6 +290,11 @@ public class JobStorage(
             }
 
             var jobState = JsonSerializer.Deserialize<TJobState>(job.StateJson, _jsonSerializerOptions);
+            if (jobState is JobState state)
+            {
+                state.ExecutionId = job.ExecutionId;
+            }
+
             return jobState is not null ? jobState : JobError.NotFound;
         }
         catch (Exception ex)
@@ -308,6 +327,7 @@ public class JobStorage(
                 job.Type = jobState.Type.Value;
                 job.Status = jobState.Status;
                 job.Created = jobState.Created;
+                job.ExecutionId = jobState.ExecutionId;
             }
 
             await dbContext.Jobs.Upsert(job);
@@ -405,6 +425,45 @@ public class JobStorage(
         var derived = new JsonSerializerOptions(source);
         derived.Converters.Add(new JobStateConverter(jobTypes));
         return derived;
+    }
+
+    async Task<Catch<bool>> RemoveTerminalCore(JobId jobId, bool matchExecution, Guid? expectedExecutionId, DateTimeOffset? createdBefore)
+    {
+        try
+        {
+            await using var dbContext = contextFactory();
+            var query = dbContext.Jobs.Where(job => job.Id == jobId.Value && _terminalStatuses.Contains(job.Status));
+            if (matchExecution)
+            {
+                query = query.Where(job => job.ExecutionId == expectedExecutionId);
+            }
+
+            if (createdBefore is { } cutoff)
+            {
+                if (dbContext.Database.IsSqlite())
+                {
+                    // SQLite stores offsets as text. Compare instants on read and include that exact value in the delete.
+                    var created = await query.Select(job => (DateTimeOffset?)job.Created).SingleOrDefaultAsync();
+                    if (created is null || created >= cutoff)
+                    {
+                        return false;
+                    }
+
+                    query = query.Where(job => job.Created == created);
+                }
+                else
+                {
+                    query = query.Where(job => job.Created < cutoff);
+                }
+            }
+
+            var deleted = await query.ExecuteDeleteAsync();
+            return deleted == 1;
+        }
+        catch (Exception ex)
+        {
+            return ex;
+        }
     }
 
     bool IsRegistered(Job job)

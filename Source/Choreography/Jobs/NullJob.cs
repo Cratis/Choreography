@@ -30,6 +30,9 @@ public class NullJob : IJob
     public Task<Result<ResumeJobSuccess, ResumeJobError>> ResumeIfRunning() => Task.FromResult(Result.Success<ResumeJobSuccess, ResumeJobError>(ResumeJobSuccess.JobIsNotRunning));
 
     /// <inheritdoc/>
+    public Task<Result<StartJobError>> Restart() => Task.FromResult<Result<StartJobError>>(StartJobError.NotFailed);
+
+    /// <inheritdoc/>
     public Task<Result<RemoveJobError>> Remove() => Task.FromResult(Result.Success<RemoveJobError>());
 
     /// <inheritdoc/>

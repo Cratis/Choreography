@@ -13,7 +13,7 @@ namespace Cratis.Choreography.Storage.MongoDB.Jobs.for_JobStorage.given;
 public class a_job_storage : Jobs.given.a_database
 {
     protected static readonly JobType KnownJobType = new("custom-job-name");
-    protected static readonly IJobTypes JobTypes = Substitute.For<IJobTypes, IJobTypesCatalog>();
+    protected internal static readonly IJobTypes JobTypes = Substitute.For<IJobTypes, IJobTypesCatalog>();
     protected JobStorage _storage;
     protected IMongoCollection<JobState> _collection;
     protected JobState _firstJob;
@@ -22,6 +22,7 @@ public class a_job_storage : Jobs.given.a_database
 
     static a_job_storage()
     {
+        EnsureConventions();
         JobTypes.GetClrTypeFor(Arg.Any<JobType>()).Returns(call => call.Arg<JobType>() == KnownJobType
             ? Result.Success<Type, IJobTypes.GetClrTypeForError>(typeof(IJob))
             : Result.Failed<Type, IJobTypes.GetClrTypeForError>(IJobTypes.GetClrTypeForError.CouldNotFindType));

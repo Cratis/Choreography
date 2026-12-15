@@ -52,6 +52,14 @@ public interface IJobs
     Task<DeleteJobResult> Delete(JobKey key, JobId jobId);
 
     /// <summary>
+    /// Restarts a known failed job whose steps never ran, through its grain. A job whose steps may have run is refused with <see cref="StartJobError.StepsMayHaveRun"/>.
+    /// </summary>
+    /// <param name="key">The job's storage scope and namespace.</param>
+    /// <param name="jobId">The job identity.</param>
+    /// <returns>The restart outcome. Storage and grain-call exceptions propagate.</returns>
+    Task<RestartJobResult> Restart(JobKey key, JobId jobId);
+
+    /// <summary>
     /// Stops a known job and waits until its steps are drained, through its grain; see <see cref="IJobDrain.StopAndDrain"/>.
     /// </summary>
     /// <param name="key">The job's storage scope and namespace.</param>

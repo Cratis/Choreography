@@ -40,6 +40,25 @@ public class JobStepStorage(Func<JobsDbContext> contextFactory, JsonSerializerOp
     public Task<Catch> RemoveAllForJob(JobId jobId) => RemoveWhere(js => js.JobId == jobId.Value);
 
     /// <inheritdoc/>
+    public Task<Catch> RemoveAllForJob(JobId jobId, Guid executionId) =>
+        RemoveWhere(step => step.JobId == jobId.Value && step.ExecutionStamp == executionId);
+
+    /// <inheritdoc/>
+    public async Task<Catch<IReadOnlyCollection<JobId>>> GetJobIdsWithSteps()
+    {
+        try
+        {
+            await using var dbContext = contextFactory();
+            var owners = await dbContext.JobSteps.Select(step => step.JobId).Distinct().ToListAsync();
+            return Catch.Success<IReadOnlyCollection<JobId>>([.. owners.Select(id => (JobId)id)]);
+        }
+        catch (Exception exception)
+        {
+            return exception;
+        }
+    }
+
+    /// <inheritdoc/>
     public Task<Catch> RemoveAllNonFailedForJob(JobId jobId) => RemoveWhere(js => js.JobId == jobId.Value && js.Status != JobStepStatus.Failed);
 
     /// <inheritdoc/>
@@ -161,6 +180,11 @@ public class JobStepStorage(Func<JobsDbContext> contextFactory, JsonSerializerOp
             }
 
             var jobStepState = (TJobStepState?)_serialization.Deserialize(jobStep.StateJson, typeof(TJobStepState));
+            if (jobStepState is JobStepState state)
+            {
+                state.ExecutionStamp = jobStep.ExecutionStamp;
+            }
+
             return jobStepState is not null ? jobStepState : JobStepError.NotFound;
         }
         catch (Exception ex)
@@ -234,6 +258,7 @@ public class JobStepStorage(Func<JobsDbContext> contextFactory, JsonSerializerOp
                     jobStep.Type = stepState.Type.Value;
                     jobStep.Name = stepState.Name.Value;
                     jobStep.IsPrepared = stepState.IsPrepared;
+                    jobStep.ExecutionStamp = stepState.ExecutionStamp;
                 }
 
                 await dbContext.SaveChangesAsync();

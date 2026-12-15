@@ -27,7 +27,8 @@ public static class JobConverters
                 Id = (JobId)entity.Id,
                 Type = new JobType(entity.Type),
                 Status = entity.Status,
-                Created = entity.Created
+                Created = entity.Created,
+                ExecutionId = entity.ExecutionId
             };
         }
 
@@ -38,6 +39,7 @@ public static class JobConverters
         jobState.Type = new JobType(entity.Type);
         jobState.Status = entity.Status;
         jobState.Created = entity.Created;
+        jobState.ExecutionId = entity.ExecutionId;
 
         return jobState;
     }
@@ -55,6 +57,7 @@ public static class JobConverters
             Type = jobState.Type.Value,
             Status = jobState.Status,
             Created = jobState.Created,
+            ExecutionId = jobState.ExecutionId,
             StateJson = JsonSerializer.Serialize(jobState, options)
         };
 }

@@ -137,6 +137,9 @@ public static partial class JobsManagerLogMessages
     [LoggerMessage(LogLevel.Warning, "Failed to clean up orphaned step plans")]
     public static partial void FailedToCleanUpOrphanedStepPlans(this ILogger<JobsManager> logger, Exception exception);
 
+    [LoggerMessage(LogLevel.Warning, "Failed to clean up orphaned job steps")]
+    public static partial void FailedToCleanUpOrphanedSteps(this ILogger<JobsManager> logger, Exception exception);
+
     [LoggerMessage(LogLevel.Warning, "Failed to remove terminal job {JobId}")]
     public static partial void FailedToRemoveTerminalJob(this ILogger<JobsManager> logger, JobId jobId, Exception exception);
 

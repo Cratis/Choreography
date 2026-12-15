@@ -10,6 +10,7 @@
         <TargetFrameworks>net11.0</TargetFrameworks>
     </PropertyGroup>
     <ItemGroup>
+        <Compile Include="../Choreography.Storage.Specs/Jobs/given/execution_fencing.cs" Link="Jobs/given/execution_fencing.cs" />
         <ProjectReference Include="../Choreography/Choreography.csproj" />
         <ProjectReference Include="../Choreography.Storage/Choreography.Storage.csproj" />
         <ProjectReference Include="../Choreography.Storage.Sql/Choreography.Storage.Sql.csproj" />

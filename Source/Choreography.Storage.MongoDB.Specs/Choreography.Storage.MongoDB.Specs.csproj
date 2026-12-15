@@ -14,6 +14,7 @@
         <PackageReference Include="OrleansTestKit10" />
     </ItemGroup>
     <ItemGroup>
+        <Compile Include="../Choreography.Storage.Specs/Jobs/given/execution_fencing.cs" Link="Jobs/given/execution_fencing.cs" />
         <ProjectReference Include="../Choreography/Choreography.csproj" />
         <ProjectReference Include="../Choreography.Storage/Choreography.Storage.csproj" />
         <ProjectReference Include="../Choreography.Storage.MongoDB/Choreography.Storage.MongoDB.csproj" />

@@ -26,7 +26,7 @@ public sealed class JobStorage(IJobTypes jobTypes) : IJobStorage, IDisposable
         try
         {
             return Task.FromResult<Catch<JobState, JobError>>(
-                _jobs.TryGetValue(jobId, out var job) ? job : JobError.NotFound);
+                _jobs.TryGetValue(jobId, out var job) ? job.CopyForStorage() : JobError.NotFound);
         }
         catch (Exception ex)
         {
@@ -57,7 +57,7 @@ public sealed class JobStorage(IJobTypes jobTypes) : IJobStorage, IDisposable
                 .ThenBy(job => job.Id)
                 .Skip(Math.Max(0, query.Skip));
             var page = query.Take > 0 ? jobs.Take(query.Take) : jobs;
-            return Task.FromResult<Catch<IImmutableList<JobState>>>(page.ToImmutableList());
+            return Task.FromResult<Catch<IImmutableList<JobState>>>(page.Select(job => job.CopyForStorage()).ToImmutableList());
         }
         catch (Exception ex)
         {
@@ -95,20 +95,28 @@ public sealed class JobStorage(IJobTypes jobTypes) : IJobStorage, IDisposable
     }
 
     /// <inheritdoc/>
-    public Task<Catch<bool>> RemoveTerminal(JobId jobId)
+    public Task<Catch<bool>> RemoveTerminal(JobId jobId) => RemoveTerminal(jobId, _ => true);
+
+    /// <inheritdoc/>
+    public Task<Catch<bool>> RemoveTerminal(JobId jobId, Guid? expectedExecutionId, DateTimeOffset? createdBefore) =>
+        RemoveTerminal(jobId, job => job.ExecutionId == expectedExecutionId && (createdBefore is null || job.Created < createdBefore));
+
+    /// <inheritdoc/>
+    public Task<Catch<bool>> TryReopenFailed<TJobState>(JobId jobId, Guid? expectedExecutionId, TJobState reopened)
     {
         try
         {
-            if (!_jobs.TryGetValue(jobId, out var job) || !IsTerminal(job.Status))
+            var replacement = ((JobState)(object)reopened!).CopyForStorage();
+            while (_jobs.TryGetValue(jobId, out var job) && job.Status is JobStatus.Failed && job.ExecutionId == expectedExecutionId)
             {
-                return Task.FromResult<Catch<bool>>(false);
+                if (_jobs.TryUpdate(jobId, replacement, job))
+                {
+                    PublishSnapshot();
+                    return Task.FromResult<Catch<bool>>(true);
+                }
             }
-            var removed = ((ICollection<KeyValuePair<JobId, JobState>>)_jobs).Remove(new(jobId, job));
-            if (removed)
-            {
-                PublishSnapshot();
-            }
-            return Task.FromResult<Catch<bool>>(removed);
+
+            return Task.FromResult<Catch<bool>>(false);
         }
         catch (Exception ex)
         {
@@ -126,9 +134,9 @@ public sealed class JobStorage(IJobTypes jobTypes) : IJobStorage, IDisposable
                 return Task.FromResult<Catch<TJobState, JobError>>(error);
             }
 
-            if (_jobs.TryGetValue(jobId, out var job) && job is TJobState typed)
+            if (_jobs.TryGetValue(jobId, out var job) && job is TJobState)
             {
-                return Task.FromResult<Catch<TJobState, JobError>>(typed);
+                return Task.FromResult<Catch<TJobState, JobError>>((TJobState)(object)job.CopyForStorage());
             }
 
             return Task.FromResult<Catch<TJobState, JobError>>(JobError.NotFound);
@@ -149,7 +157,7 @@ public sealed class JobStorage(IJobTypes jobTypes) : IJobStorage, IDisposable
                 return Task.FromResult<Catch<None, JobError>>(error);
             }
 
-            _jobs[jobId] = (state as JobState)!;
+            _jobs[jobId] = (state as JobState)!.CopyForStorage();
             PublishSnapshot();
             return Task.FromResult<Catch<None, JobError>>(default(None));
         }
@@ -175,6 +183,7 @@ public sealed class JobStorage(IJobTypes jobTypes) : IJobStorage, IDisposable
             }
 
             var jobs = FilterByStatus(_jobs.Values.Where(_ => _.Type == jobType), statuses)
+                .Select(job => job.CopyForStorage())
                 .OfType<TJobState>()
                 .ToImmutableList();
 
@@ -194,6 +203,27 @@ public sealed class JobStorage(IJobTypes jobTypes) : IJobStorage, IDisposable
 
     static bool IsTerminal(JobStatus status) => status is JobStatus.CompletedSuccessfully or JobStatus.CompletedWithFailures or JobStatus.Failed;
 
+    Task<Catch<bool>> RemoveTerminal(JobId jobId, Func<JobState, bool> matches)
+    {
+        try
+        {
+            if (!_jobs.TryGetValue(jobId, out var job) || !IsTerminal(job.Status) || !matches(job))
+            {
+                return Task.FromResult<Catch<bool>>(false);
+            }
+            var removed = ((ICollection<KeyValuePair<JobId, JobState>>)_jobs).Remove(new(jobId, job));
+            if (removed)
+            {
+                PublishSnapshot();
+            }
+            return Task.FromResult<Catch<bool>>(removed);
+        }
+        catch (Exception ex)
+        {
+            return Task.FromResult<Catch<bool>>(ex);
+        }
+    }
+
     Task<Catch<IImmutableList<JobState>>> ReadJobs(JobStatus[] statuses, bool excludeFinalizedStops)
     {
         try
@@ -202,7 +232,7 @@ public sealed class JobStorage(IJobTypes jobTypes) : IJobStorage, IDisposable
             var result = excludeFinalizedStops
                 ? jobs.Where(job => !(job.Status is JobStatus.Stopped && job.StopFinalized))
                 : jobs;
-            return Task.FromResult<Catch<IImmutableList<JobState>>>(result.ToImmutableList());
+            return Task.FromResult<Catch<IImmutableList<JobState>>>(result.Select(job => job.CopyForStorage()).ToImmutableList());
         }
         catch (Exception ex)
         {
@@ -210,5 +240,5 @@ public sealed class JobStorage(IJobTypes jobTypes) : IJobStorage, IDisposable
         }
     }
 
-    void PublishSnapshot() => _subject.OnNext([.. _jobs.Values]);
+    void PublishSnapshot() => _subject.OnNext([.. _jobs.Values.Select(job => job.CopyForStorage())]);
 }
