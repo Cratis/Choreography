@@ -634,7 +634,7 @@ public class JobsManager(
             // A live row without an ID may have been rewritten by an older silo; it cannot prove the stamp is orphaned.
             if (job.Match(state => state.ExecutionId is { } current && current != executionId, error => error is Storage.Jobs.JobError.NotFound, _ => false))
             {
-                await RemoveStampedSteps(jobId, executionId);
+                await RemoveExecutionSteps(jobId, executionId);
             }
         }
     }
@@ -669,16 +669,24 @@ public class JobsManager(
                 return Task.FromResult(false);
             });
 
-        // Unstamped pre-upgrade steps cannot safely be attributed to a removed execution. Leave them for explicit cleanup.
-        if (removed && job.ExecutionId is { } executionId)
+        if (!removed)
         {
-            await RemoveStampedSteps(job.Id, executionId);
+            return;
+        }
+
+        // Clear legacy leftovers only after winning the row delete. New executions stamp their steps.
+        await RemoveExecutionSteps(job.Id, null);
+        if (job.ExecutionId is { } executionId)
+        {
+            await RemoveExecutionSteps(job.Id, executionId);
         }
     }
 
-    async Task RemoveStampedSteps(JobId jobId, Guid executionId)
+    async Task RemoveExecutionSteps(JobId jobId, Guid? executionId)
     {
-        var removed = await _jobStepStorage!.RemoveAllForJob(jobId, executionId);
+        var removed = executionId is { } stamp
+            ? await _jobStepStorage!.RemoveAllForJob(jobId, stamp)
+            : await _jobStepStorage!.RemoveUnstampedForJob(jobId);
         if (removed.TryGetException(out var exception))
         {
             logger.FailedToRemoveTerminalJobSteps(jobId, exception);

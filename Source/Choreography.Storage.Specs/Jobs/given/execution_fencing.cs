@@ -59,6 +59,22 @@ public abstract class execution_fencing : Specification
     protected void LeaveTheReplacementAndUnstampedSteps() => _remainingStamps.ToHashSet().SetEquals([_replacement, null]).ShouldBeTrue();
     protected void FindStepOwnersForOrphanCleanup() => _owners.ToHashSet().SetEquals([_owner, _otherOwner]).ShouldBeTrue();
 
+    protected async Task RemoveOnlyUnstampedStepsForTheJob()
+    {
+        // Exercise both the active and failed stores, with steps both with and without a stamp in each.
+        await SaveStep(_owner, null, JobStepStatus.Running);
+        await SaveStep(_owner, _replacement, JobStepStatus.Failed);
+        await SaveStep(_otherOwner, null, JobStepStatus.Failed);
+
+        (await Storage.JobSteps.RemoveUnstampedForJob(_owner)).IsSuccess.ShouldBeTrue();
+
+        var remaining = (await Storage.JobSteps.GetForJob(_owner)).AsT0;
+        remaining.Select(step => (step.Status, step.ExecutionStamp)).ShouldContainOnly(
+            [(JobStepStatus.Running, _replacement), (JobStepStatus.Failed, _replacement)]);
+        var otherRemaining = (await Storage.JobSteps.GetForJob(_otherOwner)).AsT0;
+        otherRemaining.Select(step => step.ExecutionStamp).ShouldContainOnly([_oldExecution, null]);
+    }
+
     static JobState Job(JobId id, JobStatus status, Guid? executionId) => new()
     {
         Id = id,

@@ -47,17 +47,25 @@ public partial class JobGrainStorageProvider(IJobsStorage jobsStorage) : IGrainS
 
             if (grainState.State is JobState { Status: JobStatus.CompletedSuccessfully or JobStatus.CompletedWithFailures } completed)
             {
-                // Automatic cleanup owns only the completed execution. Unstamped steps cannot be attributed to it.
+                // Automatic cleanup owns only the completed execution, even if the job ID has been reused.
                 if (completed.ExecutionId is { } executionId)
                 {
                     await HandleCatch(jobStepStorage.RemoveAllForJob(jobId, executionId), type, nameof(ClearStateAsync));
+                    var removed = await jobStorage.RemoveTerminal(jobId, executionId, null);
+                    await removed.Match(
+                        _ => Task.CompletedTask,
+                        error => Task.FromException(new JobGrainStorageProviderError(type, error, nameof(ClearStateAsync))));
+                }
+                else
+                {
+                    await HandleCatch(jobStorage.Remove(jobId), type, nameof(ClearStateAsync));
                 }
             }
             else
             {
                 await HandleCatch(jobStepStorage.RemoveAllForJob(jobId), type, nameof(ClearStateAsync));
+                await HandleCatch(jobStorage.Remove(jobId), type, nameof(ClearStateAsync));
             }
-            await HandleCatch(jobStorage.Remove(jobId), type, nameof(ClearStateAsync));
 
             // Only once the job is gone: until then a job document that still says it has a plan needs it.
             if (grainState.State is JobState { StoredStepPlanIncarnation: { } incarnation } && storage.StepPlans is { } stepPlans)

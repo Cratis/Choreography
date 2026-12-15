@@ -40,21 +40,10 @@ public class JobStepStorage(Func<JobsDbContext> contextFactory, JsonSerializerOp
     public Task<Catch> RemoveAllForJob(JobId jobId) => RemoveWhere(js => js.JobId == jobId.Value);
 
     /// <inheritdoc/>
-    public async Task<Catch> RemoveAllForJob(JobId jobId, Guid executionId)
-    {
-        try
-        {
-            await using var dbContext = contextFactory();
-            await dbContext.JobSteps
-                .Where(step => step.JobId == jobId.Value && step.ExecutionStamp == executionId)
-                .ExecuteDeleteAsync();
-            return Catch.Success();
-        }
-        catch (Exception exception)
-        {
-            return exception;
-        }
-    }
+    public Task<Catch> RemoveAllForJob(JobId jobId, Guid executionId) => RemoveForStamp(jobId, executionId);
+
+    /// <inheritdoc/>
+    public Task<Catch> RemoveUnstampedForJob(JobId jobId) => RemoveForStamp(jobId, null);
 
     /// <inheritdoc/>
     public async Task<Catch<IReadOnlyCollection<JobId>>> GetJobIdsWithSteps()
@@ -304,6 +293,22 @@ public class JobStepStorage(Func<JobsDbContext> contextFactory, JsonSerializerOp
     {
         var query = dbContext.JobSteps.Where(js => js.JobId == jobId.Value);
         return statuses.Length > 0 ? query.Where(js => statuses.Contains(js.Status)) : query;
+    }
+
+    async Task<Catch> RemoveForStamp(JobId jobId, Guid? executionId)
+    {
+        try
+        {
+            await using var dbContext = contextFactory();
+            await dbContext.JobSteps
+                .Where(step => step.JobId == jobId.Value && step.ExecutionStamp == executionId)
+                .ExecuteDeleteAsync();
+            return Catch.Success();
+        }
+        catch (Exception exception)
+        {
+            return exception;
+        }
     }
 
     async Task<Catch> RemoveWhere(Expression<Func<JobStep, bool>> predicate)

@@ -53,6 +53,14 @@ public class with_more_jobs_than_the_cleanup_page : given.the_manager
     [Fact] void should_remove_steps_for_the_oldest_terminal_job() => _jobStepStorage.Received(1).RemoveAllForJob(_oldestTerminalJob, _oldestTerminalJob);
     [Fact] void should_remove_steps_for_the_second_oldest_terminal_job() => _jobStepStorage.Received(1).RemoveAllForJob(_secondOldestTerminalJob, _secondOldestTerminalJob);
     [Fact] void should_remove_the_oldest_terminal_job_conditionally() => _jobStorage.Received(1).RemoveTerminal(_oldestTerminalJob, (Guid)_oldestTerminalJob, Arg.Any<DateTimeOffset?>());
+
+    [Fact]
+    void should_remove_unstamped_steps_after_removing_the_terminal_job() => Received.InOrder(() =>
+    {
+        _ = _jobStorage.RemoveTerminal(_oldestTerminalJob, (Guid)_oldestTerminalJob, Arg.Any<DateTimeOffset?>());
+        _ = _jobStepStorage.RemoveUnstampedForJob(_oldestTerminalJob);
+    });
+
     [Fact] void should_remove_the_second_oldest_terminal_job_conditionally() => _jobStorage.Received(1).RemoveTerminal(_secondOldestTerminalJob, (Guid)_secondOldestTerminalJob, Arg.Any<DateTimeOffset?>());
     [Fact] void should_remove_the_terminal_job_on_the_next_page() => _jobStorage.Received(1).RemoveTerminal(_thirdOldestTerminalJob, (Guid)_thirdOldestTerminalJob, Arg.Any<DateTimeOffset?>());
     [Fact] void should_not_remove_a_recent_terminal_job() => _jobStorage.DidNotReceive().RemoveTerminal(_recentTerminalJob, (Guid)_recentTerminalJob, Arg.Any<DateTimeOffset?>());

@@ -73,6 +73,7 @@ public class the_manager : Specification
         _jobStorage.RemoveTerminal(Arg.Any<JobId>(), Arg.Any<Guid?>(), Arg.Any<DateTimeOffset?>()).Returns(Task.FromResult(Catch.Success(false)));
 
         _jobStepStorage.RemoveAllForJob(Arg.Any<JobId>(), Arg.Any<Guid>()).Returns(Task.FromResult(Catch.Success()));
+        _jobStepStorage.RemoveUnstampedForJob(Arg.Any<JobId>()).Returns(Task.FromResult(Catch.Success()));
         _jobStepStorage.GetJobIdsWithSteps().Returns(Task.FromResult(Catch.Success<IReadOnlyCollection<JobId>>([])));
 
         _options = Substitute.For<IOptions<JobsOptions>>();
@@ -110,6 +111,7 @@ public class the_manager : Specification
     {
         public abstract Task<Catch> RemoveAllForJob(JobId jobId);
         public abstract Task<Catch> RemoveAllForJob(JobId jobId, Guid executionId);
+        public abstract Task<Catch> RemoveUnstampedForJob(JobId jobId);
         public abstract Task<Catch<IReadOnlyCollection<JobId>>> GetJobIdsWithSteps();
         public abstract Task<Catch> RemoveAllNonFailedForJob(JobId jobId);
         public abstract Task<Catch> Remove(JobId jobId, JobStepId jobStepId);

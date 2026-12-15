@@ -29,6 +29,13 @@ public interface IJobStepStorage
     Task<Catch> RemoveAllForJob(JobId jobId, Guid executionId) => Task.FromResult(Catch.Success());
 
     /// <summary>
+    /// Removes only unstamped steps for a job after retention has removed its terminal row.
+    /// </summary>
+    /// <param name="jobId">The job the steps belong to.</param>
+    /// <returns>The result of removing the unstamped steps. The default does not delete anything.</returns>
+    Task<Catch> RemoveUnstampedForJob(JobId jobId) => Task.FromResult(Catch.Success());
+
+    /// <summary>
     /// Finds the owners of stored steps that may need orphan cleanup.
     /// </summary>
     /// <returns>The job IDs with steps, or an empty collection when the provider does not support the sweep.</returns>
