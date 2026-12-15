@@ -26,6 +26,17 @@ public sealed class JobStepStorage : IJobStepStorage
     });
 
     /// <inheritdoc/>
+    public Task<Catch> RemoveAllForJob(JobId jobId, Guid executionId) => RemoveForStamp(jobId, executionId);
+
+    /// <inheritdoc/>
+    public Task<Catch> RemoveUnstampedForJob(JobId jobId) => RemoveForStamp(jobId, null);
+
+    /// <inheritdoc/>
+    public Task<Catch<IReadOnlyCollection<JobId>>> GetJobIdsWithSteps() =>
+        Task.FromResult<Catch<IReadOnlyCollection<JobId>>>(Catch.Success<IReadOnlyCollection<JobId>>(
+            _steps.Keys.Concat(_failedSteps.Keys).Select(key => key.JobId).Distinct().ToArray()));
+
+    /// <inheritdoc/>
     public Task<Catch> RemoveAllNonFailedForJob(JobId jobId) => Attempt(() => RemoveAll(_steps, jobId));
 
     /// <inheritdoc/>
@@ -43,6 +54,7 @@ public sealed class JobStepStorage : IJobStepStorage
         {
             var steps = ForJob(_steps, jobId, statuses)
                 .Concat(ForJob(_failedSteps, jobId, statuses))
+                .Select(step => step.CopyForStorage())
                 .ToImmutableList();
 
             return Task.FromResult<Catch<IImmutableList<JobStepState>>>(steps);
@@ -59,6 +71,21 @@ public sealed class JobStepStorage : IJobStepStorage
         try
         {
             var count = ForJob(_steps, jobId, statuses).Count() + ForJob(_failedSteps, jobId, statuses).Count();
+            return Task.FromResult<Catch<int>>(count);
+        }
+        catch (Exception ex)
+        {
+            return Task.FromResult<Catch<int>>(ex);
+        }
+    }
+
+    /// <inheritdoc/>
+    public Task<Catch<int>> CountForRestart(JobId jobId, Guid? executionId)
+    {
+        try
+        {
+            var count = ForJob(_steps, jobId, []).Concat(ForJob(_failedSteps, jobId, []))
+                .Count(step => executionId is null || step.ExecutionStamp is null || step.ExecutionStamp == executionId);
             return Task.FromResult<Catch<int>>(count);
         }
         catch (Exception ex)
@@ -108,14 +135,14 @@ public sealed class JobStepStorage : IJobStepStorage
             }
 
             var key = new JobStepIdentifier(jobId, jobStepId);
-            if (_steps.TryGetValue(key, out var step) && step is TJobStepState typed)
+            if (_steps.TryGetValue(key, out var step) && step is TJobStepState)
             {
-                return Task.FromResult<Catch<TJobStepState, JobStepError>>(typed);
+                return Task.FromResult<Catch<TJobStepState, JobStepError>>((TJobStepState)(object)step.CopyForStorage());
             }
 
-            if (_failedSteps.TryGetValue(key, out var failedStep) && failedStep is TJobStepState failedTyped)
+            if (_failedSteps.TryGetValue(key, out var failedStep) && failedStep is TJobStepState)
             {
-                return Task.FromResult<Catch<TJobStepState, JobStepError>>(failedTyped);
+                return Task.FromResult<Catch<TJobStepState, JobStepError>>((TJobStepState)(object)failedStep.CopyForStorage());
             }
 
             return Task.FromResult<Catch<TJobStepState, JobStepError>>(JobStepError.NotFound);
@@ -137,7 +164,7 @@ public sealed class JobStepStorage : IJobStepStorage
             }
 
             var key = new JobStepIdentifier(jobId, jobStepId);
-            var actualState = (state as JobStepState)!;
+            var actualState = (state as JobStepState)!.CopyForStorage();
             if (ShouldBeStoredInFailedCollection(actualState.Status))
             {
                 _failedSteps[key] = actualState;
@@ -169,7 +196,7 @@ public sealed class JobStepStorage : IJobStepStorage
             }
 
             var key = new JobStepIdentifier(jobId, jobStepId);
-            _failedSteps[key] = (jobStepState as JobStepState)!;
+            _failedSteps[key] = (jobStepState as JobStepState)!.CopyForStorage();
             _steps.TryRemove(key, out _);
             return Task.FromResult<Catch<None, JobStepError>>(default(None));
         }
@@ -194,6 +221,17 @@ public sealed class JobStepStorage : IJobStepStorage
         }
     }
 
+    static void RemoveForStamp(ConcurrentDictionary<JobStepIdentifier, JobStepState> collection, JobId jobId, Guid? executionId)
+    {
+        foreach (var entry in collection)
+        {
+            if (entry.Key.JobId == jobId && entry.Value.ExecutionStamp == executionId)
+            {
+                collection.TryRemove(entry);
+            }
+        }
+    }
+
     static void RemoveAll(ConcurrentDictionary<JobStepIdentifier, JobStepState> collection, JobId jobId)
     {
         foreach (var key in collection.Keys.Where(_ => _.JobId == jobId).ToArray())
@@ -207,4 +245,10 @@ public sealed class JobStepStorage : IJobStepStorage
         var steps = collection.Where(_ => _.Key.JobId == jobId).Select(_ => _.Value);
         return statuses.Length == 0 ? steps : steps.Where(_ => statuses.Contains(_.Status));
     }
+
+    Task<Catch> RemoveForStamp(JobId jobId, Guid? executionId) => Attempt(() =>
+    {
+        RemoveForStamp(_steps, jobId, executionId);
+        RemoveForStamp(_failedSteps, jobId, executionId);
+    });
 }

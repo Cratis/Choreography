@@ -98,7 +98,8 @@ internal sealed class JobStepStateSerialization
                 Type = new JobStepType(entity.Type),
                 Name = (JobStepName)entity.Name,
                 Status = entity.Status,
-                IsPrepared = entity.IsPrepared
+                IsPrepared = entity.IsPrepared,
+                ExecutionStamp = entity.ExecutionStamp
             };
         }
 
@@ -110,6 +111,7 @@ internal sealed class JobStepStateSerialization
         jobStepState.Name = (JobStepName)entity.Name;
         jobStepState.Status = entity.Status;
         jobStepState.IsPrepared = entity.IsPrepared;
+        jobStepState.ExecutionStamp = entity.ExecutionStamp;
 
         return jobStepState;
     }
@@ -130,6 +132,7 @@ internal sealed class JobStepStateSerialization
             Name = jobStepState.Name.Value,
             Status = jobStepState.Status,
             IsPrepared = jobStepState.IsPrepared,
+            ExecutionStamp = jobStepState.ExecutionStamp,
             StateJson = Serialize(jobStepState, jobStepState.GetType())
         };
 

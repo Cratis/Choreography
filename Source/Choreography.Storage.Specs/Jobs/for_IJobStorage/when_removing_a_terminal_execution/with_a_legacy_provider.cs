@@ -1,0 +1,19 @@
+// Copyright (c) Cratis. All rights reserved.
+// Licensed under the MIT license. See LICENSE file in the project root for full license information.
+
+using Cratis.Monads;
+using Catch = Cratis.Monads.Catch;
+
+namespace Cratis.Choreography.Storage.Jobs.for_IJobStorage.when_removing_a_terminal_execution;
+
+public class with_a_legacy_provider : given.a_legacy_store
+{
+    Catch<bool> _result;
+
+    void Establish() => _original.RemoveTerminal(_id).Returns(Task.FromResult(Catch.Success(true)));
+
+    async Task Because() => _result = await _legacy.RemoveTerminal(_id, Guid.NewGuid(), DateTimeOffset.UtcNow);
+
+    [Fact] void should_report_that_the_execution_was_not_removed() => _result.AsT0.ShouldBeFalse();
+    [Fact] void should_not_delete_a_job_without_checking_its_execution() => _original.DidNotReceive().RemoveTerminal(_id);
+}

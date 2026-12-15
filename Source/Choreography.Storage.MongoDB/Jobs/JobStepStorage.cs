@@ -48,6 +48,28 @@ public class JobStepStorage(IMongoDatabase database, TransientRetry retry) : IJo
     });
 
     /// <inheritdoc/>
+    public Task<Catch> RemoveAllForJob(JobId jobId, Guid executionId) => RemoveForStamp(jobId, executionId);
+
+    /// <inheritdoc/>
+    public Task<Catch> RemoveUnstampedForJob(JobId jobId) => RemoveForStamp(jobId, null);
+
+    /// <inheritdoc/>
+    public async Task<Catch<IReadOnlyCollection<JobId>>> GetJobIdsWithSteps()
+    {
+        try
+        {
+            await EnsureIndexes().ConfigureAwait(false);
+            var active = await ReadStepOwners(Collection).ConfigureAwait(false);
+            var failed = await ReadStepOwners(FailedCollection).ConfigureAwait(false);
+            return Catch.Success<IReadOnlyCollection<JobId>>([.. active.Concat(failed).Distinct()]);
+        }
+        catch (Exception exception)
+        {
+            return exception;
+        }
+    }
+
+    /// <inheritdoc/>
     public Task<Catch> RemoveAllNonFailedForJob(JobId jobId) => Attempt(async () =>
     {
         await EnsureIndexes().ConfigureAwait(false);
@@ -125,6 +147,31 @@ public class JobStepStorage(IMongoDatabase database, TransientRetry retry) : IJo
                     count += await Collection.CountDocumentsAsync(filter).ConfigureAwait(false);
                 }
                 return (int)count;
+            }).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            return ex;
+        }
+    }
+
+    /// <inheritdoc/>
+    public async Task<Catch<int>> CountForRestart(JobId jobId, Guid? executionId)
+    {
+        try
+        {
+            await EnsureIndexes().ConfigureAwait(false);
+            var filter = GetJobIdFilter<JobStepState>(jobId);
+            if (executionId is not null)
+            {
+                filter &= ExecutionStampFilter(executionId) | ExecutionStampFilter(null);
+            }
+
+            return await retry.Execute($"counting job steps of job {jobId}", async () =>
+            {
+                var failed = await FailedCollection.WithReadPreference(ReadPreference.Primary).CountDocumentsAsync(filter).ConfigureAwait(false);
+                var active = await Collection.WithReadPreference(ReadPreference.Primary).CountDocumentsAsync(filter).ConfigureAwait(false);
+                return checked((int)(failed + active));
             }).ConfigureAwait(false);
         }
         catch (Exception ex)
@@ -279,6 +326,12 @@ public class JobStepStorage(IMongoDatabase database, TransientRetry retry) : IJo
         }
     }
 
+    static async Task<IEnumerable<JobId>> ReadStepOwners(IMongoCollection<JobStepState> collection)
+    {
+        using var owners = await collection.DistinctAsync(new StringFieldDefinition<JobStepState, Guid>("_id.jobId"), Builders<JobStepState>.Filter.Empty).ConfigureAwait(false);
+        return (await owners.ToListAsync().ConfigureAwait(false)).Select(id => (JobId)id);
+    }
+
     static Task<DeleteResult> DeleteAllForJob(IMongoCollection<JobStepState> collection, JobId jobId) =>
         collection.DeleteManyAsync(GetJobIdFilter<JobStepState>(jobId));
 
@@ -298,6 +351,9 @@ public class JobStepStorage(IMongoDatabase database, TransientRetry retry) : IJo
             counts[status] = counts.GetValueOrDefault(status) + group["count"].ToInt32();
         }
     }
+
+    static FilterDefinition<JobStepState> ExecutionStampFilter(Guid? executionId) => Builders<JobStepState>.Filter.Eq(
+        new StringFieldDefinition<JobStepState, Guid?>(nameof(JobStepState.ExecutionStamp).ToCamelCase()), executionId);
 
     static FilterDefinition<TDocument> GetJobIdFilter<TDocument>(Guid jobId, string prefix = "") =>
         Builders<TDocument>.Filter.Eq(
@@ -323,6 +379,14 @@ public class JobStepStorage(IMongoDatabase database, TransientRetry retry) : IJo
     static bool ShouldBeStoredInFailedCollection(JobStepStatus status) => status is JobStepStatus.Failed or JobStepStatus.CompletedWithFailure;
 
     static bool ShouldIncludeAllJobSteps(JobStepStatus[] statuses) => statuses.Length == 0;
+
+    Task<Catch> RemoveForStamp(JobId jobId, Guid? executionId) => Attempt(async () =>
+    {
+        await EnsureIndexes().ConfigureAwait(false);
+        var filter = GetJobIdFilter<JobStepState>(jobId) & ExecutionStampFilter(executionId);
+        await Collection.DeleteManyAsync(filter).ConfigureAwait(false);
+        await FailedCollection.DeleteManyAsync(filter).ConfigureAwait(false);
+    });
 
     IMongoCollection<TJobStepState> GetTypedCollection<TJobStepState>() => database.GetCollection<TJobStepState>(WellKnownCollectionNames.JobSteps);
 

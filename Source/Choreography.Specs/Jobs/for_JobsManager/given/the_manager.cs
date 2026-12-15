@@ -44,7 +44,7 @@ public class the_manager : Specification
         _storedJobs = [];
         _jobsStorage = Substitute.For<IJobsStorage>();
         _jobStorage = Substitute.For<job_storage>();
-        _jobStepStorage = Substitute.For<IJobStepStorage>();
+        _jobStepStorage = Substitute.For<step_storage>();
         _jobTypes = Substitute.For<IJobTypes>();
         _jobsStorage.GetFor(Arg.Any<string>(), Arg.Any<string>()).Returns(new JobsStorage(_jobStorage, _jobStepStorage) { StepPlans = CreatePlanStore() });
         _jobTypes.GetClrTypeFor(Arg.Any<JobType>()).Returns(Result.Failed<Type, IJobTypes.GetClrTypeForError>(IJobTypes.GetClrTypeForError.CouldNotFindType));
@@ -70,9 +70,11 @@ public class the_manager : Specification
         _jobStorage.GetJob(Arg.Any<JobId>()).Returns(callInfo => Task.FromResult(
             _storedJobs.SingleOrDefault(job => job.Id == callInfo.Arg<JobId>()) ?? Catch.Failed<JobState, Storage.Jobs.JobError>(Storage.Jobs.JobError.NotFound)));
         _jobStorage.Remove(Arg.Any<JobId>()).Returns(Task.FromResult(Catch.Success()));
-        _jobStorage.RemoveTerminal(Arg.Any<JobId>()).Returns(Task.FromResult(Catch.Success(false)));
+        _jobStorage.RemoveTerminal(Arg.Any<JobId>(), Arg.Any<Guid?>(), Arg.Any<DateTimeOffset?>()).Returns(Task.FromResult(Catch.Success(false)));
 
-        _jobStepStorage.RemoveAllForJob(Arg.Any<JobId>()).Returns(Task.FromResult(Catch.Success()));
+        _jobStepStorage.RemoveAllForJob(Arg.Any<JobId>(), Arg.Any<Guid>()).Returns(Task.FromResult(Catch.Success()));
+        _jobStepStorage.RemoveUnstampedForJob(Arg.Any<JobId>()).Returns(Task.FromResult(Catch.Success()));
+        _jobStepStorage.GetJobIdsWithSteps().Returns(Task.FromResult(Catch.Success<IReadOnlyCollection<JobId>>([])));
 
         _options = Substitute.For<IOptions<JobsOptions>>();
         _options.Value.Returns(CreateOptions());
@@ -103,6 +105,25 @@ public class the_manager : Specification
     }
 
     /// <summary>
+    /// Lets Castle proxy the default interface methods without a target instance.
+    /// </summary>
+    public abstract class step_storage : IJobStepStorage
+    {
+        public abstract Task<Catch> RemoveAllForJob(JobId jobId);
+        public abstract Task<Catch> RemoveAllForJob(JobId jobId, Guid executionId);
+        public abstract Task<Catch> RemoveUnstampedForJob(JobId jobId);
+        public abstract Task<Catch<IReadOnlyCollection<JobId>>> GetJobIdsWithSteps();
+        public abstract Task<Catch> RemoveAllNonFailedForJob(JobId jobId);
+        public abstract Task<Catch> Remove(JobId jobId, JobStepId jobStepId);
+        public abstract Task<Catch<IImmutableList<JobStepState>>> GetForJob(JobId jobId, params JobStepStatus[] statuses);
+        public abstract Task<Catch<int>> CountForJob(JobId jobId, params JobStepStatus[] statuses);
+        public abstract Catch<IObservable<IEnumerable<JobStepState>>> ObserveForJob(JobId jobId);
+        public abstract Task<Catch<TJobStepState, Storage.Jobs.JobStepError>> Read<TJobStepState>(JobId jobId, JobStepId jobStepId);
+        public abstract Task<Catch<None, Storage.Jobs.JobStepError>> Save<TJobStepState>(JobId jobId, JobStepId jobStepId, TJobStepState state);
+        public abstract Task<Catch<None, Storage.Jobs.JobStepError>> MoveToFailed<TJobStepState>(JobId jobId, JobStepId jobStepId, TJobStepState jobStepState);
+    }
+
+    /// <summary>
     /// Lets Castle proxy the default interface method without a target instance.
     /// </summary>
     public abstract class job_storage : IJobStorage
@@ -114,6 +135,8 @@ public class the_manager : Specification
         public abstract Catch<ISubject<IEnumerable<JobState>>> ObserveJobs(params JobStatus[] statuses);
         public abstract Task<Catch> Remove(JobId jobId);
         public abstract Task<Catch<bool>> RemoveTerminal(JobId jobId);
+        public abstract Task<Catch<bool>> RemoveTerminal(JobId jobId, Guid? expectedExecutionId, DateTimeOffset? createdBefore);
+        public abstract Task<Catch<bool>> TryReopenFailed<TJobState>(JobId jobId, Guid? expectedExecutionId, TJobState reopened);
         public abstract Task<Catch<TJobState, Storage.Jobs.JobError>> Read<TJobState>(JobId jobId);
         public abstract Task<Catch<None, Storage.Jobs.JobError>> Save<TJobState>(JobId jobId, TJobState state);
         public abstract Task<Catch<IImmutableList<TJobState>, Storage.Jobs.JobError>> GetJobs<TJobType, TJobState>(params JobStatus[] statuses);
