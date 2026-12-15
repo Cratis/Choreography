@@ -17,6 +17,13 @@ This page explains what that recovery does, what it will not do for you, and the
 
 `IJobsManager.Rehydrate()` waits for dead-job cleanup and for loading the interrupted jobs, then returns before all jobs resume. The manager drains that snapshot oldest first, up to `JobsOptions.MaxConcurrentRehydration` (default 8) at a time, as background work on its activation. Overlapping calls share preparation and the drain.
 
+An interrupted job whose type is no longer registered can be moved to `Failed`. Cleanup starts the
+`JobsOptions.UnresolvableJobTimeout` window (one hour by default) when it first sees the job and can confirm
+that no active silo advertises its type. A later cleanup fails the job only if coverage is still known, no active
+silo advertises the type, and the job's status history has not advanced. Missing coverage, including during a
+rolling upgrade from a release that does not advertise job types, leaves the job alone. The window starts over
+when the jobs manager restarts. Set the timeout to zero or less (including `Timeout.InfiniteTimeSpan`) to disable this cleanup.
+
 Before dispatching each job the manager reloads it. A job that is `Running`, `PreparingJob`, `PreparingSteps` or `StartingSteps` is resumed; a job that is `Stopped` or `Removing` is finished (below), never resumed. An explicit `Resume()` can still resume a stopped job.
 
 The manager keeps its activation alive while the drain runs. That prevents idle collection, not requested deactivation, migration, memory-pressure shedding or silo shutdown. Jobs not yet resumed stay in storage and resume on the next `Rehydrate()` call or host startup. The drain is not a durable queue or a cluster-wide concurrency limit.
