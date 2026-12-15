@@ -1,0 +1,100 @@
+// Copyright (c) Cratis. All rights reserved.
+// Licensed under the MIT license. See LICENSE file in the project root for full license information.
+
+using Cratis.Choreography.Jobs;
+using Cratis.Choreography.Storage.Jobs;
+using JobError = Cratis.Choreography.Storage.Jobs.JobError;
+
+namespace Cratis.Choreography.Storage.Specs.Jobs.given;
+
+public abstract class execution_fencing : Specification
+{
+    static readonly DateTimeOffset _created = new(2026, 1, 1, 10, 30, 0, TimeSpan.FromHours(2));
+    static readonly JobType _type = new("execution-fencing");
+    readonly Guid _oldExecution = Guid.NewGuid();
+    readonly Guid _replacement = Guid.NewGuid();
+    readonly JobId _owner = JobId.New();
+    readonly JobId _otherOwner = JobId.New();
+    readonly JobId _missing = JobId.New();
+    JobState[] _jobs;
+    bool[] _reopened;
+    bool[] _removed;
+    JobState _reopenedJob;
+    JobError _missingError;
+    Guid?[] _remainingStamps;
+    JobId[] _owners;
+
+    protected abstract JobsStorage Storage { get; }
+
+    protected async Task ExerciseFences()
+    {
+        var reloaded = (await Storage.Jobs.GetJob(_jobs[0].Id)).AsT0;
+        _reopened = [
+            await Reopen(_jobs[0].Id, reloaded.ExecutionId),
+            await Reopen(_jobs[1].Id, _oldExecution),
+            await Reopen(_jobs[2].Id, _oldExecution),
+            await Reopen(_jobs[2].Id, null),
+            await Reopen(_jobs[3].Id, null),
+            await Reopen(_missing, _oldExecution)];
+        _reopenedJob = (await Storage.Jobs.GetJob(_jobs[0].Id)).AsT0;
+        _missingError = (await Storage.Jobs.GetJob(_missing)).AsT1;
+        _removed = [
+            (await Storage.Jobs.RemoveTerminal(_jobs[4].Id, _oldExecution, _created.AddDays(1))).AsT0,
+            (await Storage.Jobs.RemoveTerminal(_jobs[5].Id, _oldExecution, _created.AddDays(1))).AsT0,
+            (await Storage.Jobs.RemoveTerminal(_jobs[6].Id, _oldExecution, _created)).AsT0,
+            (await Storage.Jobs.RemoveTerminal(_jobs[0].Id, _replacement, null)).AsT0];
+        _owners = (await Storage.JobSteps.GetJobIdsWithSteps()).AsT0.ToArray();
+        (await Storage.JobSteps.RemoveAllForJob(_owner, _oldExecution)).IsSuccess.ShouldBeTrue();
+        _remainingStamps = (await Storage.JobSteps.GetForJob(_owner)).AsT0.Select(step => step.ExecutionStamp).ToArray();
+    }
+
+    protected void ReloadAndReplaceOnlyTheMatchingFailedExecution() => _reopened.ShouldEqual([true, false, false, false, true, false]);
+    protected void PersistTheReplacementExecution() => (_reopenedJob.Status, _reopenedJob.ExecutionId).ShouldEqual((JobStatus.PreparingJob, (Guid?)_replacement));
+    protected void NotCreateAMissingJob() => _missingError.ShouldEqual(JobError.NotFound);
+    protected void RemoveOnlyTheMatchingTerminalExecutionOlderThanTheCutoff() => _removed.ShouldEqual([true, false, false, false]);
+    protected void LeaveTheReplacementAndUnstampedSteps() => _remainingStamps.ToHashSet().SetEquals([_replacement, null]).ShouldBeTrue();
+    protected void FindStepOwnersForOrphanCleanup() => _owners.ToHashSet().SetEquals([_owner, _otherOwner]).ShouldBeTrue();
+
+    static JobState Job(JobId id, JobStatus status, Guid? executionId) => new()
+    {
+        Id = id,
+        Type = _type,
+        Status = status,
+        Created = _created,
+        ExecutionId = executionId
+    };
+
+    async Task Establish()
+    {
+        _jobs = [
+            Job(JobId.New(), JobStatus.Failed, _oldExecution),
+            Job(JobId.New(), JobStatus.Running, _oldExecution),
+            Job(JobId.New(), JobStatus.Failed, _replacement),
+            Job(JobId.New(), JobStatus.Failed, null),
+            Job(JobId.New(), JobStatus.Failed, _oldExecution),
+            Job(JobId.New(), JobStatus.Failed, _replacement),
+            Job(JobId.New(), JobStatus.Failed, _oldExecution)];
+        foreach (var job in _jobs)
+        {
+            var saved = await Storage.Jobs.Save(job.Id, job);
+            (saved.IsSuccess ? "saved" : saved.AsT2.ToString()).ShouldEqual("saved");
+        }
+
+        // Both active and failed step stores may hold records of the removed execution.
+        await SaveStep(_owner, _oldExecution, JobStepStatus.Running);
+        await SaveStep(_owner, _oldExecution, JobStepStatus.Failed);
+        await SaveStep(_owner, _replacement, JobStepStatus.Running);
+        await SaveStep(_owner, null, JobStepStatus.Failed);
+        await SaveStep(_otherOwner, _oldExecution, JobStepStatus.Failed);
+    }
+
+    async Task<bool> Reopen(JobId id, Guid? expected) =>
+        (await Storage.Jobs.TryReopenFailed(id, expected, Job(id, JobStatus.PreparingJob, _replacement))).AsT0;
+
+    async Task SaveStep(JobId jobId, Guid? stamp, JobStepStatus status)
+    {
+        var stepId = JobStepId.New();
+        var step = new JobStepState { Id = new(jobId, stepId), ExecutionStamp = stamp, Status = status };
+        (await Storage.JobSteps.Save(jobId, stepId, step)).IsSuccess.ShouldBeTrue();
+    }
+}

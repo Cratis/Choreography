@@ -40,23 +40,14 @@ public abstract partial class Job<TRequest, TJobState>
             return StartJobError.StepsMayHaveRun;
         }
 
-        var progress = State.Progress;
-        var stepPlan = State.StepPlan;
-        var hasStoredStepPlan = State.HasStoredStepPlan;
-        _jobStepGrains = null;
-        State.Progress = new();
-        State.StepPlan = null;
-        State.HasStoredStepPlan = false;
-        var started = await BeginStart(request);
-        if (started.TryGetError(out var error) && error is StartJobError.NotAdmitted)
+        var reopened = await ReopenStoredExecution(request);
+        if (!reopened.IsSuccess)
         {
-            // A refused restart leaves the failed job as it was.
-            State.Progress = progress;
-            State.StepPlan = stepPlan;
-            State.HasStoredStepPlan = hasStoredStepPlan;
+            return reopened;
         }
 
-        return started;
+        _jobStepGrains = null;
+        return await StartPreparedJob(request);
     }
 
     /// <summary>
@@ -112,9 +103,7 @@ public abstract partial class Job<TRequest, TJobState>
             return notAdmitted;
         }
 
-        State.Created = DateTimeOffset.UtcNow;
-        State.Request = request;
-        State.Details = GetJobDetails();
+        InitializeExecution(request);
 
         // The execution begins here; its steps carry this change's position, so none may start unless it is durable.
         if (!await TryWriteStatusChanged(JobStatus.PreparingJob))
@@ -122,6 +111,77 @@ public abstract partial class Job<TRequest, TJobState>
             return StartJobError.Unknown;
         }
 
+        return await StartPreparedJob(request);
+    }
+
+    async Task<Result<StartJobError>> ReopenStoredExecution(TRequest request)
+    {
+        var storedJob = await Storage.Jobs.GetJob(JobId);
+        if (storedJob.TryGetException(out var exception))
+        {
+            _logger.FailedWritingState(exception);
+            return StartJobError.Unknown;
+        }
+
+        if (!storedJob.TryGetResult(out var failed) || !IsCurrentFailedExecution(failed))
+        {
+            return StartJobError.RestartConflict;
+        }
+
+        if (await AnswerStartFromAdmission(request) is { } notAdmitted)
+        {
+            return notAdmitted;
+        }
+
+        return await ReopenFailed(request, failed.ExecutionId);
+    }
+
+    bool IsCurrentFailedExecution(Storage.Jobs.JobState job) =>
+        job.Status is JobStatus.Failed && job.ExecutionId == State.ExecutionId;
+
+    async Task<Result<StartJobError>> ReopenFailed(TRequest request, Guid? expectedExecutionId)
+    {
+        var previous = (State.Status, State.StopFinalized, State.Created, State.ExecutionId, State.Request,
+            State.Details, State.Progress, State.StepPlan, State.HasStoredStepPlan);
+        var statusCount = State.StatusChanges.Count;
+        InitializeExecution(request);
+        State.Progress = new();
+        State.StepPlan = null;
+        State.HasStoredStepPlan = false;
+        _logger.ChangingStatus(JobStatus.PreparingJob);
+        StatusChanged(JobStatus.PreparingJob);
+
+        var reopened = await Storage.Jobs.TryReopenFailed(JobId, expectedExecutionId, State);
+        if (reopened.TryGetResult(out var replaced) && replaced)
+        {
+            _stateMayBeUnsaved = false;
+            ClearStepNotificationRetries();
+            return Result<StartJobError>.Success();
+        }
+
+        // A CAS miss must not leave a new execution in memory or trigger an ordinary storage write.
+        (State.Status, State.StopFinalized, State.Created, State.ExecutionId, State.Request,
+            State.Details, State.Progress, State.StepPlan, State.HasStoredStepPlan) = previous;
+        State.StatusChanges.RemoveAt(statusCount);
+        if (reopened.TryGetException(out var exception))
+        {
+            _logger.FailedWritingState(exception);
+            return StartJobError.Unknown;
+        }
+
+        return StartJobError.RestartConflict;
+    }
+
+    void InitializeExecution(TRequest request)
+    {
+        State.Created = DateTimeOffset.UtcNow;
+        State.ExecutionId = Guid.NewGuid();
+        State.Request = request;
+        State.Details = GetJobDetails();
+    }
+
+    async Task<Result<StartJobError>> StartPreparedJob(TRequest request)
+    {
         if (StartStepsInBackground)
         {
             ScheduleStartOfSteps(request);

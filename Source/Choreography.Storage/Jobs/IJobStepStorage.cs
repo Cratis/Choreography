@@ -21,6 +21,21 @@ public interface IJobStepStorage
     Task<Catch> RemoveAllForJob(JobId jobId);
 
     /// <summary>
+    /// Removes only the stored steps of the specified job execution.
+    /// </summary>
+    /// <param name="jobId">The job the steps belong to.</param>
+    /// <param name="executionId">The execution stamp to match. Unstamped steps are not eligible.</param>
+    /// <returns>The result of removing the stamped steps.</returns>
+    Task<Catch> RemoveAllForJob(JobId jobId, Guid executionId) => RemoveAllForJob(jobId);
+
+    /// <summary>
+    /// Finds the owners of stored steps that may need orphan cleanup.
+    /// </summary>
+    /// <returns>The job IDs with steps, or an empty collection when the provider does not support the sweep.</returns>
+    Task<Catch<IReadOnlyCollection<JobId>>> GetJobIdsWithSteps() =>
+        Task.FromResult<Catch<IReadOnlyCollection<JobId>>>(Catch.Success<IReadOnlyCollection<JobId>>([]));
+
+    /// <summary>
     /// Remove the state for all non-failed job steps within a specific job.
     /// </summary>
     /// <param name="jobId"><see cref="JobId"/> the step belongs to.</param>

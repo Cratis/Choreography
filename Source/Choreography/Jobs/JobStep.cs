@@ -199,6 +199,7 @@ public abstract partial class JobStep<TRequest, TResult, TState>(
     /// <inheritdoc/>
     public async Task<Result<PrepareJobStepError>> Prepare(object request, JobStepStage stage)
     {
+        State.ExecutionStamp = JobExecutionStamp.Take();
         using var scope = logger.BeginJobStepScope(State);
         var prepareTask = request switch
         {

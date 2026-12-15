@@ -69,4 +69,9 @@ public enum StartJobError
     /// The job is still finalizing its previous completion, which a restart would have to race, so it can be tried again shortly.
     /// </summary>
     CompletionPending = 11,
+
+    /// <summary>
+    /// The stored failed execution was removed or changed before it could be restarted.
+    /// </summary>
+    RestartConflict = 12,
 }

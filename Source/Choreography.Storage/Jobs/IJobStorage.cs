@@ -97,6 +97,26 @@ public interface IJobStorage
     Task<Catch<bool>> RemoveTerminal(JobId jobId);
 
     /// <summary>
+    /// Conditionally removes the selected terminal execution if it is older than the cutoff.
+    /// </summary>
+    /// <param name="jobId">The job to remove.</param>
+    /// <param name="expectedExecutionId">The selected job's execution ID, or null for a pre-upgrade job.</param>
+    /// <param name="createdBefore">An exclusive cutoff, or null to omit the cutoff.</param>
+    /// <returns>Whether the execution was removed.</returns>
+    Task<Catch<bool>> RemoveTerminal(JobId jobId, Guid? expectedExecutionId, DateTimeOffset? createdBefore) => RemoveTerminal(jobId);
+
+    /// <summary>
+    /// Replaces an existing failed execution. Never inserts a job.
+    /// </summary>
+    /// <param name="jobId">The job to reopen.</param>
+    /// <param name="expectedExecutionId">The failed execution's ID. Null matches only a pre-upgrade job with no ID.</param>
+    /// <param name="reopened">The replacement execution's state.</param>
+    /// <typeparam name="TJobState">The type of state to store.</typeparam>
+    /// <returns>Whether the failed execution was replaced, or an exception if the write failed or is unsupported.</returns>
+    Task<Catch<bool>> TryReopenFailed<TJobState>(JobId jobId, Guid? expectedExecutionId, TJobState reopened) =>
+        Task.FromResult<Catch<bool>>(new NotSupportedException());
+
+    /// <summary>
     /// Read the state of a job.
     /// </summary>
     /// <param name="jobId">The <see cref="JobId"/> of the job to read.</param>

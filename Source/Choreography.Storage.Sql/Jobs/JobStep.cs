@@ -54,6 +54,11 @@ public class JobStep
     public bool IsPrepared { get; set; }
 
     /// <summary>
+    /// Gets or sets the job execution ID, or null for pre-upgrade data.
+    /// </summary>
+    public Guid? ExecutionStamp { get; set; }
+
+    /// <summary>
     /// Gets or sets the serialized job step state as JSON.
     /// </summary>
     public string StateJson { get; set; } = string.Empty;

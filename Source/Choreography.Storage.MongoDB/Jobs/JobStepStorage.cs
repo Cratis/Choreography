@@ -48,6 +48,32 @@ public class JobStepStorage(IMongoDatabase database, TransientRetry retry) : IJo
     });
 
     /// <inheritdoc/>
+    public Task<Catch> RemoveAllForJob(JobId jobId, Guid executionId) => Attempt(async () =>
+    {
+        await EnsureIndexes().ConfigureAwait(false);
+        var filter = GetJobIdFilter<JobStepState>(jobId) & Builders<JobStepState>.Filter.Eq(
+            new StringFieldDefinition<JobStepState, Guid?>(nameof(JobStepState.ExecutionStamp).ToCamelCase()), executionId);
+        await Collection.DeleteManyAsync(filter).ConfigureAwait(false);
+        await FailedCollection.DeleteManyAsync(filter).ConfigureAwait(false);
+    });
+
+    /// <inheritdoc/>
+    public async Task<Catch<IReadOnlyCollection<JobId>>> GetJobIdsWithSteps()
+    {
+        try
+        {
+            await EnsureIndexes().ConfigureAwait(false);
+            var active = await ReadStepOwners(Collection).ConfigureAwait(false);
+            var failed = await ReadStepOwners(FailedCollection).ConfigureAwait(false);
+            return Catch.Success<IReadOnlyCollection<JobId>>([.. active.Concat(failed).Distinct()]);
+        }
+        catch (Exception exception)
+        {
+            return exception;
+        }
+    }
+
+    /// <inheritdoc/>
     public Task<Catch> RemoveAllNonFailedForJob(JobId jobId) => Attempt(async () =>
     {
         await EnsureIndexes().ConfigureAwait(false);
@@ -277,6 +303,12 @@ public class JobStepStorage(IMongoDatabase database, TransientRetry retry) : IJo
         {
             return ex;
         }
+    }
+
+    static async Task<IEnumerable<JobId>> ReadStepOwners(IMongoCollection<JobStepState> collection)
+    {
+        using var owners = await collection.DistinctAsync(new StringFieldDefinition<JobStepState, Guid>("_id.jobId"), Builders<JobStepState>.Filter.Empty).ConfigureAwait(false);
+        return (await owners.ToListAsync().ConfigureAwait(false)).Select(id => (JobId)id);
     }
 
     static Task<DeleteResult> DeleteAllForJob(IMongoCollection<JobStepState> collection, JobId jobId) =>

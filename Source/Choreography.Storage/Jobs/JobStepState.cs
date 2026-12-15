@@ -37,6 +37,11 @@ public class JobStepState
     public JobStepStatus Status { get; set; }
 
     /// <summary>
+    /// Gets or sets the owning job execution ID, or null for a step that has not been stamped.
+    /// </summary>
+    public Guid? ExecutionStamp { get; set; }
+
+    /// <summary>
     /// Gets or sets collection of status changes that happened to the job step.
     /// </summary>
     public IList<JobStepStatusChanged> StatusChanges { get; set; } = [];
@@ -66,4 +71,10 @@ public class JobStepState
     /// Optional in storage: a step written before leases existed, or while they are off, has none.
     /// </remarks>
     public JobStepLease? Lease { get; set; }
+
+    /// <summary>
+    /// Copies the scalar fields so the in-memory provider can fence a conditional write or delete against a stable value.
+    /// </summary>
+    /// <returns>A shallow copy that retains the runtime type.</returns>
+    internal JobStepState CopyForStorage() => (JobStepState)MemberwiseClone();
 }

@@ -408,6 +408,7 @@ public abstract partial class Job<TRequest, TJobState>
     {
         foreach (var chunk in jobStepRequests.Chunk(MaxConcurrentJobStepStartups))
         {
+            using var executionStamp = JobExecutionStamp.Carry(State.ExecutionId);
             var prepareResults = await Task.WhenAll(chunk.Select(async idAndGrainAndRequest =>
             {
                 var stage = _jobStepStages.GetValueOrDefault(idAndGrainAndRequest.Key, JobStepStage.First);

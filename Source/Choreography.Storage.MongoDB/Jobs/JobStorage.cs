@@ -32,6 +32,7 @@ public class JobStorage(IMongoDatabase database, IJobTypes jobTypes) : IJobStora
     const string StatusElementName = "status";
     const string TypeElementName = "type";
     const string CreatedElementName = "created";
+    const string ExecutionIdElementName = "executionId";
     const string StopFinalizedElementName = "stopFinalized";
     static readonly JobStatus[] _terminalStatuses = [JobStatus.CompletedSuccessfully, JobStatus.CompletedWithFailures, JobStatus.Failed];
     readonly ConcurrentDictionary<string, byte> _ensuredIndexes = new();
@@ -229,13 +230,23 @@ public class JobStorage(IMongoDatabase database, IJobTypes jobTypes) : IJobStora
     }
 
     /// <inheritdoc/>
-    public async Task<Catch<bool>> RemoveTerminal(JobId jobId)
+    public Task<Catch<bool>> RemoveTerminal(JobId jobId) =>
+        RemoveTerminal(jobId, StatusFilter<JobState>(_terminalStatuses));
+
+    /// <inheritdoc/>
+    public Task<Catch<bool>> RemoveTerminal(JobId jobId, Guid? expectedExecutionId, DateTimeOffset? createdBefore) =>
+        RemoveTerminal(jobId, TerminalFilter(createdBefore) & ExecutionFilter<JobState>(expectedExecutionId));
+
+    /// <inheritdoc/>
+    public async Task<Catch<bool>> TryReopenFailed<TJobState>(JobId jobId, Guid? expectedExecutionId, TJobState reopened)
     {
         try
         {
-            var deleted = await _retry.Execute($"removing terminal job {jobId}", () => Collection.DeleteOneAsync(
-                GetIdFilter<JobState>(jobId) & StatusFilter<JobState>(_terminalStatuses))).ConfigureAwait(false);
-            return deleted.DeletedCount == 1;
+            var filter = GetIdFilter<TJobState>(jobId) & StatusFilter<TJobState>([JobStatus.Failed]) & ExecutionFilter<TJobState>(expectedExecutionId);
+
+            // Use the driver's retryable write, not an application retry which could report a miss after an acknowledged-lost hit.
+            var replaced = await GetTypedCollection<TJobState>().ReplaceOneAsync(filter, reopened, new ReplaceOptions { IsUpsert = false }).ConfigureAwait(false);
+            return replaced.MatchedCount == 1;
         }
         catch (Exception ex)
         {
@@ -388,6 +399,9 @@ public class JobStorage(IMongoDatabase database, IJobTypes jobTypes) : IJobStora
 
     static FilterDefinition<TDocument> GetIdFilter<TDocument>(Guid id) => Builders<TDocument>.Filter.Eq(new StringFieldDefinition<TDocument, Guid>("_id"), id);
 
+    static FilterDefinition<TDocument> ExecutionFilter<TDocument>(Guid? executionId) => Builders<TDocument>.Filter.Eq(
+        new StringFieldDefinition<TDocument, Guid?>(ExecutionIdElementName), executionId);
+
     static FilterDefinition<TDocument> QueryFilter<TDocument>(JobQuery query)
     {
         var filter = StatusFilter<TDocument>(query.Statuses);
@@ -400,6 +414,27 @@ public class JobStorage(IMongoDatabase database, IJobTypes jobTypes) : IJobStora
             filter &= Builders<TDocument>.Filter.Lt(new StringFieldDefinition<TDocument, DateTimeOffset>(CreatedElementName), createdBefore);
         }
         return filter;
+    }
+
+    FilterDefinition<JobState> TerminalFilter(DateTimeOffset? createdBefore) =>
+        QueryFilter<JobState>(new JobQuery
+        {
+            Statuses = _terminalStatuses,
+            CreatedBefore = createdBefore
+        });
+
+    async Task<Catch<bool>> RemoveTerminal(JobId jobId, FilterDefinition<JobState> terminal)
+    {
+        try
+        {
+            var deleted = await _retry.Execute($"removing terminal job {jobId}", () => Collection.DeleteOneAsync(
+                GetIdFilter<JobState>(jobId) & terminal)).ConfigureAwait(false);
+            return deleted.DeletedCount == 1;
+        }
+        catch (Exception ex)
+        {
+            return ex;
+        }
     }
 
     IMongoCollection<TJobState> GetTypedCollection<TJobState>() => database.GetCollection<TJobState>(WellKnownCollectionNames.Jobs);
