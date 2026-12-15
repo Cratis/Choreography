@@ -7,28 +7,6 @@ namespace Cratis.Choreography.Jobs;
 
 public abstract partial class Job<TRequest, TJobState>
 {
-    /// <summary>
-    /// Refuses a start that the job's status rules out.
-    /// </summary>
-    /// <returns>The refusal, or null when the status allows the start.</returns>
-    Result<StartJobError>? StartRefusedByState()
-    {
-        if (State.Status is JobStatus.Failed)
-        {
-            return StartJobError.Unknown;
-        }
-        if (State.Status is JobStatus.CompletedSuccessfully or JobStatus.CompletedWithFailures)
-        {
-            return StartJobError.AlreadyCompleted;
-        }
-        if (JobIsPrepared() || State.Status is JobStatus.PreparingJob or JobStatus.PreparingSteps)
-        {
-            return StartJobError.AlreadyBeenPrepared;
-        }
-
-        return null;
-    }
-
     /// <inheritdoc/>
     public async Task<Result<StartJobError>> Restart()
     {
@@ -36,6 +14,12 @@ public abstract partial class Job<TRequest, TJobState>
         if (State.Status is not JobStatus.Failed)
         {
             return StartJobError.NotFailed;
+        }
+
+        // A completion that is still being finalized would clear the state of the new execution once it persists.
+        if (_completionRetryTimer is not null)
+        {
+            return StartJobError.CompletionPending;
         }
 
         // Steps only start once the job has entered StartingSteps, so a job that never did has run none of them.
@@ -96,5 +80,54 @@ public abstract partial class Job<TRequest, TJobState>
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// Refuses a start that the job's status rules out.
+    /// </summary>
+    /// <returns>The refusal, or null when the status allows the start.</returns>
+    Result<StartJobError>? StartRefusedByState()
+    {
+        if (State.Status is JobStatus.Failed)
+        {
+            return StartJobError.Unknown;
+        }
+        if (State.Status is JobStatus.CompletedSuccessfully or JobStatus.CompletedWithFailures)
+        {
+            return StartJobError.AlreadyCompleted;
+        }
+        if (JobIsPrepared() || State.Status is JobStatus.PreparingJob or JobStatus.PreparingSteps)
+        {
+            return StartJobError.AlreadyBeenPrepared;
+        }
+
+        return null;
+    }
+
+    async Task<Result<StartJobError>> BeginStart(TRequest request)
+    {
+        // Nothing is changed or written before the owner has been asked: a refused job leaves no trace.
+        if (await AnswerStartFromAdmission(request) is { } notAdmitted)
+        {
+            return notAdmitted;
+        }
+
+        State.Created = DateTimeOffset.UtcNow;
+        State.Request = request;
+        State.Details = GetJobDetails();
+
+        // The execution begins here; its steps carry this change's position, so none may start unless it is durable.
+        if (!await TryWriteStatusChanged(JobStatus.PreparingJob))
+        {
+            return StartJobError.Unknown;
+        }
+
+        if (StartStepsInBackground)
+        {
+            ScheduleStartOfSteps(request);
+            return Result<StartJobError>.Success();
+        }
+
+        return await PrepareAndStartRunningAllStepsAndHandleFailureToPrepare(request);
     }
 }

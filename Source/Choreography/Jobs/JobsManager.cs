@@ -620,6 +620,17 @@ public class JobsManager(
 
     async Task RemoveTerminalJob(JobState job)
     {
+        // A restart reopens a failed job; its steps belong to the new execution, so only the execution that was selected may be cleaned up.
+        var current = await _jobStorage!.GetJob(job.Id);
+        if (!current.Match(
+            state => state.Status == job.Status && state.StatusChanges.Count == job.StatusChanges.Count,
+            error => error is Storage.Jobs.JobError.NotFound,
+            _ => false))
+        {
+            logger.SkippedTerminalJobRemoval(job.Id);
+            return;
+        }
+
         var removeSteps = await _jobStepStorage!.RemoveAllForJob(job.Id);
         var stepsRemoved = await removeSteps.Match(
             _ => Task.FromResult(true),

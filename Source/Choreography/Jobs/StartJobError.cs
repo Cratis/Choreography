@@ -64,4 +64,9 @@ public enum StartJobError
     /// and the job cannot run again under its identity.
     /// </summary>
     StepsMayHaveRun = 10,
+
+    /// <summary>
+    /// The job is still finalizing its previous completion, which a restart would have to race, so it can be tried again shortly.
+    /// </summary>
+    CompletionPending = 11,
 }

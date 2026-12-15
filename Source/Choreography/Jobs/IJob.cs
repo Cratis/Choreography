@@ -9,7 +9,7 @@ namespace Cratis.Choreography.Jobs;
 /// <summary>
 /// Represents a job that typically runs as long-running with <see cref="IJobStep{TRequest, TResult, TState}"/>.
 /// </summary>
-[Version(1)]
+[Version(2)]
 public interface IJob : IGrainWithGuidCompoundKey
 {
     /// <summary>

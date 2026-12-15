@@ -28,7 +28,7 @@ interface [GrainInterfaceType("Cratis.Choreography.Collaboration.ICollaborationR
   C7DF47F1: OnLeft(string, string, System.Guid) -> void
   96F1BB84: OnPresence(string, string, double, double, string, string, System.Guid) -> void
 
-interface [GrainInterfaceType("Cratis.Choreography.Jobs.IJob")] Cratis.Choreography.Jobs.IJob [Version(1)]
+interface [GrainInterfaceType("Cratis.Choreography.Jobs.IJob")] Cratis.Choreography.Jobs.IJob [Version(2)]
   BC721DDF: OnStepFailed(Cratis.Choreography.Jobs.JobStepId, Cratis.Choreography.Jobs.JobStepResult) -> Task<Cratis.Monads.Result<Cratis.Choreography.Jobs.JobError>>
   8A2A07DD: OnStepStopped(Cratis.Choreography.Jobs.JobStepId, Cratis.Choreography.Jobs.JobStepResult) -> Task<Cratis.Monads.Result<Cratis.Choreography.Jobs.JobError>>
   53D37F34: OnStepSucceeded(Cratis.Choreography.Jobs.JobStepId, Cratis.Choreography.Jobs.JobStepResult) -> Task<Cratis.Monads.Result<Cratis.Choreography.Jobs.JobError>>
