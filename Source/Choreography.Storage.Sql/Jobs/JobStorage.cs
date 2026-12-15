@@ -574,7 +574,7 @@ public class JobStorage(
             "Microsoft.EntityFrameworkCore.SqlServer" => $"COALESCE(JSON_QUERY(CASE WHEN ISJSON({state}) = 1 THEN {state} END, '$.statusChanges'), N'[]')",
             _ => throw new NotSupportedException("The database provider cannot project job status history.")
         };
-        var sql = $"SELECT {Column(nameof(Job.Id))}, {Column(nameof(Job.Type))}, {Column(nameof(Job.Status))}, {Column(nameof(Job.Created))}, {history} AS {state} FROM {helper.DelimitIdentifier(table, schema)}";
+        var sql = $"SELECT {Column(nameof(Job.Id))}, {Column(nameof(Job.Type))}, {Column(nameof(Job.Status))}, {Column(nameof(Job.Created))}, {Column(nameof(Job.ExecutionId))}, {history} AS {state} FROM {helper.DelimitIdentifier(table, schema)}";
         return dbContext.Jobs.FromSqlRaw(sql).AsNoTracking();
     }
 
