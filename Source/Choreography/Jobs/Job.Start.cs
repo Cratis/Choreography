@@ -25,21 +25,21 @@ public abstract partial class Job<TRequest, TJobState>
         }
 
         // Steps only start once the job has entered StartingSteps, so a job that never did has run none of them.
-        if (JobIsPrepared() || State.Request is not TRequest request)
+        if (JobIsPrepared())
         {
-            return JobIsPrepared() ? StartJobError.StepsMayHaveRun : StartJobError.Unknown;
+            return StartJobError.StepsMayHaveRun;
+        }
+
+        if (State.Request is not TRequest request)
+        {
+            return StartJobError.Unknown;
         }
 
         // Scheduled steps are persisted before dispatch. Any step of this execution, including an unstamped step
         // whose owner is unknown, may already have run.
-        var storedSteps = await CountStoredStepsForRestart();
-        if (!storedSteps.TryGetResult(out var count))
+        if (await CheckStoredStepsForRestart() is { } stepCheckFailure)
         {
-            return StartJobError.Unknown;
-        }
-        if (count > 0)
-        {
-            return StartJobError.StepsMayHaveRun;
+            return stepCheckFailure;
         }
 
         var reopened = await ReopenStoredExecution(request);
@@ -116,9 +116,29 @@ public abstract partial class Job<TRequest, TJobState>
         return await StartPreparedJob(request);
     }
 
-    Task<Catch<int>> CountStoredStepsForRestart() => State.ExecutionId is { } executionId
-        ? Storage.JobSteps.CountForExecution(JobId, executionId)
-        : Storage.JobSteps.CountForJob(JobId, Enum.GetValues<JobStepStatus>());
+    async Task<StartJobError?> CheckStoredStepsForRestart()
+    {
+        var storedSteps = await CountStoredStepsForRestart();
+        if (!storedSteps.TryGetResult(out var count) || count < 0)
+        {
+            return StartJobError.Unknown;
+        }
+
+        return count == 0 ? null : StartJobError.StepsMayHaveRun;
+    }
+
+    async Task<Catch<int>> CountStoredStepsForRestart()
+    {
+        try
+        {
+            return await Storage.JobSteps.CountForRestart(JobId, State.ExecutionId);
+        }
+        catch (Exception exception)
+        {
+            _logger.FailedToGetJobSteps(exception);
+            return exception;
+        }
+    }
 
     async Task<Result<StartJobError>> ReopenStoredExecution(TRequest request)
     {

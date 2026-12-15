@@ -199,7 +199,7 @@ public abstract partial class Job<TRequest, TJobState>
             return Result.Failed<ResumeJobSuccess, ResumeJobError>(CannotResumeJobError.MissingStepPlan);
         }
 
-        var stored = await ReadExecutionSteps();
+        var stored = await Storage.JobSteps.GetForJob(JobId);
         stored.RethrowError();
         var prepared = stored.AsT0.Where(step => step.IsPrepared).Select(step => step.Id.JobStepId).ToHashSet();
         var pending = plan.Where(step => !prepared.Contains(step.Id)).ToImmutableList();
@@ -268,7 +268,7 @@ public abstract partial class Job<TRequest, TJobState>
 
         // StartingSteps is durable only after every step was prepared. Successful steps may already have deleted
         // their state during a partial dispatch; never recreate them from the plan.
-        var stored = await ReadExecutionSteps();
+        var stored = await Storage.JobSteps.GetForJob(JobId);
         stored.RethrowError();
         var steps = stored.AsT0;
         var byId = steps.ToDictionary(step => step.Id.JobStepId);

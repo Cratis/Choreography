@@ -17,7 +17,6 @@ public sealed class JobStepStorage : IJobStepStorage
 {
     readonly ConcurrentDictionary<JobStepIdentifier, JobStepState> _steps = new();
     readonly ConcurrentDictionary<JobStepIdentifier, JobStepState> _failedSteps = new();
-    readonly Lock _stepTransitions = new();
 
     /// <inheritdoc/>
     public Task<Catch> RemoveAllForJob(JobId jobId) => Attempt(() =>
@@ -50,18 +49,51 @@ public sealed class JobStepStorage : IJobStepStorage
     });
 
     /// <inheritdoc/>
-    public Task<Catch<IImmutableList<JobStepState>>> GetForJob(JobId jobId, params JobStepStatus[] statuses) =>
-        ReadSteps(jobId, null, statuses);
+    public Task<Catch<IImmutableList<JobStepState>>> GetForJob(JobId jobId, params JobStepStatus[] statuses)
+    {
+        try
+        {
+            var steps = ForJob(_steps, jobId, statuses)
+                .Concat(ForJob(_failedSteps, jobId, statuses))
+                .Select(step => step.CopyForStorage())
+                .ToImmutableList();
+
+            return Task.FromResult<Catch<IImmutableList<JobStepState>>>(steps);
+        }
+        catch (Exception ex)
+        {
+            return Task.FromResult<Catch<IImmutableList<JobStepState>>>(ex);
+        }
+    }
 
     /// <inheritdoc/>
-    public Task<Catch<IImmutableList<JobStepState>>> GetForExecution(JobId jobId, Guid executionId, params JobStepStatus[] statuses) =>
-        ReadSteps(jobId, executionId, statuses);
+    public Task<Catch<int>> CountForJob(JobId jobId, params JobStepStatus[] statuses)
+    {
+        try
+        {
+            var count = ForJob(_steps, jobId, statuses).Count() + ForJob(_failedSteps, jobId, statuses).Count();
+            return Task.FromResult<Catch<int>>(count);
+        }
+        catch (Exception ex)
+        {
+            return Task.FromResult<Catch<int>>(ex);
+        }
+    }
 
     /// <inheritdoc/>
-    public Task<Catch<int>> CountForJob(JobId jobId, params JobStepStatus[] statuses) => CountSteps(jobId, null, statuses);
-
-    /// <inheritdoc/>
-    public Task<Catch<int>> CountForExecution(JobId jobId, Guid executionId) => CountSteps(jobId, executionId, []);
+    public Task<Catch<int>> CountForRestart(JobId jobId, Guid? executionId)
+    {
+        try
+        {
+            var count = ForJob(_steps, jobId, []).Concat(ForJob(_failedSteps, jobId, []))
+                .Count(step => executionId is null || step.ExecutionStamp is null || step.ExecutionStamp == executionId);
+            return Task.FromResult<Catch<int>>(count);
+        }
+        catch (Exception ex)
+        {
+            return Task.FromResult<Catch<int>>(ex);
+        }
+    }
 
     /// <inheritdoc/>
     public Task<Catch<IReadOnlyDictionary<JobStepStatus, int>>> CountByStatus(JobId jobId)
@@ -134,19 +166,16 @@ public sealed class JobStepStorage : IJobStepStorage
 
             var key = new JobStepIdentifier(jobId, jobStepId);
             var actualState = (state as JobStepState)!.CopyForStorage();
-            lock (_stepTransitions)
+            if (ShouldBeStoredInFailedCollection(actualState.Status))
             {
-                if (ShouldBeStoredInFailedCollection(actualState.Status))
-                {
-                    _failedSteps[key] = actualState;
-                }
-                else
-                {
-                    _steps[key] = actualState;
+                _failedSteps[key] = actualState;
+            }
+            else
+            {
+                _steps[key] = actualState;
 
-                    // A step that runs again after it failed leaves the failed collection.
-                    _failedSteps.TryRemove(key, out _);
-                }
+                // A step that runs again after it failed leaves the failed collection.
+                _failedSteps.TryRemove(key, out _);
             }
 
             return Task.FromResult<Catch<None, JobStepError>>(default(None));
@@ -168,11 +197,8 @@ public sealed class JobStepStorage : IJobStepStorage
             }
 
             var key = new JobStepIdentifier(jobId, jobStepId);
-            lock (_stepTransitions)
-            {
-                _failedSteps[key] = (jobStepState as JobStepState)!.CopyForStorage();
-                _steps.TryRemove(key, out _);
-            }
+            _failedSteps[key] = (jobStepState as JobStepState)!.CopyForStorage();
+            _steps.TryRemove(key, out _);
             return Task.FromResult<Catch<None, JobStepError>>(default(None));
         }
         catch (Exception ex)
@@ -215,51 +241,9 @@ public sealed class JobStepStorage : IJobStepStorage
         }
     }
 
-    static IEnumerable<JobStepState> ForJob(
-        ConcurrentDictionary<JobStepIdentifier, JobStepState> collection,
-        JobId jobId,
-        JobStepStatus[] statuses,
-        Guid? executionId = null)
+    static IEnumerable<JobStepState> ForJob(ConcurrentDictionary<JobStepIdentifier, JobStepState> collection, JobId jobId, JobStepStatus[] statuses)
     {
         var steps = collection.Where(_ => _.Key.JobId == jobId).Select(_ => _.Value);
-        if (executionId is { } id)
-        {
-            steps = steps.Where(step => step.ExecutionStamp is null || step.ExecutionStamp == id);
-        }
-
         return statuses.Length == 0 ? steps : steps.Where(_ => statuses.Contains(_.Status));
-    }
-
-    Task<Catch<IImmutableList<JobStepState>>> ReadSteps(JobId jobId, Guid? executionId, JobStepStatus[] statuses)
-    {
-        try
-        {
-            // A transition must not move a step from one collection to the other while both are being read.
-            lock (_stepTransitions)
-            {
-                var steps = ForJob(_steps, jobId, statuses, executionId)
-                    .Concat(ForJob(_failedSteps, jobId, statuses, executionId))
-                    .Select(step => step.CopyForStorage())
-                    .ToImmutableList();
-                return Task.FromResult<Catch<IImmutableList<JobStepState>>>(steps);
-            }
-        }
-        catch (Exception ex)
-        {
-            return Task.FromResult<Catch<IImmutableList<JobStepState>>>(ex);
-        }
-    }
-
-    Task<Catch<int>> CountSteps(JobId jobId, Guid? executionId, JobStepStatus[] statuses)
-    {
-        try
-        {
-            var count = ForJob(_steps, jobId, statuses, executionId).Count() + ForJob(_failedSteps, jobId, statuses, executionId).Count();
-            return Task.FromResult<Catch<int>>(count);
-        }
-        catch (Exception ex)
-        {
-            return Task.FromResult<Catch<int>>(ex);
-        }
     }
 }

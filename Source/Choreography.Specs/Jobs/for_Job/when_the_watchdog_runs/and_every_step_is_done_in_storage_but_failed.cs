@@ -5,11 +5,7 @@ namespace Cratis.Choreography.Jobs.for_Job.when_the_watchdog_runs;
 
 public class and_every_step_is_done_in_storage_but_failed : given.a_running_job_with_steps
 {
-    void Establish()
-    {
-        StoredJobStep(_stepIds[0]).Status = JobStepStatus.CompletedWithFailure;
-        StoredJobStep(_stepIds[1]).Status = JobStepStatus.Failed;
-    }
+    void Establish() => CountStepsInStorage((JobStepStatus.CompletedWithFailure, 1), (JobStepStatus.Failed, 1));
 
     Task Because() => _job.RunWatchdog();
 

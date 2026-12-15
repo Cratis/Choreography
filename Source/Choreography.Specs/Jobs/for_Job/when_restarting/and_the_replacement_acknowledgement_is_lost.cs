@@ -22,7 +22,6 @@ public class and_the_replacement_acknowledgement_is_lost : given.the_job
     {
         var step = AddJobStep(JobStepId.New());
         step.Setup(_ => _.Start(It.IsAny<GrainId>())).ReturnsAsync(Result<StartJobStepError>.Failed(StartJobStepError.Completed));
-        _jobStepStorage.CountForJob(Arg.Any<JobId>(), Arg.Any<JobStepStatus[]>()).Returns(Task.FromResult(Catch.Success(0)));
         _job.CurrentState.Status = JobStatus.Failed;
         _job.CurrentState.Request = new given.SomeRequest();
         _job.CurrentState.ExecutionId = _failedExecution;

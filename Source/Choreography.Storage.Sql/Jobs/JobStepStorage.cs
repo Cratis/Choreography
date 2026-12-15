@@ -95,18 +95,48 @@ public class JobStepStorage(Func<JobsDbContext> contextFactory, JsonSerializerOp
     }
 
     /// <inheritdoc/>
-    public Task<Catch<IImmutableList<JobStepState>>> GetForJob(JobId jobId, params JobStepStatus[] statuses) =>
-        ReadSteps(jobId, null, statuses);
+    public async Task<Catch<IImmutableList<JobStepState>>> GetForJob(JobId jobId, params JobStepStatus[] statuses)
+    {
+        try
+        {
+            await using var dbContext = contextFactory();
+            var jobSteps = await StepsOfJob(dbContext, jobId, statuses).ToListAsync();
+            return jobSteps.Select(_serialization.ToJobStepState).ToImmutableList();
+        }
+        catch (Exception ex)
+        {
+            return ex;
+        }
+    }
 
     /// <inheritdoc/>
-    public Task<Catch<IImmutableList<JobStepState>>> GetForExecution(JobId jobId, Guid executionId, params JobStepStatus[] statuses) =>
-        ReadSteps(jobId, executionId, statuses);
+    public async Task<Catch<int>> CountForJob(JobId jobId, params JobStepStatus[] statuses)
+    {
+        try
+        {
+            await using var dbContext = contextFactory();
+            return await StepsOfJob(dbContext, jobId, statuses).CountAsync();
+        }
+        catch (Exception ex)
+        {
+            return ex;
+        }
+    }
 
     /// <inheritdoc/>
-    public Task<Catch<int>> CountForJob(JobId jobId, params JobStepStatus[] statuses) => CountSteps(jobId, null, statuses);
-
-    /// <inheritdoc/>
-    public Task<Catch<int>> CountForExecution(JobId jobId, Guid executionId) => CountSteps(jobId, executionId, []);
+    public async Task<Catch<int>> CountForRestart(JobId jobId, Guid? executionId)
+    {
+        try
+        {
+            await using var dbContext = contextFactory();
+            return await dbContext.JobSteps.CountAsync(step =>
+                step.JobId == jobId.Value && (executionId == null || step.ExecutionStamp == null || step.ExecutionStamp == executionId));
+        }
+        catch (Exception ex)
+        {
+            return ex;
+        }
+    }
 
     /// <inheritdoc/>
     public async Task<Catch<IReadOnlyDictionary<JobStepStatus, int>>> CountByStatus(JobId jobId)
@@ -270,14 +300,9 @@ public class JobStepStorage(Func<JobsDbContext> contextFactory, JsonSerializerOp
         }
     }
 
-    static IQueryable<JobStep> StepsOfJob(JobsDbContext dbContext, JobId jobId, Guid? executionId, JobStepStatus[] statuses)
+    static IQueryable<JobStep> StepsOfJob(JobsDbContext dbContext, JobId jobId, JobStepStatus[] statuses)
     {
         var query = dbContext.JobSteps.Where(js => js.JobId == jobId.Value);
-        if (executionId is { } id)
-        {
-            query = query.Where(step => step.ExecutionStamp == null || step.ExecutionStamp == id);
-        }
-
         return statuses.Length > 0 ? query.Where(js => statuses.Contains(js.Status)) : query;
     }
 
@@ -289,33 +314,6 @@ public class JobStepStorage(Func<JobsDbContext> contextFactory, JsonSerializerOp
             dbContext.JobSteps.RemoveRange(dbContext.JobSteps.Where(predicate));
             await dbContext.SaveChangesAsync();
             return Catch.Success();
-        }
-        catch (Exception ex)
-        {
-            return ex;
-        }
-    }
-
-    async Task<Catch<IImmutableList<JobStepState>>> ReadSteps(JobId jobId, Guid? executionId, JobStepStatus[] statuses)
-    {
-        try
-        {
-            await using var dbContext = contextFactory();
-            var jobSteps = await StepsOfJob(dbContext, jobId, executionId, statuses).ToListAsync();
-            return jobSteps.Select(_serialization.ToJobStepState).ToImmutableList();
-        }
-        catch (Exception ex)
-        {
-            return ex;
-        }
-    }
-
-    async Task<Catch<int>> CountSteps(JobId jobId, Guid? executionId, JobStepStatus[] statuses)
-    {
-        try
-        {
-            await using var dbContext = contextFactory();
-            return await StepsOfJob(dbContext, jobId, executionId, statuses).CountAsync();
         }
         catch (Exception ex)
         {

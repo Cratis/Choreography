@@ -59,21 +59,6 @@ public interface IJobStepStorage
     Task<Catch<IImmutableList<JobStepState>>> GetForJob(JobId jobId, params JobStepStatus[] statuses);
 
     /// <summary>
-    /// Gets the steps of an execution, including unstamped steps that might belong to it.
-    /// </summary>
-    /// <param name="jobId">The job the steps belong to.</param>
-    /// <param name="executionId">The execution stamp to match.</param>
-    /// <param name="statuses">The statuses to match, or none to include all statuses.</param>
-    /// <returns>The matching step states.</returns>
-    async Task<Catch<IImmutableList<JobStepState>>> GetForExecution(JobId jobId, Guid executionId, params JobStepStatus[] statuses)
-    {
-        var steps = await GetForJob(jobId, statuses).ConfigureAwait(false);
-        return steps.TryGetException(out var exception)
-            ? exception
-            : steps.AsT0.Where(step => step.ExecutionStamp is null || step.ExecutionStamp == executionId).ToImmutableList();
-    }
-
-    /// <summary>
     /// Count the number of job steps for a specific job for a specific status.
     /// </summary>
     /// <param name="jobId"><see cref="JobId"/> to count for.</param>
@@ -82,15 +67,17 @@ public interface IJobStepStorage
     Task<Catch<int>> CountForJob(JobId jobId, params JobStepStatus[] statuses);
 
     /// <summary>
-    /// Counts steps of an execution, including unstamped steps that might belong to it.
+    /// Counts steps when checking whether an execution can be restarted, including unstamped steps that might belong to it.
     /// </summary>
     /// <param name="jobId">The job the steps belong to.</param>
-    /// <param name="executionId">The execution stamp to match.</param>
+    /// <param name="executionId">The execution stamp to match, or null to consider all steps.</param>
     /// <returns>The number of matching steps.</returns>
-    async Task<Catch<int>> CountForExecution(JobId jobId, Guid executionId)
+    async Task<Catch<int>> CountForRestart(JobId jobId, Guid? executionId)
     {
-        var steps = await GetForExecution(jobId, executionId).ConfigureAwait(false);
-        return steps.TryGetException(out var exception) ? exception : steps.AsT0.Count;
+        var steps = await GetForJob(jobId).ConfigureAwait(false);
+        return steps.TryGetException(out var exception)
+            ? exception
+            : steps.AsT0.Count(step => executionId is null || step.ExecutionStamp is null || step.ExecutionStamp == executionId);
     }
 
     /// <summary>

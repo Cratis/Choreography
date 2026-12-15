@@ -8,11 +8,7 @@ public class and_a_step_succeeded_and_a_step_failed : given.a_running_job_with_s
     /// <summary>
     /// The step that succeeded is no longer in storage.
     /// </summary>
-    void Establish()
-    {
-        StoredJobStep(_stepIds[0]).Status = JobStepStatus.CompletedWithFailure;
-        _storedJobStepStates.Remove(StoredJobStep(_stepIds[1]));
-    }
+    void Establish() => CountStepsInStorage((JobStepStatus.CompletedWithFailure, 1));
 
     Task Because() => _job.RunWatchdog();
 
