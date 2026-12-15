@@ -16,12 +16,14 @@ public abstract partial class Job<TRequest, TJobState>
     /// Writes persisted state.
     /// </summary>
     /// <returns>A task returning <see cref="Catch"/>.</returns>
-    protected async Task<Catch> WriteState()
+    protected Task<Catch> WriteState() => WriteState(null);
+
+    async Task<Catch> WriteState(Func<Task>? write)
     {
         _logger.BeginJobScope(JobId, JobKey);
         try
         {
-            await WriteStateAsync();
+            await (write?.Invoke() ?? WriteStateAsync());
             _stateMayBeUnsaved = false;
             if (CanRemoveStoredStepPlan)
             {

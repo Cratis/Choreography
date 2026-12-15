@@ -51,7 +51,7 @@ public abstract partial class Job<TRequest, TJobState>
         if (!stopped && IsDuplicateOutcome(stepId, attempt))
         {
             _logger.IgnoringDuplicateOutcome(stepId, attempt);
-            return (true, null);
+            return (true, await SaveUnsavedOutcome());
         }
 
         if (generation is { } reported && reported < ExecutionGeneration())
@@ -74,30 +74,40 @@ public abstract partial class Job<TRequest, TJobState>
             }
         }
 
+        if (!stopped && _jobStepGrains?.ContainsKey(stepId) != true && !_pendingRetries.ContainsKey(stepId) && RecordedOutcomes().Contains(stepId))
+        {
+            _logger.IgnoringDuplicateOutcome(stepId, attempt);
+            return (true, await SaveUnsavedOutcome());
+        }
+
         return (await IgnoreLateStepOutcome(stepId), null);
     }
 
     async Task<JobError?> SaveCountedOutcomeIfNeeded(JobStepId stepId, long generation)
     {
-        if (_stateMayBeUnsaved && (await WriteState()).TryGetException(out _))
+        if (await SaveUnsavedOutcome() is { } error)
         {
             _logger.CountedOutcomeNotSaved(stepId);
-            return JobError.PersistStateError;
+            return error;
         }
         _logger.IgnoringOutcomeOfEarlierExecution(stepId, generation);
         return null;
     }
 
+    async Task<JobError?> SaveUnsavedOutcome() =>
+        _stateMayBeUnsaved && (await WriteState()).TryGetException(out _) ? JobError.PersistStateError : null;
+
     /// <summary>
     /// Remember a counted outcome, persisting it for executions that began with a resume or reopen.
     /// </summary>
     /// <param name="stepId">The <see cref="JobStepId"/> of the step.</param>
-    void OutcomeCounted(JobStepId stepId)
+    /// <returns>Whether a new ID must be persisted.</returns>
+    bool OutcomeCounted(JobStepId stepId)
     {
         _outcomesCounted.Add(stepId);
         if (!RecordsCountedOutcomes() || !RecordedOutcomes().Add(stepId))
         {
-            return;
+            return false;
         }
         State.CompletedStepsCounted.Add(stepId);
         if (!_warnedAboutCountedOutcomes && State.CompletedStepsCounted.Count >= CountedOutcomesWarningThreshold)
@@ -105,6 +115,7 @@ public abstract partial class Job<TRequest, TJobState>
             _warnedAboutCountedOutcomes = true;
             _logger.ManyCountedOutcomesRecorded(State.CompletedStepsCounted.Count);
         }
+        return true;
     }
 
     bool RecordsCountedOutcomes()
