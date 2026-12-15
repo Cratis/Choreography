@@ -5,12 +5,14 @@ using Cratis.Choreography.Workflows.Adapters;
 using Cratis.Choreography.Workflows.Contracts;
 using Cratis.Choreography.Workflows.Graphs;
 using Cratis.Choreography.Workflows.Waits;
+using Orleans.CodeGeneration;
 
 namespace Cratis.Choreography.Workflows.Runs;
 
 /// <summary>
 /// Defines workflow run decisions that return a receipt. Keyed by the same <see cref="WorkflowRunKey"/> text as <see cref="IWorkflowRun"/>.
 /// </summary>
+[Version(1)]
 public interface IWorkflowRunReceipts : IGrainWithStringKey
 {
     /// <summary>
@@ -43,4 +45,18 @@ public interface IWorkflowRunReceipts : IGrainWithStringKey
     /// a different choice conflicts. If there is no recorded decision and the request cannot reconcile the execution, it is refused.
     /// </remarks>
     Task<DecisionReceipt> Reconcile(NodeExecutionKey execution, WorkflowNodeOutcome outcome, WorkflowActor actor, DecisionRequestId request);
+
+    /// <summary>
+    /// Gets the resolution recorded for a wait, without deciding anything.
+    /// </summary>
+    /// <param name="wait">The <see cref="WorkflowWaitId"/>.</param>
+    /// <returns>The <see cref="RecordedDecision"/>, or null if the wait has no recorded resolution.</returns>
+    Task<RecordedDecision?> GetWaitDecision(WorkflowWaitId wait);
+
+    /// <summary>
+    /// Gets the decision recorded for an ambiguous execution, without deciding anything.
+    /// </summary>
+    /// <param name="execution">The <see cref="NodeExecutionKey"/>.</param>
+    /// <returns>The <see cref="RecordedDecision"/>, or null if the execution has no recorded reconciliation.</returns>
+    Task<RecordedDecision?> GetExecutionDecision(NodeExecutionKey execution);
 }
