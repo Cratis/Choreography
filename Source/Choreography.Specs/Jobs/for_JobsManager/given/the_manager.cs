@@ -7,6 +7,7 @@ using System.Reflection;
 using Cratis.Choreography.Storage;
 using Cratis.Choreography.Storage.Jobs;
 using Cratis.Monads;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -14,6 +15,7 @@ using Microsoft.Extensions.Options;
 using Moq;
 using OneOf.Types;
 using Orleans.TestKit;
+using Orleans.Timers;
 using Catch = Cratis.Monads.Catch;
 
 namespace Cratis.Choreography.Jobs.for_JobsManager.given;
@@ -102,6 +104,13 @@ public class the_manager : Specification
         _silo.AddService(_jobTypeCoverage);
         _silo.AddService(CreateTimeProvider());
         _silo.AddService(_options);
+        var services = Substitute.For<IServiceProviderIsService>();
+        services.IsService(typeof(IReminderRegistry)).Returns(ConfigureCleanupReminders);
+        _silo.AddService(services);
+        if (ConfigureCleanupReminders)
+        {
+            _silo.AddService(Options.Create(new ReminderOptions()));
+        }
         var loggerFactory = Substitute.For<ILoggerFactory>();
         _silo.AddService(loggerFactory);
         _managerKey = new("event-store", "namespace");
@@ -158,6 +167,8 @@ public class the_manager : Specification
         public abstract Task<Catch<None, Storage.Jobs.JobError>> Save<TJobState>(JobId jobId, TJobState state);
         public abstract Task<Catch<IImmutableList<TJobState>, Storage.Jobs.JobError>> GetJobs<TJobType, TJobState>(params JobStatus[] statuses);
     }
+
+    protected virtual bool ConfigureCleanupReminders => false;
 
     protected virtual JobsOptions CreateOptions() => new();
 

@@ -12,7 +12,13 @@ public class when_unresolvable_job_cleanup_is_disabled : given.the_manager
     void Establish()
     {
         _jobTypeCoverage.IsAdvertised(Arg.Any<JobType>()).Returns(false);
-        _storedJobs.Add(new JobState { Id = JobId.New(), Type = new JobType("RemovedJob"), Status = JobStatus.Running });
+        _storedJobs.Add(new JobState
+        {
+            Id = JobId.New(),
+            Type = new JobType("RemovedJob"),
+            Status = JobStatus.PreparingJob,
+            HasStoredStepPlan = true
+        });
     }
 
     Task Because() => _silo.TimerRegistry.FireAllAsync();

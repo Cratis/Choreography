@@ -78,13 +78,18 @@ public class JobsOptions
     public int MaxConcurrentCleanup { get; init; } = 4;
 
     /// <summary>
-    /// Gets the minimum time since the last stored status change (or creation) before timer cleanup can fail an interrupted job of an unregistered type.
+    /// Gets the minimum time since the last stored status change (or creation) before scheduled cleanup can fail a preparing job of an unregistered type.
     /// </summary>
     /// <remarks>
-    /// Cleanup moves the job to <see cref="JobStatus.Failed"/> rather than deleting it. A host that knows the type
-    /// but joins after the window may find the job already failed; the failed job can be restarted on a host that knows its type.
+    /// Cleanup moves only <see cref="JobStatus.PreparingJob"/> and <see cref="JobStatus.PreparingSteps"/> jobs to
+    /// <see cref="JobStatus.Failed"/> rather than deleting them. A host that knows the type but joins after the window
+    /// may find such a job already failed; it can be restarted if no steps may have run.
+    /// Jobs in <see cref="JobStatus.Running"/> or <see cref="JobStatus.StartingSteps"/> stay resumable until a host
+    /// that knows their type joins. A fail-safe terminal state and checkpoint-preserving restart for those jobs remain follow-up work.
     /// Rechecking the active roster and manifest immediately before the write narrows, but cannot close, the race with a joining host.
-    /// Defaults to 1 hour. Zero or less, including <see cref="Timeout.InfiniteTimeSpan"/>, disables this cleanup.
+    /// An available Orleans reminder can reactivate an idle manager. With an activation timer instead, a manager collected
+    /// before the cleanup tick does not scan until it is activated again and its timer fires.
+    /// Defaults to 1 hour. Zero or less, including <see cref="Timeout.InfiniteTimeSpan"/>, disables the scan.
     /// </remarks>
     public TimeSpan UnresolvableJobTimeout { get; init; } = TimeSpan.FromHours(1);
 

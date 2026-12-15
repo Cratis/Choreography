@@ -14,6 +14,7 @@ using Microsoft.Extensions.Options;
 using OneOf.Types;
 using Orleans.Concurrency;
 using Orleans.Runtime.Diagnostics;
+using Orleans.Timers;
 
 namespace Cratis.Choreography.Jobs;
 
@@ -33,9 +34,11 @@ public class JobsManager(
     IJobsStorage jobsStorage,
     IJobTypes jobTypes,
     IOptions<JobsOptions> options,
-    ILogger<JobsManager> logger) : Grain, IJobsManager
+    ILogger<JobsManager> logger) : Grain, IJobsManager, IRemindable
 {
+    const string CleanupReminder = "cratis-orleans-jobs-cleanup";
     const int MaxUnresolvablePagesPerCleanup = 4;
+    static readonly JobStatus[] _preparingStatuses = [JobStatus.PreparingJob, JobStatus.PreparingSteps];
     static readonly JobStatus[] _interruptedStatuses = [JobStatus.Running, JobStatus.PreparingJob, JobStatus.PreparingSteps, JobStatus.StartingSteps];
     static readonly JobStatus[] _stoppingStatuses = [JobStatus.Stopped, JobStatus.Removing];
     static readonly JobStatus[] _rehydratedStatuses = [.. _interruptedStatuses, .. _stoppingStatuses];
@@ -63,9 +66,11 @@ public class JobsManager(
     IJobStepStorage? _jobStepStorage;
     JobsManagerKey _key = JobsManagerKey.NotSet;
     IGrainTimer? _cleanupTimer;
+    bool _cleanupReminderActive;
+    bool _scheduledCleanupRunning;
 
     /// <inheritdoc/>
-    public override Task OnActivateAsync(CancellationToken cancellationToken)
+    public override async Task OnActivateAsync(CancellationToken cancellationToken)
     {
         this.GetPrimaryKeyLong(out var key);
         _key = key!;
@@ -80,19 +85,11 @@ public class JobsManager(
         _jobStepStorage = _jobsStorageForScope.JobSteps;
 
         var cleanupCadence = options.Value.CleanupCadence;
-        _cleanupTimer = this.RegisterGrainTimer(
-            async _ =>
-            {
-                await CleanupDeadJobs();
-                await CleanupUnresolvableJobs(options.Value);
-            },
-            new GrainTimerCreationOptions
-            {
-                DueTime = cleanupCadence,
-                Period = cleanupCadence
-            });
-
-        return Task.CompletedTask;
+        _cleanupReminderActive = await TryScheduleCleanupReminder(cleanupCadence, cancellationToken);
+        if (!_cleanupReminderActive)
+        {
+            _cleanupTimer = this.RegisterGrainTimer(_ => RunScheduledCleanup(), new GrainTimerCreationOptions(cleanupCadence, cleanupCadence));
+        }
     }
 
     /// <inheritdoc/>
@@ -288,6 +285,10 @@ public class JobsManager(
     /// <inheritdoc/>
     public Task CleanupDeadJobs() => CleanupDeadJobs(drainTerminalBacklog: true);
 
+    /// <inheritdoc/>
+    public Task ReceiveReminder(string reminderName, TickStatus status) =>
+        reminderName == CleanupReminder && _cleanupReminderActive ? RunScheduledCleanup() : Task.CompletedTask;
+
     [MethodImpl(MethodImplOptions.NoInlining)]
     static IDisposable ObserveDeactivation(IGrainContext grainContext, CancellationTokenSource cancellation)
     {
@@ -376,6 +377,60 @@ public class JobsManager(
         }
     }
 
+    async Task<bool> TryScheduleCleanupReminder(TimeSpan cadence, CancellationToken cancellationToken)
+    {
+        if (ServiceProvider.GetService<IServiceProviderIsService>()?.IsService(typeof(IReminderRegistry)) is not true)
+        {
+            return false;
+        }
+
+        try
+        {
+            var reminder = await this.GetReminder(CleanupReminder, cancellationToken);
+            var minimumPeriod = ServiceProvider.GetRequiredService<IOptions<ReminderOptions>>().Value.MinimumReminderPeriod;
+            if (cadence <= TimeSpan.Zero || cadence < minimumPeriod)
+            {
+                if (reminder is not null)
+                {
+                    await this.UnregisterReminder(reminder, cancellationToken);
+                }
+                return false;
+            }
+
+            // Reuse the registered tick after reactivation rather than postponing it on every activation.
+            if (reminder is null)
+            {
+                await this.RegisterOrUpdateReminder(CleanupReminder, cadence, cadence, cancellationToken);
+            }
+            return true;
+        }
+        catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            logger.CleanupReminderUnavailable(exception);
+            return false;
+        }
+    }
+
+    async Task RunScheduledCleanup()
+    {
+        // This grain is reentrant; another tick must not advance the same scan cursor.
+        if (_scheduledCleanupRunning)
+        {
+            return;
+        }
+
+        _scheduledCleanupRunning = true;
+        try
+        {
+            await CleanupDeadJobs();
+            await CleanupUnresolvableJobs(options.Value);
+        }
+        finally
+        {
+            _scheduledCleanupRunning = false;
+        }
+    }
+
     async Task CleanupUnresolvableJobs(JobsOptions cleanupOptions)
     {
         var timeout = cleanupOptions.UnresolvableJobTimeout;
@@ -385,6 +440,7 @@ public class JobsManager(
             return;
         }
 
+        using var scope = logger.BeginJobsManagerScope(_key);
         await ScanUnresolvableJobs(coverage, timeout, Math.Max(1, cleanupOptions.MaxTerminalJobsPerCleanup));
     }
 
@@ -409,11 +465,7 @@ public class JobsManager(
 
             foreach (var summary in summaries)
             {
-                var age = _timeProvider.GetUtcNow() - (summary.LastStatusChangeOccurred ?? summary.Created);
-                if (age >= timeout && !jobTypes.GetClrTypeFor(summary.Type).IsSuccess)
-                {
-                    await TryFailUnresolvableJob(summary, age, coverage);
-                }
+                await InspectUnresolvableJob(summary, timeout, coverage);
             }
 
             if (summaries.Count < pageSize)
@@ -423,6 +475,29 @@ public class JobsManager(
             }
             var last = summaries[^1];
             _unresolvableCursor = (last.Created, last.Id);
+        }
+    }
+
+    async Task InspectUnresolvableJob(JobSummary summary, TimeSpan timeout, IJobTypeCoverage coverage)
+    {
+        if (jobTypes.GetClrTypeFor(summary.Type).IsSuccess)
+        {
+            return;
+        }
+
+        if (summary.Status is JobStatus.Running or JobStatus.StartingSteps)
+        {
+            if (await coverage.IsAdvertised(summary.Type) is not true)
+            {
+                logger.WaitingForHostThatKnowsJobType(summary.Id, summary.Type, summary.Status);
+            }
+            return;
+        }
+
+        var age = _timeProvider.GetUtcNow() - (summary.LastStatusChangeOccurred ?? summary.Created);
+        if (_preparingStatuses.Contains(summary.Status) && age >= timeout)
+        {
+            await TryFailUnresolvableJob(summary, age, coverage);
         }
     }
 
@@ -446,7 +521,7 @@ public class JobsManager(
             return;
         }
 
-        var failed = await _jobStorage!.TryFailJob(summary.Id, summary.ExecutionId, _interruptedStatuses, summary.StatusChanges, change);
+        var failed = await _jobStorage!.TryFailJob(summary.Id, summary.ExecutionId, _preparingStatuses, summary.StatusChanges, change);
         if (failed.TryGetException(out var exception))
         {
             logger.UnknownError(exception, summary.Id);
