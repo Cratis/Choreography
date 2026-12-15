@@ -81,8 +81,7 @@ public abstract partial class Job<TRequest, TJobState>
         // Only a successful hook begins dispatch. Until then, late drained reports must stay accounted for.
         // _outcomesCounted is kept, backed by the durable record across activations, so an earlier-counted outcome cannot count twice.
         _accountedByDrain.Clear();
-        _started.Clear();
-        _inFlight.Clear();
+        ResetWindow();
         return await ResumeCurrentStage(StepsInCurrentStage(), reportAlreadyRunning: false);
     }
 

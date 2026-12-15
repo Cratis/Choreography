@@ -250,7 +250,7 @@ public abstract partial class Job<TRequest, TJobState>
         {
             await UnsubscribeJobStep(stepId);
         }
-        _jobStepGrains?.Clear();
+        ClearTrackedSteps();
         _started.Clear();
         _inFlight.Clear();
         DisposeWatchdog();

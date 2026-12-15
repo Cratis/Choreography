@@ -218,7 +218,7 @@ public abstract partial class Job<TRequest, TJobState>
 
         _logger.IgnoringLateStepOutcome(stepId, State.Status);
         await UnsubscribeJobStep(stepId);
-        _jobStepGrains?.Remove(stepId);
+        RemoveTrackedStep(stepId);
         return true;
     }
 

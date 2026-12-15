@@ -123,6 +123,8 @@ public abstract partial class Job<TRequest, TJobState>
 
     async Task<Result<ResumeJobSuccess, ResumeJobError>> ResumeCurrentStage(Dictionary<JobStepId, IJobStep> steps, bool reportAlreadyRunning)
     {
+        // Recovery can add tracked steps (including already-running ones found by the watchdog) in place.
+        _stepWindow = null;
         await EnsureDispatchHook();
         _hasDispatchedSteps = true;
         _hasLiveStepTracking = true;
