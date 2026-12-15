@@ -620,45 +620,34 @@ public class JobsManager(
 
     async Task RemoveTerminalJob(JobState job)
     {
-        // A restart reopens a failed job; its steps belong to the new execution, so only the execution that was selected may be cleaned up.
-        var current = await _jobStorage!.GetJob(job.Id);
-        if (!current.Match(
-            state => state.Status == job.Status && state.StatusChanges.Count == job.StatusChanges.Count,
-            error => error is Storage.Jobs.JobError.NotFound,
-            _ => false))
-        {
-            logger.SkippedTerminalJobRemoval(job.Id);
-            return;
-        }
-
-        var removeSteps = await _jobStepStorage!.RemoveAllForJob(job.Id);
-        var stepsRemoved = await removeSteps.Match(
-            _ => Task.FromResult(true),
-            exception =>
-            {
-                logger.FailedToRemoveTerminalJobSteps(job.Id, exception);
-                return Task.FromResult(false);
-            });
-        if (!stepsRemoved)
-        {
-            return;
-        }
-
+        // The conditional removal of the job is the one atomic decision: it succeeds only while the job is still terminal,
+        // so a job that a restart reopened keeps its record and its steps. Only after it succeeds are the steps removed,
+        // because nothing can restart a job that no longer exists.
         var removeJob = await _jobStorage!.RemoveTerminal(job.Id);
-        await removeJob.Match(
+        var removed = await removeJob.Match(
             removed =>
             {
                 if (!removed)
                 {
                     logger.SkippedTerminalJobRemoval(job.Id);
                 }
-                return Task.CompletedTask;
+                return Task.FromResult(removed);
             },
             exception =>
             {
                 logger.FailedToRemoveTerminalJob(job.Id, exception);
-                return Task.CompletedTask;
+                return Task.FromResult(false);
             });
+        if (!removed)
+        {
+            return;
+        }
+
+        var removeSteps = await _jobStepStorage!.RemoveAllForJob(job.Id);
+        if (removeSteps.TryGetException(out var stepsException))
+        {
+            logger.FailedToRemoveTerminalJobSteps(job.Id, stepsException);
+        }
     }
 
     async Task RunBounded(IReadOnlyCollection<JobState> jobs, int maxConcurrency, Func<JobState, Task> action, CancellationToken cancellationToken = default)
