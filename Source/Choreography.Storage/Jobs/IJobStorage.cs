@@ -102,8 +102,9 @@ public interface IJobStorage
     /// <param name="jobId">The job to remove.</param>
     /// <param name="expectedExecutionId">The selected job's execution ID, or null for a pre-upgrade job.</param>
     /// <param name="createdBefore">An exclusive cutoff, or null to omit the cutoff.</param>
-    /// <returns>Whether the execution was removed.</returns>
-    Task<Catch<bool>> RemoveTerminal(JobId jobId, Guid? expectedExecutionId, DateTimeOffset? createdBefore) => RemoveTerminal(jobId);
+    /// <returns>Whether the execution was removed. The default returns false without deleting anything.</returns>
+    Task<Catch<bool>> RemoveTerminal(JobId jobId, Guid? expectedExecutionId, DateTimeOffset? createdBefore) =>
+        Task.FromResult(Catch.Success(false));
 
     /// <summary>
     /// Replaces an existing failed execution. Never inserts a job.

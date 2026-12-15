@@ -236,7 +236,10 @@ public abstract partial class Job<TRequest, TJobState>
         _logger.FinalizingJobLeftRunningAfterAllStepsCompleted();
         if (IsStaged)
         {
-            _ = await ReconcileProgressFromJobSteps();
+            if (await ReconcileProgressFromJobSteps() is null)
+            {
+                return;
+            }
         }
         else
         {

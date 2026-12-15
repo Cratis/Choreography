@@ -3,6 +3,8 @@
 
 using Cratis.Monads;
 
+using JobStorageError = Cratis.Choreography.Storage.Jobs.JobError;
+
 namespace Cratis.Choreography.Jobs;
 
 public abstract partial class Job<TRequest, TJobState>
@@ -23,21 +25,21 @@ public abstract partial class Job<TRequest, TJobState>
         }
 
         // Steps only start once the job has entered StartingSteps, so a job that never did has run none of them.
-        if (JobIsPrepared() || State.Request is not TRequest request)
+        if (JobIsPrepared())
         {
-            return JobIsPrepared() ? StartJobError.StepsMayHaveRun : StartJobError.Unknown;
+            return StartJobError.StepsMayHaveRun;
         }
 
-        // Scheduled steps are persisted before they are dispatched, so a stored step in any status may already have run.
-        // Only a job that failed before preparing any step is safe to start again.
-        var storedSteps = await Storage.JobSteps.CountForJob(JobId, Enum.GetValues<JobStepStatus>());
-        if (!storedSteps.TryGetResult(out var count))
+        if (State.Request is not TRequest request)
         {
             return StartJobError.Unknown;
         }
-        if (count > 0)
+
+        // Scheduled steps are persisted before dispatch. Any step of this execution, including an unstamped step
+        // whose owner is unknown, may already have run.
+        if (await CheckStoredStepsForRestart() is { } stepCheckFailure)
         {
-            return StartJobError.StepsMayHaveRun;
+            return stepCheckFailure;
         }
 
         var reopened = await ReopenStoredExecution(request);
@@ -114,6 +116,30 @@ public abstract partial class Job<TRequest, TJobState>
         return await StartPreparedJob(request);
     }
 
+    async Task<StartJobError?> CheckStoredStepsForRestart()
+    {
+        var storedSteps = await CountStoredStepsForRestart();
+        if (!storedSteps.TryGetResult(out var count) || count < 0)
+        {
+            return StartJobError.Unknown;
+        }
+
+        return count == 0 ? null : StartJobError.StepsMayHaveRun;
+    }
+
+    async Task<Catch<int>> CountStoredStepsForRestart()
+    {
+        try
+        {
+            return await Storage.JobSteps.CountForRestart(JobId, State.ExecutionId);
+        }
+        catch (Exception exception)
+        {
+            _logger.FailedToGetJobSteps(exception);
+            return exception;
+        }
+    }
+
     async Task<Result<StartJobError>> ReopenStoredExecution(TRequest request)
     {
         var storedJob = await Storage.Jobs.GetJob(JobId);
@@ -151,25 +177,73 @@ public abstract partial class Job<TRequest, TJobState>
         _logger.ChangingStatus(JobStatus.PreparingJob);
         StatusChanged(JobStatus.PreparingJob);
 
-        var reopened = await Storage.Jobs.TryReopenFailed(JobId, expectedExecutionId, State);
-        if (reopened.TryGetResult(out var replaced) && replaced)
+        var reopened = await TryReplaceFailedExecution(expectedExecutionId);
+        if (reopened.IsSuccess)
         {
             _stateMayBeUnsaved = false;
             ClearStepNotificationRetries();
             return Result<StartJobError>.Success();
         }
 
-        // A CAS miss must not leave a new execution in memory or trigger an ordinary storage write.
+        // Without a confirmed replacement, do not leave a new execution in memory or write over storage.
         (State.Status, State.StopFinalized, State.Created, State.ExecutionId, State.Request,
             State.Details, State.Progress, State.StepPlan, State.HasStoredStepPlan) = previous;
         State.StatusChanges.RemoveAt(statusCount);
-        if (reopened.TryGetException(out var exception))
+        if (reopened.AsT1 is StartJobError.Unknown)
         {
-            _logger.FailedWritingState(exception);
-            return StartJobError.Unknown;
+            DeactivateOnIdleDuringShutdown();
         }
 
-        return StartJobError.RestartConflict;
+        return reopened;
+    }
+
+    async Task<Result<StartJobError>> TryReplaceFailedExecution(Guid? expectedExecutionId)
+    {
+        try
+        {
+            var replaced = await Storage.Jobs.TryReopenFailed(JobId, expectedExecutionId, State);
+            if (replaced.TryGetResult(out var updated) && updated)
+            {
+                return Result<StartJobError>.Success();
+            }
+            if (replaced.TryGetException(out var failure))
+            {
+                _logger.FailedWritingState(failure);
+            }
+        }
+        catch (Exception exception)
+        {
+            _logger.FailedWritingState(exception);
+        }
+
+        // A retry after a lost acknowledgement may see zero matching rows even though the write committed.
+        return await ReconcileReplacement(State.ExecutionId);
+    }
+
+    async Task<Result<StartJobError>> ReconcileReplacement(Guid? executionId)
+    {
+        try
+        {
+            var stored = await Storage.Jobs.GetJob(JobId);
+            if (stored.TryGetResult(out var job))
+            {
+                return job.ExecutionId == executionId ? Result<StartJobError>.Success() : StartJobError.RestartConflict;
+            }
+            if (stored.TryGetError(out var error) && error is JobStorageError.NotFound)
+            {
+                return StartJobError.RestartConflict;
+            }
+            if (stored.TryGetException(out var failure))
+            {
+                _logger.FailedWritingState(failure);
+            }
+        }
+        catch (Exception exception)
+        {
+            _logger.FailedWritingState(exception);
+        }
+
+        return StartJobError.Unknown;
     }
 
     void InitializeExecution(TRequest request)

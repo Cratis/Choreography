@@ -25,8 +25,15 @@ public interface IJobStepStorage
     /// </summary>
     /// <param name="jobId">The job the steps belong to.</param>
     /// <param name="executionId">The execution stamp to match. Unstamped steps are not eligible.</param>
-    /// <returns>The result of removing the stamped steps.</returns>
-    Task<Catch> RemoveAllForJob(JobId jobId, Guid executionId) => RemoveAllForJob(jobId);
+    /// <returns>The result of removing the stamped steps. The default does not delete anything.</returns>
+    Task<Catch> RemoveAllForJob(JobId jobId, Guid executionId) => Task.FromResult(Catch.Success());
+
+    /// <summary>
+    /// Removes only unstamped steps for a job after retention has removed its terminal row.
+    /// </summary>
+    /// <param name="jobId">The job the steps belong to.</param>
+    /// <returns>The result of removing the unstamped steps. The default does not delete anything.</returns>
+    Task<Catch> RemoveUnstampedForJob(JobId jobId) => Task.FromResult(Catch.Success());
 
     /// <summary>
     /// Finds the owners of stored steps that may need orphan cleanup.
@@ -65,6 +72,20 @@ public interface IJobStepStorage
     /// <param name="statuses">Optional collection of <see cref="JobStepStatus"/> to count for. If not specified, all will be counted.</param>
     /// <returns>The number of job steps for the job that holds the specified status.</returns>
     Task<Catch<int>> CountForJob(JobId jobId, params JobStepStatus[] statuses);
+
+    /// <summary>
+    /// Counts steps when checking whether an execution can be restarted, including unstamped steps that might belong to it.
+    /// </summary>
+    /// <param name="jobId">The job the steps belong to.</param>
+    /// <param name="executionId">The execution stamp to match, or null to consider all steps.</param>
+    /// <returns>The number of matching steps.</returns>
+    async Task<Catch<int>> CountForRestart(JobId jobId, Guid? executionId)
+    {
+        var steps = await GetForJob(jobId).ConfigureAwait(false);
+        return steps.TryGetException(out var exception)
+            ? exception
+            : steps.AsT0.Count(step => executionId is null || step.ExecutionStamp is null || step.ExecutionStamp == executionId);
+    }
 
     /// <summary>
     /// Count the job steps of a specific job grouped by their status.

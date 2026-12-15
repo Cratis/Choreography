@@ -37,6 +37,7 @@ public class a_job_storage : Jobs.given.a_database
     void Establish()
     {
         _collection = Collection<JobState>(WellKnownCollectionNames.Jobs);
+        _collection.WithReadPreference(ReadPreference.Primary).Returns(_collection);
         _storage = new JobStorage(_database, JobTypes);
         _firstJob = new JobState { Id = JobId.New(), Type = KnownJobType, Status = JobStatus.Running, Request = new KnownRequest("first") };
         _secondJob = new JobState { Id = JobId.New(), Type = KnownJobType, Status = JobStatus.Running, Request = new KnownRequest("second") };

@@ -28,5 +28,6 @@ public class with_a_job_restarted_after_it_was_selected : given.the_manager
     Task Because() => _manager.CleanupDeadJobs();
 
     [Fact] void should_not_remove_the_steps_of_the_new_execution() => _jobStepStorage.DidNotReceive().RemoveAllForJob(_id, Arg.Any<Guid>());
+    [Fact] void should_not_remove_unstamped_steps_when_the_row_was_not_removed() => _jobStepStorage.DidNotReceive().RemoveUnstampedForJob(_id);
     [Fact] void should_only_ask_for_the_conditional_removal() => _jobStorage.Received(1).RemoveTerminal(_id, _executionId, Arg.Any<DateTimeOffset?>());
 }

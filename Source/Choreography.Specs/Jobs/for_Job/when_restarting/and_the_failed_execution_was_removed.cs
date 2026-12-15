@@ -16,7 +16,6 @@ public class and_the_failed_execution_was_removed : given.the_job
 
     void Establish()
     {
-        _jobStepStorage.CountForJob(Arg.Any<JobId>(), Arg.Any<JobStepStatus[]>()).Returns(Task.FromResult(Cratis.Monads.Catch<int>.Success(0)));
         _job.CurrentState.Status = JobStatus.Failed;
         _job.CurrentState.Request = new given.SomeRequest();
         _job.CurrentState.ExecutionId = _failedExecution;

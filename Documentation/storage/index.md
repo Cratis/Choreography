@@ -35,16 +35,20 @@ the same database as the silo that started it.
 ## Execution-aware restart and cleanup
 
 Each Start or Restart stores a new `JobState.ExecutionId`. Prepared steps carry that ID in `JobStepState.ExecutionStamp`.
-Terminal retention checks the selected execution and age before deleting a job, then deletes only that execution's steps.
-Later sweeps retry failed step deletes. An unstamped pre-upgrade step is never automatically deleted by these sweeps; it
-remains until the job is explicitly removed or the step is cleaned up manually. SQL adds two nullable columns without
-rewriting existing rows.
+When Restart checks whether steps may have run, it counts all steps if the job has no execution stamp. Otherwise it
+ignores steps stamped for a different execution but still counts unstamped steps because their ownership is unknown.
+The watchdog and recovery read steps by job ID, regardless of stamp.
+
+Terminal retention checks the selected execution and age before deleting a job. Only after deleting the row does it
+remove both that execution's steps and any remaining unstamped pre-upgrade steps for the job ID. Steps stamped for a
+replacement execution are left alone. Later sweeps retry deletes for orphaned stamped steps, but do not delete
+unstamped steps without a successful terminal row deletion. SQL adds two nullable columns without rewriting existing rows.
 
 Custom providers can implement `IJobStorage.TryReopenFailed` as an update-only check of `Failed` and the expected execution
 ID (null matches only a pre-upgrade row). Without it, Restart reports `StartJobError.Unknown`. To protect reused job IDs,
-also implement the new `RemoveTerminal` overload with the execution ID and cutoff, the `RemoveAllForJob` overload with the
-step stamp, and `GetJobIdsWithSteps` for orphan discovery. The compatibility defaults for the two delete overloads call
-the old methods without a fence, and the default owner discovery returns no IDs.
+also implement `RemoveTerminal` with the execution ID and cutoff, `RemoveAllForJob` with the step stamp,
+`RemoveUnstampedForJob` for pre-upgrade leftovers, and `GetJobIdsWithSteps` for orphan discovery. The defaults for
+these deletes do not remove anything, and the default owner discovery returns no IDs. The unfenced overloads remain available.
 
 ## What the pair means is yours
 
