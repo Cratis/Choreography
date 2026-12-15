@@ -8,34 +8,31 @@ namespace Cratis.Choreography.Jobs.for_JobsManager;
 
 public class when_cleaning_up_jobs_with_removed_types : given.the_manager
 {
-    readonly ManualClock _clock = new();
-    readonly JobType _absent = new("AbsentJob");
-    readonly JobType _advertised = new("AdvertisedJob");
-    readonly JobType _unknown = new("UnknownCoverageJob");
+    readonly FixedClock _clock = new();
+    readonly Guid _executionId = Guid.NewGuid();
     JobId _failed;
     JobId _raced;
-    JobId _remote;
-    JobId _uncertain;
-    int _attemptsAtFirstSighting;
+    JobId[] _vetoed;
+    int _summaryReadsDuringRehydration;
 
-    protected override JobsOptions CreateOptions() => new()
-    {
-        CleanupCadence = Timeout.InfiniteTimeSpan,
-        UnresolvableJobTimeout = TimeSpan.FromHours(1),
-        MaxTerminalJobsPerCleanup = 2
-    };
+    protected override JobsOptions CreateOptions() => new() { UnresolvableJobTimeout = TimeSpan.FromHours(1), MaxTerminalJobsPerCleanup = 1 };
 
     protected override TimeProvider CreateTimeProvider() => _clock;
 
     void Establish()
     {
-        _failed = Add(_absent);
-        _raced = Add(_absent);
-        _remote = Add(_advertised);
-        _uncertain = Add(_unknown);
-        _jobTypeCoverage.IsAdvertised(Arg.Any<JobType>()).Returns(false);
-        _jobStorage.TryFailJob(Arg.Any<JobId>(), Arg.Any<JobStatus[]>(), Arg.Any<int>(), Arg.Any<JobStatusChanged>()).Returns(Catch.Success(false));
-        _jobStorage.TryFailJob(_failed, Arg.Any<JobStatus[]>(), 0, Arg.Is<JobStatusChanged>(change =>
+        _failed = Add("OldJob", false, false);
+        _raced = Add("RacedJob", false, false);
+        _vetoed =
+        [
+            Add("YoungJob", false, false, recentChange: true),
+            Add("AdvertisedJob", true, true),
+            Add("UnknownCoverageJob", null, null),
+            Add("JoiningHostJob", false, true),
+            Add("LostCoverageJob", false, null)
+        ];
+        _jobStorage.TryFailJob(Arg.Any<JobId>(), Arg.Any<Guid?>(), Arg.Any<JobStatus[]>(), Arg.Any<int>(), Arg.Any<JobStatusChanged>()).Returns(Catch.Success(false));
+        _jobStorage.TryFailJob(_failed, _executionId, Arg.Any<JobStatus[]>(), 0, Arg.Is<JobStatusChanged>(change =>
             change.Status == JobStatus.Failed && change.Occurred == _clock.GetUtcNow())).Returns(_ =>
             {
                 _storedJobs.RemoveAll(job => job.Id == _failed);
@@ -47,43 +44,46 @@ public class when_cleaning_up_jobs_with_removed_types : given.the_manager
     {
         await _manager.Rehydrate();
         await WaitForRehydration();
-        _attemptsAtFirstSighting = _jobStorage.ReceivedCalls().Count(call => call.GetMethodInfo().Name == nameof(IJobStorage.TryFailJob));
-
-        _jobTypeCoverage.IsAdvertised(_advertised).Returns(true);
-        _jobTypeCoverage.IsAdvertised(_unknown).Returns((bool?)null);
-        _clock.Advance(_options.Value.UnresolvableJobTimeout);
-        await _manager.CleanupDeadJobs();
-        await _manager.CleanupDeadJobs();
+        _summaryReadsDuringRehydration = _jobStorage.ReceivedCalls().Count(call => call.GetMethodInfo().Name == nameof(IJobStorage.GetJobSummaries));
+        await _silo.TimerRegistry.FireAllAsync();
+        await _silo.TimerRegistry.FireAllAsync();
+        await _silo.TimerRegistry.FireAllAsync();
     }
 
-    [Fact] void should_only_start_the_clock_at_first_sighting() => _attemptsAtFirstSighting.ShouldEqual(0);
+    [Fact] void should_not_scan_for_removed_types_during_rehydration() => _summaryReadsDuringRehydration.ShouldEqual(0);
 
     [Fact]
-    async Task should_fail_the_unadvertised_job_once() => await _jobStorage.Received(1).TryFailJob(
-        _failed, Arg.Is<JobStatus[]>(statuses => statuses.Contains(JobStatus.Running) && !statuses.Contains(JobStatus.Stopped)), 0, Arg.Any<JobStatusChanged>());
+    async Task should_fail_the_old_unadvertised_job_once() => await _jobStorage.Received(1).TryFailJob(
+        _failed, _executionId, Arg.Is<JobStatus[]>(statuses => statuses.Contains(JobStatus.Running) && !statuses.Contains(JobStatus.Stopped)), 0, Arg.Any<JobStatusChanged>());
 
     [Fact]
-    async Task should_keep_the_job_whose_update_did_not_match() => await _jobStorage.Received(2).TryFailJob(
-        _raced, Arg.Any<JobStatus[]>(), 0, Arg.Any<JobStatusChanged>());
+    async Task should_find_and_retry_the_job_whose_fenced_update_did_not_match() => await _jobStorage.Received(2).TryFailJob(
+        _raced, _executionId, Arg.Any<JobStatus[]>(), 0, Arg.Any<JobStatusChanged>());
 
     [Fact]
-    async Task should_not_fail_jobs_advertised_or_missing_coverage() => await _jobStorage.DidNotReceive().TryFailJob(
-        Arg.Is<JobId>(id => id == _remote || id == _uncertain), Arg.Any<JobStatus[]>(), Arg.Any<int>(), Arg.Any<JobStatusChanged>());
+    async Task should_not_fail_jobs_that_are_young_advertised_or_missing_coverage() => await _jobStorage.DidNotReceive().TryFailJob(
+        Arg.Is<JobId>(id => _vetoed.Contains(id)), Arg.Any<Guid?>(), Arg.Any<JobStatus[]>(), Arg.Any<int>(), Arg.Any<JobStatusChanged>());
 
-    JobId Add(JobType type)
+    JobId Add(string name, bool? firstCoverage, bool? secondCoverage, bool recentChange = false)
     {
         var id = JobId.New();
-        _storedJobs.Add(new JobState { Id = id, Type = type, Status = JobStatus.Running, Created = _clock.GetUtcNow().AddSeconds(_storedJobs.Count) });
+        var type = new JobType(name);
+        var now = _clock.GetUtcNow();
+        _jobTypeCoverage.IsAdvertised(type).Returns(firstCoverage, secondCoverage);
+        _storedJobs.Add(new JobState
+        {
+            Id = id,
+            Type = type,
+            Status = JobStatus.Running,
+            ExecutionId = _executionId,
+            Created = now.AddHours(-2).AddSeconds(_storedJobs.Count),
+            StatusChanges = recentChange ? [new() { Status = JobStatus.Running, Occurred = now.AddMinutes(-1) }] : []
+        });
         return id;
     }
 
-    sealed class ManualClock : TimeProvider
+    sealed class FixedClock : TimeProvider
     {
-        long _ticks;
-
-        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
-        public override long GetTimestamp() => _ticks;
-        public override DateTimeOffset GetUtcNow() => DateTimeOffset.UnixEpoch.AddTicks(_ticks);
-        public void Advance(TimeSpan elapsed) => _ticks += elapsed.Ticks;
+        public override DateTimeOffset GetUtcNow() => DateTimeOffset.UnixEpoch.AddDays(1);
     }
 }

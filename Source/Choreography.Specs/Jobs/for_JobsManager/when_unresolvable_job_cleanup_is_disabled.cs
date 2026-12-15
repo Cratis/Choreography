@@ -15,12 +15,7 @@ public class when_unresolvable_job_cleanup_is_disabled : given.the_manager
         _storedJobs.Add(new JobState { Id = JobId.New(), Type = new JobType("RemovedJob"), Status = JobStatus.Running });
     }
 
-    async Task Because()
-    {
-        await _manager.Rehydrate();
-        await WaitForRehydration();
-        await _manager.CleanupDeadJobs();
-    }
+    Task Because() => _silo.TimerRegistry.FireAllAsync();
 
     [Fact]
     async Task should_not_consider_failing_the_job() => await _jobStorage.DidNotReceive().GetJobSummaries(Arg.Any<JobQuery>());

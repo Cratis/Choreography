@@ -73,12 +73,12 @@ public class the_manager : Specification
         _jobStorage.GetJobSummaries(Arg.Any<JobQuery>()).Returns(callInfo =>
         {
             var query = callInfo.Arg<JobQuery>();
-            var summaries = _storedJobs.Where(job => query.Statuses.Contains(job.Status))
+            var summaries = _storedJobs.Where(job => query.Statuses.Contains(job.Status) &&
+                    (query.After is not { } after || job.Created > after.Created || (job.Created == after.Created && job.Id.Value.CompareTo(after.Id.Value) > 0)))
                 .OrderBy(job => job.Created)
                 .ThenBy(job => job.Id)
-                .Skip(query.Skip)
                 .Take(query.Take)
-                .Select(job => new JobSummary(job.Id, job.Type, job.Status, job.Created, job.StatusChanges.Count, job.StatusChanges.LastOrDefault()?.Occurred))
+                .Select(job => new JobSummary(job.Id, job.Type, job.Status, job.Created, job.StatusChanges.Count, job.StatusChanges.LastOrDefault()?.Occurred, job.ExecutionId))
                 .ToImmutableList();
             return Task.FromResult(Catch.Success<IImmutableList<JobSummary>>(summaries));
         });
@@ -148,7 +148,7 @@ public class the_manager : Specification
         public abstract Task<Catch<IImmutableList<JobState>>> GetJobsExcludingFinalizedStops(params JobStatus[] statuses);
         public abstract Task<Catch<IImmutableList<JobState>>> GetJobs(JobQuery query);
         public abstract Task<Catch<IImmutableList<JobSummary>>> GetJobSummaries(JobQuery query);
-        public abstract Task<Catch<bool>> TryFailJob(JobId jobId, JobStatus[] expectedStatuses, int expectedStatusChanges, JobStatusChanged change);
+        public abstract Task<Catch<bool>> TryFailJob(JobId jobId, Guid? expectedExecutionId, JobStatus[] expectedStatuses, int expectedStatusChanges, JobStatusChanged change);
         public abstract Catch<ISubject<IEnumerable<JobState>>> ObserveJobs(params JobStatus[] statuses);
         public abstract Task<Catch> Remove(JobId jobId);
         public abstract Task<Catch<bool>> RemoveTerminal(JobId jobId);

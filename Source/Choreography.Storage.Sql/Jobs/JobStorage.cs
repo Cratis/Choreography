@@ -509,7 +509,7 @@ public class JobStorage(
     }
 
     /// <inheritdoc/>
-    public async Task<Catch<bool>> TryFailJob(JobId jobId, JobStatus[] expectedStatuses, int expectedStatusChanges, JobStatusChanged change)
+    public async Task<Catch<bool>> TryFailJob(JobId jobId, Guid? expectedExecutionId, JobStatus[] expectedStatuses, int expectedStatusChanges, JobStatusChanged change)
     {
         try
         {
@@ -521,7 +521,8 @@ public class JobStorage(
                 // Serializable isolation prevents a concurrent write or delete between checking the JSON history and
                 // writing the patch. EF updates the existing row only, never a replacement upsert.
                 await using var transaction = await dbContext.Database.BeginTransactionAsync(IsolationLevel.Serializable);
-                var job = await dbContext.Jobs.SingleOrDefaultAsync(job => job.Id == jobId.Value && expectedStatuses.Contains(job.Status));
+                var job = await dbContext.Jobs.SingleOrDefaultAsync(job =>
+                    job.Id == jobId.Value && job.ExecutionId == expectedExecutionId && expectedStatuses.Contains(job.Status));
                 if (job is null)
                 {
                     return false;
@@ -585,7 +586,12 @@ public class JobStorage(
             jobs = jobs.Where(job => job.Created < cutoff);
         }
 
-        jobs = jobs.OrderBy(job => job.Created).ThenBy(job => job.Id).Skip(Math.Max(0, query.Skip));
+        if (query.After is { } after)
+        {
+            jobs = jobs.Where(job => job.Created > after.Created || (job.Created == after.Created && job.Id.CompareTo(after.Id.Value) > 0));
+        }
+
+        jobs = jobs.OrderBy(job => job.Created).ThenBy(job => job.Id);
         if (query.Take > 0)
         {
             jobs = jobs.Take(query.Take);
@@ -598,16 +604,14 @@ public class JobStorage(
     {
         // Match GetPageOnSqlite: SQLite stores the original offset as text, so page by instant in memory.
         var keys = await jobs.Select(job => new { job.Id, job.Created }).ToListAsync();
-        var page = keys.Where(key => query.CreatedBefore is null || key.Created < query.CreatedBefore)
-            .OrderBy(key => key.Created)
-            .ThenBy(key => key.Id)
-            .Skip(Math.Max(0, query.Skip));
-        if (query.Take > 0)
+        var matching = keys.Where(key => query.CreatedBefore is null || key.Created < query.CreatedBefore);
+        if (query.After is { } after)
         {
-            page = page.Take(query.Take);
+            matching = matching.Where(key => key.Created > after.Created || (key.Created == after.Created && key.Id.CompareTo(after.Id.Value) > 0));
         }
 
-        var ids = page.Select(key => key.Id).ToArray();
+        var ids = matching.OrderBy(key => key.Created).ThenBy(key => key.Id)
+            .Take(query.Take > 0 ? query.Take : int.MaxValue).Select(key => key.Id).ToArray();
         if (ids.Length == 0)
         {
             return [];
@@ -623,6 +627,6 @@ public class JobStorage(
         var changes = history.RootElement;
         var count = changes.ValueKind == JsonValueKind.Array ? changes.GetArrayLength() : 0;
         var last = count > 0 ? changes[count - 1].Deserialize<JobStatusChanged>(_jsonSerializerOptions)?.Occurred : null;
-        return new(job.Id, new JobType(job.Type), job.Status, job.Created, count, last);
+        return new(job.Id, new JobType(job.Type), job.Status, job.Created, count, last, job.ExecutionId);
     }
 }

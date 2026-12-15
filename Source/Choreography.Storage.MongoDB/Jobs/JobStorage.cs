@@ -504,14 +504,13 @@ public class JobStorage(IMongoDatabase database, IJobTypes jobTypes) : IJobStora
             {
                 await EnsureIndexes().ConfigureAwait(false);
                 using var cursor = await Collection.FindAsync(
-                    QueryFilter<JobState>(query),
+                    QueryFilter<JobState>(query) & SummaryCursorFilter(query),
                     new FindOptions<JobState, BsonDocument>
                     {
                         Sort = Builders<JobState>.Sort.Ascending(CreatedElementName).Ascending("_id"),
-                        Skip = Math.Max(0, query.Skip),
                         Limit = query.Take > 0 ? query.Take : null,
                         Projection = Builders<JobState>.Projection.Include("_id").Include(TypeElementName).Include(StatusElementName)
-                            .Include(CreatedElementName).Include("statusChanges.occurred")
+                            .Include(CreatedElementName).Include(ExecutionIdElementName).Include("statusChanges.occurred")
                     }).ConfigureAwait(false);
                 var summaries = ImmutableList.CreateBuilder<JobSummary>();
                 while (await cursor.MoveNextAsync().ConfigureAwait(false))
@@ -520,7 +519,7 @@ public class JobStorage(IMongoDatabase database, IJobTypes jobTypes) : IJobStora
                     {
                         // The projection omits the request, so the state serializer does not resolve its CLR type.
                         var job = BsonSerializer.Deserialize<JobState>(document);
-                        summaries.Add(new(job.Id, job.Type, job.Status, job.Created, job.StatusChanges.Count, job.StatusChanges.LastOrDefault()?.Occurred));
+                        summaries.Add(new(job.Id, job.Type, job.Status, job.Created, job.StatusChanges.Count, job.StatusChanges.LastOrDefault()?.Occurred, job.ExecutionId));
                     }
                 }
                 return summaries.ToImmutable();
@@ -534,7 +533,7 @@ public class JobStorage(IMongoDatabase database, IJobTypes jobTypes) : IJobStora
     }
 
     /// <inheritdoc/>
-    public async Task<Catch<bool>> TryFailJob(JobId jobId, JobStatus[] expectedStatuses, int expectedStatusChanges, JobStatusChanged change)
+    public async Task<Catch<bool>> TryFailJob(JobId jobId, Guid? expectedExecutionId, JobStatus[] expectedStatuses, int expectedStatusChanges, JobStatusChanged change)
     {
         try
         {
@@ -543,9 +542,14 @@ public class JobStorage(IMongoDatabase database, IJobTypes jobTypes) : IJobStora
                 return false;
             }
 
-            var filter = GetIdFilter<JobState>(jobId) &
-                         Builders<JobState>.Filter.In(new StringFieldDefinition<JobState, JobStatus>(StatusElementName), expectedStatuses) &
-                         Builders<JobState>.Filter.Size("statusChanges", expectedStatusChanges);
+            var filters = Builders<JobState>.Filter;
+            var history = filters.Size("statusChanges", expectedStatusChanges);
+            if (expectedStatusChanges == 0)
+            {
+                history |= filters.Exists("statusChanges", false);
+            }
+            var filter = GetIdFilter<JobState>(jobId) & ExecutionFilter<JobState>(expectedExecutionId) &
+                         filters.In(new StringFieldDefinition<JobState, JobStatus>(StatusElementName), expectedStatuses) & history;
             var patch = Builders<JobState>.Update.Set(StatusElementName, JobStatus.Failed).Push("statusChanges", change);
             var updated = await Collection.UpdateOneAsync(filter, patch, new UpdateOptions { IsUpsert = false }).ConfigureAwait(false);
             return updated.MatchedCount == 1;
@@ -556,4 +560,17 @@ public class JobStorage(IMongoDatabase database, IJobTypes jobTypes) : IJobStora
         }
     }
 #pragma warning restore SA1202
+
+    static FilterDefinition<JobState> SummaryCursorFilter(JobQuery query)
+    {
+        var filters = Builders<JobState>.Filter;
+        if (query.After is not { } after)
+        {
+            return filters.Empty;
+        }
+
+        var created = new StringFieldDefinition<JobState, DateTimeOffset>(CreatedElementName);
+        var id = new StringFieldDefinition<JobState, Guid>("_id");
+        return filters.Gt(created, after.Created) | (filters.Eq(created, after.Created) & filters.Gt(id, after.Id.Value));
+    }
 }

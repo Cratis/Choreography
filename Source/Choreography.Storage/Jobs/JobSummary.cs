@@ -14,4 +14,5 @@ namespace Cratis.Choreography.Storage.Jobs;
 /// <param name="Created">When the job was created.</param>
 /// <param name="StatusChanges">The number of stored status changes.</param>
 /// <param name="LastStatusChangeOccurred">When the last status change occurred, if any.</param>
-public sealed record JobSummary(JobId Id, JobType Type, JobStatus Status, DateTimeOffset Created, int StatusChanges, DateTimeOffset? LastStatusChangeOccurred);
+/// <param name="ExecutionId">The execution identity, or null for a legacy job.</param>
+public sealed record JobSummary(JobId Id, JobType Type, JobStatus Status, DateTimeOffset Created, int StatusChanges, DateTimeOffset? LastStatusChangeOccurred, Guid? ExecutionId);

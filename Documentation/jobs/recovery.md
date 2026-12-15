@@ -17,12 +17,16 @@ This page explains what that recovery does, what it will not do for you, and the
 
 `IJobsManager.Rehydrate()` waits for dead-job cleanup and for loading the interrupted jobs, then returns before all jobs resume. The manager drains that snapshot oldest first, up to `JobsOptions.MaxConcurrentRehydration` (default 8) at a time, as background work on its activation. Overlapping calls share preparation and the drain.
 
-An interrupted job whose type is no longer registered can be moved to `Failed`. Cleanup starts the
-`JobsOptions.UnresolvableJobTimeout` window (one hour by default) when it first sees the job and can confirm
-that no active silo advertises its type. A later cleanup fails the job only if coverage is still known, no active
-silo advertises the type, and the job's status history has not advanced. Missing coverage, including during a
-rolling upgrade from a release that does not advertise job types, leaves the job alone. The window starts over
-when the jobs manager restarts. Set the timeout to zero or less (including `Timeout.InfiniteTimeSpan`) to disable this cleanup.
+Timer-driven cleanup can move an interrupted job of an unregistered type to `Failed`; it does not delete the job.
+`JobsOptions.UnresolvableJobTimeout` (one hour by default) is measured from the last stored status change, or
+from creation if there is no history. Cleanup requires verified manifests from all active silos, none advertising
+the job type, and an unchanged execution, interrupted status, and status-change count at the write. Missing
+coverage, including during a rolling upgrade from an older release, leaves the job alone. Cleanup only runs
+when the jobs manager stays active long enough for its timer to fire.
+
+Cleanup checks coverage again immediately before writing. This narrows but cannot close the race with a joining
+silo. A host that knows the type but joins after the window may find the job already failed; the failed job can
+then be restarted. Set the timeout to zero or less (including `Timeout.InfiniteTimeSpan`) to disable this cleanup.
 
 Before dispatching each job the manager reloads it. A job that is `Running`, `PreparingJob`, `PreparingSteps` or `StartingSteps` is resumed; a job that is `Stopped` or `Removing` is finished (below), never resumed. An explicit `Resume()` can still resume a stopped job.
 

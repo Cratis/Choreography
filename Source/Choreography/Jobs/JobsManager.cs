@@ -47,14 +47,9 @@ public class JobsManager(
     /// </summary>
     static readonly Func<JobState, bool> _needsRehydration = state => !(state.Status is JobStatus.Stopped && state.StopFinalized);
 
-    readonly Dictionary<JobId, (long FirstSeen, int StatusChanges)> _unresolvableJobs = [];
-    readonly HashSet<JobId> _seenUnresolvableJobs = [];
     IJobTypeCoverage? _jobTypeCoverage;
     TimeProvider _timeProvider = TimeProvider.System;
-    int _unresolvableSkip;
-    bool _scanningUnresolvableJobs;
-    bool _sweepHasUnresolvableTypes;
-    bool _keepUnresolvableCleanupAlive;
+    (DateTimeOffset Created, JobId Id)? _unresolvableCursor;
 
     CancellationTokenSource _rehydrationCancellation = null!;
     IDisposable? _deactivationSubscription;
@@ -86,7 +81,11 @@ public class JobsManager(
 
         var cleanupCadence = options.Value.CleanupCadence;
         _cleanupTimer = this.RegisterGrainTimer(
-            async _ => await CleanupDeadJobs(),
+            async _ =>
+            {
+                await CleanupDeadJobs();
+                await CleanupUnresolvableJobs(options.Value);
+            },
             new GrainTimerCreationOptions
             {
                 DueTime = cleanupCadence,
@@ -337,7 +336,6 @@ public class JobsManager(
 
         await FinalizeStartingJobsWithAllStepsCompleted(deadJobCutoff);
         await CleanupOrphanedStepPlans();
-        await CleanupUnresolvableJobs(cleanupOptions);
         await CleanupOrphanedSteps();
 
         if (cleanupOptions.TerminalJobRetention == Timeout.InfiniteTimeSpan)
@@ -380,40 +378,24 @@ public class JobsManager(
 
     async Task CleanupUnresolvableJobs(JobsOptions cleanupOptions)
     {
-        if (_scanningUnresolvableJobs || _jobTypeCoverage is not { } coverage)
-        {
-            return;
-        }
-
         var timeout = cleanupOptions.UnresolvableJobTimeout;
-        if (timeout <= TimeSpan.Zero)
+        if (timeout <= TimeSpan.Zero || _jobTypeCoverage is not { } coverage)
         {
-            _unresolvableJobs.Clear();
-            _sweepHasUnresolvableTypes = false;
-            FinishUnresolvableSweep();
-            KeepUnresolvableCleanupAlive(false);
+            _unresolvableCursor = null;
             return;
         }
 
-        _scanningUnresolvableJobs = true;
-        try
-        {
-            await ScanUnresolvableJobs(Math.Max(1, cleanupOptions.MaxTerminalJobsPerCleanup), timeout, coverage);
-        }
-        finally
-        {
-            _scanningUnresolvableJobs = false;
-        }
+        await ScanUnresolvableJobs(coverage, timeout, Math.Max(1, cleanupOptions.MaxTerminalJobsPerCleanup));
     }
 
-    async Task ScanUnresolvableJobs(int pageSize, TimeSpan timeout, IJobTypeCoverage coverage)
+    async Task ScanUnresolvableJobs(IJobTypeCoverage coverage, TimeSpan timeout, int pageSize)
     {
         for (var page = 0; page < MaxUnresolvablePagesPerCleanup; page++)
         {
             var result = await _jobStorage!.GetJobSummaries(new JobQuery
             {
                 Statuses = _interruptedStatuses,
-                Skip = _unresolvableSkip,
+                After = _unresolvableCursor,
                 Take = pageSize
             });
             if (!result.TryGetResult(out var summaries))
@@ -422,112 +404,57 @@ public class JobsManager(
                 {
                     logger.FailedToGetJobsForCleanup(exception);
                 }
-                _unresolvableJobs.Clear();
-                FinishUnresolvableSweep();
                 return;
             }
 
-            var failed = await ProcessUnresolvableJobPage(summaries, timeout, coverage);
+            foreach (var summary in summaries)
+            {
+                var age = _timeProvider.GetUtcNow() - (summary.LastStatusChangeOccurred ?? summary.Created);
+                if (age >= timeout && !jobTypes.GetClrTypeFor(summary.Type).IsSuccess)
+                {
+                    await TryFailUnresolvableJob(summary, age, coverage);
+                }
+            }
+
             if (summaries.Count < pageSize)
             {
-                KeepUnresolvableCleanupAlive(_sweepHasUnresolvableTypes);
-                FinishUnresolvableSweep();
+                _unresolvableCursor = null;
                 return;
             }
-
-            // Continue on the next cleanup if the page budget is exhausted. Own writes remove rows
-            // from the interrupted set, so those rows do not advance its offset.
-            _unresolvableSkip += summaries.Count - failed;
-        }
-        KeepUnresolvableCleanupAlive(true);
-    }
-
-    async Task<int> ProcessUnresolvableJobPage(IImmutableList<JobSummary> summaries, TimeSpan timeout, IJobTypeCoverage coverage)
-    {
-        var failed = 0;
-        foreach (var summary in summaries)
-        {
-            if (jobTypes.GetClrTypeFor(summary.Type).IsSuccess)
-            {
-                _unresolvableJobs.Remove(summary.Id);
-            }
-            else if (await TrackOrFailUnresolvableJob(summary, timeout, coverage))
-            {
-                failed++;
-            }
-            else
-            {
-                _sweepHasUnresolvableTypes = true;
-            }
-        }
-        return failed;
-    }
-
-    void FinishUnresolvableSweep()
-    {
-        foreach (var id in _unresolvableJobs.Keys.Where(id => !_seenUnresolvableJobs.Contains(id)).ToArray())
-        {
-            _unresolvableJobs.Remove(id);
-        }
-        _seenUnresolvableJobs.Clear();
-        _unresolvableSkip = 0;
-        _sweepHasUnresolvableTypes = false;
-    }
-
-    void KeepUnresolvableCleanupAlive(bool needed)
-    {
-        // The normal cleanup cadence can exceed Orleans' idle collection period. Keep the activation
-        // until another sweep when there are unknown types or pages left, so in-memory sightings can age.
-        needed = needed && options.Value.CleanupCadence != Timeout.InfiniteTimeSpan;
-        if (needed != _keepUnresolvableCleanupAlive)
-        {
-            _keepUnresolvableCleanupAlive = needed;
-            if (!_rehydrationActive)
-            {
-                DelayDeactivation(needed ? Timeout.InfiniteTimeSpan : TimeSpan.Zero);
-            }
+            var last = summaries[^1];
+            _unresolvableCursor = (last.Created, last.Id);
         }
     }
 
-    async Task<bool> TrackOrFailUnresolvableJob(JobSummary summary, TimeSpan timeout, IJobTypeCoverage coverage)
+    async Task TryFailUnresolvableJob(JobSummary summary, TimeSpan age, IJobTypeCoverage coverage)
     {
         if (await coverage.IsAdvertised(summary.Type) is not false)
         {
-            _unresolvableJobs.Remove(summary.Id);
-            return false;
+            return;
         }
 
-        _seenUnresolvableJobs.Add(summary.Id);
-        if (!_unresolvableJobs.TryGetValue(summary.Id, out var sighting) || sighting.StatusChanges != summary.StatusChanges)
-        {
-            _unresolvableJobs[summary.Id] = (_timeProvider.GetTimestamp(), summary.StatusChanges);
-            logger.WaitingForUnresolvableJob(summary.Id, summary.Type);
-            return false;
-        }
-
-        if (_timeProvider.GetElapsedTime(sighting.FirstSeen) < timeout)
-        {
-            return false;
-        }
-
-        var failed = await _jobStorage!.TryFailJob(summary.Id, _interruptedStatuses, sighting.StatusChanges, new JobStatusChanged
+        var change = new JobStatusChanged
         {
             Status = JobStatus.Failed,
             Occurred = _timeProvider.GetUtcNow(),
             ExceptionMessages = [$"Job type '{summary.Type}' is not registered on any host"]
-        });
+        };
+
+        // Recheck just before the conditional write. Orleans membership and storage cannot share a transaction.
+        if (await coverage.IsAdvertised(summary.Type) is not false)
+        {
+            return;
+        }
+
+        var failed = await _jobStorage!.TryFailJob(summary.Id, summary.ExecutionId, _interruptedStatuses, summary.StatusChanges, change);
         if (failed.TryGetException(out var exception))
         {
             logger.UnknownError(exception, summary.Id);
         }
-        if (!failed.TryGetResult(out var applied) || !applied)
+        if (failed.TryGetResult(out var applied) && applied)
         {
-            return false;
+            logger.FailingUnresolvableJob(summary.Id, summary.Type, age);
         }
-
-        logger.FailingUnresolvableJob(summary.Id, summary.Type, timeout);
-        _unresolvableJobs.Remove(summary.Id);
-        return true;
     }
 
     void SubscribeToDeactivation()
@@ -561,8 +488,6 @@ public class JobsManager(
         {
             cancellationToken.ThrowIfCancellationRequested();
             logger.Rehydrating();
-
-            // The cleanup reads summaries before this snapshot, which may omit jobs of unregistered types.
             await CleanupDeadJobs(drainTerminalBacklog: false).WaitAsync(cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
             var getRunningJobs = await _jobStorage!.GetJobsExcludingFinalizedStops(_rehydratedStatuses).WaitAsync(cancellationToken);
@@ -613,7 +538,7 @@ public class JobsManager(
             _deactivationSubscription = null;
             try
             {
-                DelayDeactivation(_keepUnresolvableCleanupAlive ? Timeout.InfiniteTimeSpan : TimeSpan.Zero);
+                DelayDeactivation(TimeSpan.Zero);
             }
             catch (InvalidOperationException exception)
             {

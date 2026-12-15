@@ -80,11 +80,8 @@ public static partial class JobsManagerLogMessages
     [LoggerMessage(LogLevel.Warning, "Unable to get jobs of type {JobType}. Encountered error : {Error}")]
     public static partial void UnableToGetJobs(this ILogger<JobsManager> logger, Type jobType, Storage.Jobs.JobError error);
 
-    [LoggerMessage(LogLevel.Warning, "Job {JobId} of type {JobType} is not registered on any host; waiting for a host that knows it")]
-    public static partial void WaitingForUnresolvableJob(this ILogger<JobsManager> logger, JobId jobId, JobType jobType);
-
-    [LoggerMessage(LogLevel.Error, "Job {JobId} of type {JobType} has not been registered on any host for {Timeout}; failing it")]
-    public static partial void FailingUnresolvableJob(this ILogger<JobsManager> logger, JobId jobId, JobType jobType, TimeSpan timeout);
+    [LoggerMessage(LogLevel.Error, "Failed job {JobId} of type {JobType}: no active host advertises the type and the stored job was last updated {Age} ago")]
+    public static partial void FailingUnresolvableJob(this ILogger<JobsManager> logger, JobId jobId, JobType jobType, TimeSpan age);
 
     [LoggerMessage(LogLevel.Warning, "Unable to get job grain {JobId} for job type {JobType}. Error {Error}")]
     public static partial void UnableToGetJob(this ILogger<JobsManager> logger, JobId jobId, JobType jobType, IJobTypes.GetClrTypeForError error);

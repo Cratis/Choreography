@@ -78,13 +78,13 @@ public class JobsOptions
     public int MaxConcurrentCleanup { get; init; } = 4;
 
     /// <summary>
-    /// Gets how long a stored, interrupted job whose job type no host has registered is waited for before it is failed.
+    /// Gets the minimum time since the last stored status change (or creation) before timer cleanup can fail an interrupted job of an unregistered type.
     /// </summary>
     /// <remarks>
-    /// During a rolling deployment the host that knows the type may not have started yet, so the first time
-    /// a manager sees such a job it only starts the clock. Once the job has stayed unresolvable for this long it is
-    /// moved to <see cref="JobStatus.Failed"/>. The clock is kept in memory, so a manager restart restarts it.
-    /// Defaults to 1 hour; a value of zero or less, or <see cref="Timeout.InfiniteTimeSpan"/>, waits forever.
+    /// Cleanup moves the job to <see cref="JobStatus.Failed"/> rather than deleting it. A host that knows the type
+    /// but joins after the window may find the job already failed; the failed job can be restarted on a host that knows its type.
+    /// Rechecking the active roster and manifest immediately before the write narrows, but cannot close, the race with a joining host.
+    /// Defaults to 1 hour. Zero or less, including <see cref="Timeout.InfiniteTimeSpan"/>, disables this cleanup.
     /// </remarks>
     public TimeSpan UnresolvableJobTimeout { get; init; } = TimeSpan.FromHours(1);
 

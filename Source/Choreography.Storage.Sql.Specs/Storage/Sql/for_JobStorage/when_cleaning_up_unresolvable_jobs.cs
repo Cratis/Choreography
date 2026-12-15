@@ -14,18 +14,25 @@ public class when_cleaning_up_unresolvable_jobs : given.jobs_in_storage
 {
     static readonly JobStatus[] _interrupted = [JobStatus.Running, JobStatus.PreparingJob, JobStatus.PreparingSteps, JobStatus.StartingSteps];
     readonly JobId _missing = JobId.New();
+    readonly Guid _executionId = Guid.NewGuid();
     readonly JobStatusChanged _started = new() { Status = JobStatus.Running, Occurred = DateTimeOffset.UnixEpoch };
     readonly JobStatusChanged _failed = new() { Status = JobStatus.Failed, Occurred = DateTimeOffset.UnixEpoch.AddHours(1), ExceptionMessages = ["Job type not registered"] };
     Catch<IImmutableList<JobSummary>> _summaries;
+    Catch<bool> _firstFailed;
     Catch<bool> _applied;
     Catch<bool> _differentHistory;
     Catch<bool> _differentStatus;
+    Catch<bool> _differentExecution;
+    Catch<bool> _expectedLegacy;
     Catch<bool> _notFound;
 
     Task Establish()
     {
+        _firstJob.Id = Guid.Parse("00000000-0000-0000-0000-000000000001");
         _firstJob.Created = _started.Occurred;
-        _unknownJob.Created = _started.Occurred.AddSeconds(1);
+        _unknownJob.Id = Guid.Parse("00000000-0000-0000-0000-000000000002");
+        _unknownJob.Created = _firstJob.Created;
+        _unknownJob.ExecutionId = _executionId;
         var state = JsonNode.Parse(_unknownJob.StateJson)!;
         state["statusChanges"] = JsonSerializer.SerializeToNode(new[] { _started }, _serializerOptions);
         _unknownJob.StateJson = state.ToJsonString();
@@ -36,16 +43,23 @@ public class when_cleaning_up_unresolvable_jobs : given.jobs_in_storage
     async Task Because()
     {
         var id = (JobId)_unknownJob.Id;
-        _summaries = await _storage.GetJobSummaries(new JobQuery { Statuses = [JobStatus.Running], Skip = 1, Take = 1 });
-        _differentHistory = await _storage.TryFailJob(id, _interrupted, 0, _failed);
-        _differentStatus = await _storage.TryFailJob(id, [JobStatus.Stopped], 1, _failed);
-        _applied = await _storage.TryFailJob(id, _interrupted, 1, _failed);
-        _notFound = await _storage.TryFailJob(_missing, _interrupted, 1, _failed);
+        var first = (await _storage.GetJobSummaries(new JobQuery { Statuses = [JobStatus.Running], Take = 1 })).AsT0.Single();
+        _firstFailed = await _storage.TryFailJob(first.Id, null, _interrupted, first.StatusChanges, _failed);
+        _summaries = await _storage.GetJobSummaries(new JobQuery { Statuses = [JobStatus.Running], After = (first.Created, first.Id), Take = 1 });
+        _differentHistory = await _storage.TryFailJob(id, _executionId, _interrupted, 0, _failed);
+        _differentStatus = await _storage.TryFailJob(id, _executionId, [JobStatus.Stopped], 1, _failed);
+        _differentExecution = await _storage.TryFailJob(id, Guid.NewGuid(), _interrupted, 1, _failed);
+        _expectedLegacy = await _storage.TryFailJob(id, null, _interrupted, 1, _failed);
+        _applied = await _storage.TryFailJob(id, _executionId, _interrupted, 1, _failed);
+        _notFound = await _storage.TryFailJob(_missing, null, _interrupted, 1, _failed);
     }
 
     [Fact]
-    void should_include_the_unknown_job_on_its_page() => _summaries.AsT0.Single().ShouldEqual(
-        new JobSummary(_unknownJob.Id, new JobType(_unknownJob.Type), JobStatus.Running, _unknownJob.Created, 1, _started.Occurred));
+    void should_page_to_the_unknown_job_even_after_the_cursor_job_leaves_the_status_set()
+    {
+        _firstFailed.AsT0.ShouldBeTrue();
+        _summaries.AsT0.Single().ShouldEqual(new JobSummary(_unknownJob.Id, new JobType(_unknownJob.Type), JobStatus.Running, _unknownJob.Created, 1, _started.Occurred, _executionId));
+    }
 
     [Fact]
     async Task should_fail_the_job_without_losing_the_request_or_prior_history()
@@ -67,6 +81,8 @@ public class when_cleaning_up_unresolvable_jobs : given.jobs_in_storage
     {
         _differentHistory.AsT0.ShouldBeFalse();
         _differentStatus.AsT0.ShouldBeFalse();
+        _differentExecution.AsT0.ShouldBeFalse();
+        _expectedLegacy.AsT0.ShouldBeFalse();
         _notFound.AsT0.ShouldBeFalse();
         await using var context = CreateContext();
         (await context.Jobs.FindAsync([_missing.Value], TestContext.Current.CancellationToken)).ShouldBeNull();
