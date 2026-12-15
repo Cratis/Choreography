@@ -14,6 +14,7 @@ public class when_cleaning_up_jobs_with_removed_types : given.the_manager
     JobId _raced;
     JobId[] _vetoed;
     int _summaryReadsDuringRehydration;
+    bool _failedOnFirstTick;
 
     protected override JobsOptions CreateOptions() => new() { UnresolvableJobTimeout = TimeSpan.FromHours(1), MaxTerminalJobsPerCleanup = 1 };
 
@@ -21,8 +22,7 @@ public class when_cleaning_up_jobs_with_removed_types : given.the_manager
 
     void Establish()
     {
-        _failed = Add("OldJob", false, false);
-        _raced = Add("RacedJob", false, false, status: JobStatus.PreparingSteps);
+        _raced = Add("RacedJob", false, false);
         _vetoed =
         [
             Add("YoungJob", false, false, recentChange: true),
@@ -31,6 +31,7 @@ public class when_cleaning_up_jobs_with_removed_types : given.the_manager
             Add("JoiningHostJob", false, true),
             Add("LostCoverageJob", false, null)
         ];
+        _failed = Add("OldJob", false, false);
         _jobStepStorage.CountForJob(Arg.Any<JobId>(), Arg.Any<JobStepStatus[]>()).Returns(Catch.Success(0));
         _jobStorage.TryFailJob(Arg.Any<JobId>(), Arg.Any<Guid?>(), Arg.Any<JobStatus[]>(), Arg.Any<int>(), Arg.Any<JobStatusChanged>()).Returns(Catch.Success(false));
         _jobStorage.TryFailJob(_failed, _executionId, Arg.Any<JobStatus[]>(), 0, Arg.Is<JobStatusChanged>(change =>
@@ -47,15 +48,19 @@ public class when_cleaning_up_jobs_with_removed_types : given.the_manager
         await WaitForRehydration();
         _summaryReadsDuringRehydration = _jobStorage.ReceivedCalls().Count(call => call.GetMethodInfo().Name == nameof(IJobStorage.GetJobSummaries));
         await _silo.TimerRegistry.FireAllAsync();
-        await _silo.TimerRegistry.FireAllAsync();
+        _failedOnFirstTick = _storedJobs.All(job => job.Id != _failed);
         await _silo.TimerRegistry.FireAllAsync();
     }
 
     [Fact] void should_not_scan_for_removed_types_during_rehydration() => _summaryReadsDuringRehydration.ShouldEqual(0);
 
     [Fact]
-    async Task should_fail_the_old_unadvertised_job_once() => await _jobStorage.Received(1).TryFailJob(
-        _failed, _executionId, Arg.Is<JobStatus[]>(statuses => statuses.Length == 2 && statuses.Contains(JobStatus.PreparingJob) && statuses.Contains(JobStatus.PreparingSteps)), 0, Arg.Any<JobStatusChanged>());
+    async Task should_page_through_preparing_jobs_and_fail_the_old_unadvertised_job_once()
+    {
+        _failedOnFirstTick.ShouldBeTrue();
+        await _jobStorage.Received(1).TryFailJob(
+            _failed, _executionId, Arg.Is<JobStatus[]>(statuses => statuses.Length == 1 && statuses[0] == JobStatus.PreparingJob), 0, Arg.Any<JobStatusChanged>());
+    }
 
     [Fact]
     async Task should_find_and_retry_the_job_whose_fenced_update_did_not_match() => await _jobStorage.Received(2).TryFailJob(
@@ -65,7 +70,7 @@ public class when_cleaning_up_jobs_with_removed_types : given.the_manager
     async Task should_not_fail_jobs_that_are_young_advertised_or_missing_coverage() => await _jobStorage.DidNotReceive().TryFailJob(
         Arg.Is<JobId>(id => _vetoed.Contains(id)), Arg.Any<Guid?>(), Arg.Any<JobStatus[]>(), Arg.Any<int>(), Arg.Any<JobStatusChanged>());
 
-    JobId Add(string name, bool? firstCoverage, bool? secondCoverage, bool recentChange = false, JobStatus status = JobStatus.PreparingJob)
+    JobId Add(string name, bool? firstCoverage, bool? secondCoverage, bool recentChange = false)
     {
         var id = JobId.New();
         var type = new JobType(name);
@@ -75,10 +80,10 @@ public class when_cleaning_up_jobs_with_removed_types : given.the_manager
         {
             Id = id,
             Type = type,
-            Status = status,
+            Status = JobStatus.PreparingJob,
             ExecutionId = _executionId,
             Created = now.AddHours(-2).AddSeconds(_storedJobs.Count),
-            StatusChanges = recentChange ? [new() { Status = status, Occurred = now.AddMinutes(-1) }] : []
+            StatusChanges = recentChange ? [new() { Status = JobStatus.PreparingJob, Occurred = now.AddMinutes(-1) }] : []
         });
         return id;
     }

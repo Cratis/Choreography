@@ -17,25 +17,24 @@ This page explains what that recovery does, what it will not do for you, and the
 
 `IJobsManager.Rehydrate()` waits for dead-job cleanup and for loading the interrupted jobs, then returns before all jobs resume. The manager drains that snapshot oldest first, up to `JobsOptions.MaxConcurrentRehydration` (default 8) at a time, as background work on its activation. Overlapping calls share preparation and the drain.
 
-Scheduled cleanup can move a job of an unregistered type from `PreparingJob` or `PreparingSteps` to `Failed`;
-it does not delete the job. `JobsOptions.UnresolvableJobTimeout` (one hour by default) is measured from the last
-stored status change, or from creation if there is no history. Cleanup requires verified manifests from all
-active silos, none advertising the job type, and a matching execution, preparing status, and status-change
-count at the write. Missing coverage, including during a rolling upgrade, prevents failure.
+Scheduled cleanup can move a job of an unregistered type from `PreparingJob` to `Failed`; it does not delete
+the job. `JobsOptions.UnresolvableJobTimeout` (one hour by default) is measured from the last stored status
+change, or from creation if there is no history. Cleanup requires verified manifests from all active silos,
+none advertising the job type, and a matching execution, `PreparingJob` status, and status-change count at
+the write. Missing coverage, including during a rolling upgrade, prevents failure.
 
 Cleanup checks coverage again immediately before writing. This narrows but cannot close the race with a joining
-silo. A host that knows the type but joins after the window may find a preparing job already failed; the job can
-be restarted if no steps may have run. Jobs in `Running` or `StartingSteps` stay resumable until a host that
-knows the type joins. Cleanup warns once per scan for each such job it finds when no active silo is known to
-advertise its type. A fail-safe terminal state and checkpoint-preserving restart for jobs that may have run
-steps remain follow-up work in [#259](https://github.com/Cratis/Choreography/issues/259).
+silo. A host that knows the type but joins after the window may find the job already failed; it can be restarted.
+`PreparingSteps`, `Running`, and `StartingSteps` jobs may already have persisted steps, so they stay resumable
+until a host that knows the type joins. A fail-safe terminal state and checkpoint-preserving restart for those
+jobs remain follow-up work in [#259](https://github.com/Cratis/Choreography/issues/259).
 
-Cleanup uses an Orleans reminder at `JobsOptions.CleanupCadence` when available, so an idle manager need not
-stay active. The co-hosted silo's in-memory reminders do not survive a full cluster restart. If reminders are
-unavailable or the cadence is below the reminder service's minimum, cleanup uses an activation timer. A manager
-collected before the first timer tick will not scan until it is activated again (for example, by rehydration or
-a job call) and its timer fires. Set the timeout to zero or less (including `Timeout.InfiniteTimeSpan`) to
-disable this scan.
+Each cleanup starts at the oldest `PreparingJob` and logs if it reaches the 50-page failure-scan limit.
+Separately, it warns once per job found in the first four pages of `PreparingSteps`, `Running`, or `StartingSteps`
+when no active silo is known to advertise its type. This warning is best-effort; jobs beyond those pages may
+not be logged. Cleanup runs on the activation timer at `JobsOptions.CleanupCadence`. If the manager is
+idle-collected, it scans again only after reactivation (for example, by rehydration or a job call) and a timer
+tick. Set the timeout to zero or less (including `Timeout.InfiniteTimeSpan`) to disable these scans.
 
 Before dispatching each job the manager reloads it. A job that is `Running`, `PreparingJob`, `PreparingSteps` or `StartingSteps` is resumed; a job that is `Stopped` or `Removing` is finished (below), never resumed. An explicit `Resume()` can still resume a stopped job.
 

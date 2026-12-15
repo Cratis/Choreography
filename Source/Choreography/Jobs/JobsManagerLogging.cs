@@ -80,8 +80,8 @@ public static partial class JobsManagerLogMessages
     [LoggerMessage(LogLevel.Warning, "Unable to get jobs of type {JobType}. Encountered error : {Error}")]
     public static partial void UnableToGetJobs(this ILogger<JobsManager> logger, Type jobType, Storage.Jobs.JobError error);
 
-    [LoggerMessage(LogLevel.Warning, "The jobs cleanup reminder is unavailable; cleanup will use an activation timer")]
-    public static partial void CleanupReminderUnavailable(this ILogger<JobsManager> logger, Exception exception);
+    [LoggerMessage(LogLevel.Warning, "The scan for jobs of unregistered types to fail reached its {PageLimit}-page limit")]
+    public static partial void UnresolvableJobFailureScanLimitReached(this ILogger<JobsManager> logger, int pageLimit);
 
     [LoggerMessage(LogLevel.Warning, "Job {JobId} of type {JobType} in status {Status} is waiting for an active host known to advertise its type")]
     public static partial void WaitingForHostThatKnowsJobType(this ILogger<JobsManager> logger, JobId jobId, JobType jobType, JobStatus status);
