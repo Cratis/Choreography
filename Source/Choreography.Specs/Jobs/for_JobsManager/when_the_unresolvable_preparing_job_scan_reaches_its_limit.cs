@@ -36,5 +36,5 @@ public class when_the_unresolvable_preparing_job_scan_reaches_its_limit : given.
     [Fact]
     void should_warn_that_the_failure_scan_reached_the_limit() => _logger.ReceivedCalls().Any(call =>
         call.GetMethodInfo().Name == nameof(ILogger.Log) &&
-        call.GetArguments()[1] is EventId { Name: nameof(JobsManagerLogMessages.UnresolvableJobFailureScanLimitReached) }).ShouldBeTrue();
+        call.GetArguments()[1] is EventId eventId && string.Equals(eventId.Name, nameof(JobsManagerLogMessages.UnresolvableJobFailureScanLimitReached), StringComparison.Ordinal)).ShouldBeTrue();
 }
