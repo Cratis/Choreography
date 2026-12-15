@@ -257,9 +257,13 @@ public abstract partial class Job<TRequest, TJobState>
             details => details.Id,
             details => new JobStepGrainAndRequest(GetJobStepGrain(details), details.Request)).AsReadOnly();
 
+    Task<Catch<IImmutableList<JobStepState>>> ReadExecutionSteps(params JobStepStatus[] statuses) => State.ExecutionId is { } executionId
+        ? Storage.JobSteps.GetForExecution(JobId, executionId, statuses)
+        : Storage.JobSteps.GetForJob(JobId, statuses);
+
     async Task<Dictionary<JobStepId, IJobStep>> GetIdAndGrainReferenceJobSteps(params JobStepStatus[] statuses)
     {
-        var getJobSteps = await Storage.JobSteps.GetForJob(JobId, statuses);
+        var getJobSteps = await ReadExecutionSteps(statuses);
         getJobSteps.RethrowError();
         var jobSteps = getJobSteps.AsT0;
         TrackStagesOf(jobSteps);
@@ -285,7 +289,7 @@ public abstract partial class Job<TRequest, TJobState>
     /// </remarks>
     async Task<IImmutableList<JobStepState>?> ReconcileProgressFromJobSteps(bool countStopped = false)
     {
-        var getJobSteps = await Storage.JobSteps.GetForJob(JobId);
+        var getJobSteps = await ReadExecutionSteps();
         if (getJobSteps.TryGetException(out var exception))
         {
             _logger.FailedReconcilingProgressFromJobSteps(exception);

@@ -51,8 +51,7 @@ public class JobStepStorage(IMongoDatabase database, TransientRetry retry) : IJo
     public Task<Catch> RemoveAllForJob(JobId jobId, Guid executionId) => Attempt(async () =>
     {
         await EnsureIndexes().ConfigureAwait(false);
-        var filter = GetJobIdFilter<JobStepState>(jobId) & Builders<JobStepState>.Filter.Eq(
-            new StringFieldDefinition<JobStepState, Guid?>(nameof(JobStepState.ExecutionStamp).ToCamelCase()), executionId);
+        var filter = GetJobIdFilter<JobStepState>(jobId) & ExecutionStampFilter(executionId);
         await Collection.DeleteManyAsync(filter).ConfigureAwait(false);
         await FailedCollection.DeleteManyAsync(filter).ConfigureAwait(false);
     });
@@ -88,76 +87,18 @@ public class JobStepStorage(IMongoDatabase database, TransientRetry retry) : IJo
     });
 
     /// <inheritdoc/>
-    public async Task<Catch<IImmutableList<JobStepState>>> GetForJob(JobId jobId, params JobStepStatus[] statuses)
-    {
-        try
-        {
-            await EnsureIndexes().ConfigureAwait(false);
-            var includeAll = ShouldIncludeAllJobSteps(statuses);
-            var failedJobSteps = new List<JobStepState>();
-            var jobSteps = new List<JobStepState>();
-            var filter = GetJobIdFilter<JobStepState>(jobId);
-
-            if (statuses.Length > 0)
-            {
-                filter &= Builders<JobStepState>.Filter.In(nameof(JobStepState.Status).ToCamelCase(), statuses);
-            }
-
-            return await retry.Execute($"getting job steps of job {jobId}", async () =>
-            {
-                if (ShouldBeStoredInFailedCollection(statuses) || includeAll)
-                {
-                    using var failedCursor = await FailedCollection.FindAsync(filter).ConfigureAwait(false);
-                    failedJobSteps = await failedCursor.ToListAsync();
-                }
-                if (!statuses.All(ShouldBeStoredInFailedCollection) || includeAll)
-                {
-                    using var cursor = await Collection.FindAsync(filter).ConfigureAwait(false);
-                    jobSteps = await cursor.ToListAsync();
-                }
-
-                return jobSteps.Concat(failedJobSteps).ToImmutableList();
-            }).ConfigureAwait(false);
-        }
-        catch (Exception ex)
-        {
-            return ex;
-        }
-    }
+    public Task<Catch<IImmutableList<JobStepState>>> GetForJob(JobId jobId, params JobStepStatus[] statuses) =>
+        ReadSteps(jobId, null, statuses);
 
     /// <inheritdoc/>
-    public async Task<Catch<int>> CountForJob(JobId jobId, params JobStepStatus[] statuses)
-    {
-        try
-        {
-            await EnsureIndexes().ConfigureAwait(false);
-            var includeAll = ShouldIncludeAllJobSteps(statuses);
-            var filter = GetJobIdFilter<JobStepState>(jobId);
-            var count = 0L;
+    public Task<Catch<IImmutableList<JobStepState>>> GetForExecution(JobId jobId, Guid executionId, params JobStepStatus[] statuses) =>
+        ReadSteps(jobId, executionId, statuses);
 
-            if (statuses.Length > 0)
-            {
-                filter &= Builders<JobStepState>.Filter.In(nameof(JobStepState.Status).ToCamelCase(), statuses);
-            }
+    /// <inheritdoc/>
+    public Task<Catch<int>> CountForJob(JobId jobId, params JobStepStatus[] statuses) => CountSteps(jobId, null, statuses);
 
-            return await retry.Execute($"counting job steps of job {jobId}", async () =>
-            {
-                if (ShouldBeStoredInFailedCollection(statuses) || includeAll)
-                {
-                    count = await FailedCollection.CountDocumentsAsync(filter).ConfigureAwait(false);
-                }
-                if (!statuses.All(ShouldBeStoredInFailedCollection) || includeAll)
-                {
-                    count += await Collection.CountDocumentsAsync(filter).ConfigureAwait(false);
-                }
-                return (int)count;
-            }).ConfigureAwait(false);
-        }
-        catch (Exception ex)
-        {
-            return ex;
-        }
-    }
+    /// <inheritdoc/>
+    public Task<Catch<int>> CountForExecution(JobId jobId, Guid executionId) => CountSteps(jobId, executionId, []);
 
     /// <inheritdoc/>
     public async Task<Catch<IReadOnlyDictionary<JobStepStatus, int>>> CountByStatus(JobId jobId)
@@ -331,6 +272,23 @@ public class JobStepStorage(IMongoDatabase database, TransientRetry retry) : IJo
         }
     }
 
+    static FilterDefinition<JobStepState> StepFilter(JobId jobId, Guid? executionId, JobStepStatus[] statuses)
+    {
+        var filter = GetJobIdFilter<JobStepState>(jobId);
+        if (executionId is { } id)
+        {
+            filter &= ExecutionStampFilter(id) | ExecutionStampFilter(null);
+        }
+        if (statuses.Length > 0)
+        {
+            filter &= Builders<JobStepState>.Filter.In(nameof(JobStepState.Status).ToCamelCase(), statuses);
+        }
+        return filter;
+    }
+
+    static FilterDefinition<JobStepState> ExecutionStampFilter(Guid? executionId) => Builders<JobStepState>.Filter.Eq(
+        new StringFieldDefinition<JobStepState, Guid?>(nameof(JobStepState.ExecutionStamp).ToCamelCase()), executionId);
+
     static FilterDefinition<TDocument> GetJobIdFilter<TDocument>(Guid jobId, string prefix = "") =>
         Builders<TDocument>.Filter.Eq(
             new StringFieldDefinition<TDocument, BsonBinaryData>($"{prefix}_id.jobId"),
@@ -367,5 +325,65 @@ public class JobStepStorage(IMongoDatabase database, TransientRetry retry) : IJo
             new CreateIndexOptions { Name = "jobId", Background = true });
         await Collection.EnsureIndexesOnceAsync(_ensuredIndexes, jobIdIndex).ConfigureAwait(false);
         await FailedCollection.EnsureIndexesOnceAsync(_ensuredIndexes, jobIdIndex).ConfigureAwait(false);
+    }
+
+    async Task<Catch<IImmutableList<JobStepState>>> ReadSteps(JobId jobId, Guid? executionId, JobStepStatus[] statuses)
+    {
+        try
+        {
+            await EnsureIndexes().ConfigureAwait(false);
+            var includeAll = ShouldIncludeAllJobSteps(statuses);
+            var failedJobSteps = new List<JobStepState>();
+            var jobSteps = new List<JobStepState>();
+            var filter = StepFilter(jobId, executionId, statuses);
+
+            return await retry.Execute($"getting job steps of job {jobId}", async () =>
+            {
+                if (ShouldBeStoredInFailedCollection(statuses) || includeAll)
+                {
+                    using var failedCursor = await FailedCollection.FindAsync(filter).ConfigureAwait(false);
+                    failedJobSteps = await failedCursor.ToListAsync();
+                }
+                if (!statuses.All(ShouldBeStoredInFailedCollection) || includeAll)
+                {
+                    using var cursor = await Collection.FindAsync(filter).ConfigureAwait(false);
+                    jobSteps = await cursor.ToListAsync();
+                }
+
+                return jobSteps.Concat(failedJobSteps).ToImmutableList();
+            }).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            return ex;
+        }
+    }
+
+    async Task<Catch<int>> CountSteps(JobId jobId, Guid? executionId, JobStepStatus[] statuses)
+    {
+        try
+        {
+            await EnsureIndexes().ConfigureAwait(false);
+            var includeAll = ShouldIncludeAllJobSteps(statuses);
+            var filter = StepFilter(jobId, executionId, statuses);
+            var count = 0L;
+
+            return await retry.Execute($"counting job steps of job {jobId}", async () =>
+            {
+                if (ShouldBeStoredInFailedCollection(statuses) || includeAll)
+                {
+                    count = await FailedCollection.CountDocumentsAsync(filter).ConfigureAwait(false);
+                }
+                if (!statuses.All(ShouldBeStoredInFailedCollection) || includeAll)
+                {
+                    count += await Collection.CountDocumentsAsync(filter).ConfigureAwait(false);
+                }
+                return (int)count;
+            }).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            return ex;
+        }
     }
 }

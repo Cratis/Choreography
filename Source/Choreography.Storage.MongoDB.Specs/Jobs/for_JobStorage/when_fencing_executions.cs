@@ -21,6 +21,8 @@ public class when_fencing_executions : execution_fencing
     [Fact] void should_persist_the_replacement_execution() => PersistTheReplacementExecution();
     [Fact] void should_not_create_a_missing_job() => NotCreateAMissingJob();
     [Fact] void should_remove_only_the_matching_terminal_execution_older_than_the_cutoff() => RemoveOnlyTheMatchingTerminalExecutionOlderThanTheCutoff();
+    [Fact] void should_count_only_steps_of_the_execution_and_unstamped_steps() => CountOnlyStepsOfTheExecutionAndUnstampedSteps();
+    [Fact] void should_recover_only_steps_of_the_execution_and_unstamped_steps() => RecoverOnlyStepsOfTheExecutionAndUnstampedSteps();
     [Fact] void should_leave_the_replacement_and_unstamped_steps() => LeaveTheReplacementAndUnstampedSteps();
     [Fact] void should_find_step_owners_for_orphan_cleanup() => FindStepOwnersForOrphanCleanup();
 

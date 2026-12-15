@@ -106,7 +106,9 @@ public class JobStorage(IMongoDatabase database, IJobTypes jobTypes) : IJobStora
         {
             var job = await _retry.Execute($"getting job {jobId}", async () =>
             {
-                using var cursor = await Collection.FindAsync(GetIdFilter<JobState>(jobId)).ConfigureAwait(false);
+                // Orphan cleanup relies on this read to establish which execution owns the steps.
+                using var cursor = await Collection.WithReadPreference(ReadPreference.Primary)
+                    .FindAsync(GetIdFilter<JobState>(jobId)).ConfigureAwait(false);
                 return await cursor.SingleOrDefaultAsync();
             }).ConfigureAwait(false);
 #pragma warning disable RCS1084 // This is more clear

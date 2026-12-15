@@ -25,8 +25,8 @@ public interface IJobStepStorage
     /// </summary>
     /// <param name="jobId">The job the steps belong to.</param>
     /// <param name="executionId">The execution stamp to match. Unstamped steps are not eligible.</param>
-    /// <returns>The result of removing the stamped steps.</returns>
-    Task<Catch> RemoveAllForJob(JobId jobId, Guid executionId) => RemoveAllForJob(jobId);
+    /// <returns>The result of removing the stamped steps. The default does not delete anything.</returns>
+    Task<Catch> RemoveAllForJob(JobId jobId, Guid executionId) => Task.FromResult(Catch.Success());
 
     /// <summary>
     /// Finds the owners of stored steps that may need orphan cleanup.
@@ -59,12 +59,39 @@ public interface IJobStepStorage
     Task<Catch<IImmutableList<JobStepState>>> GetForJob(JobId jobId, params JobStepStatus[] statuses);
 
     /// <summary>
+    /// Gets the steps of an execution, including unstamped steps that might belong to it.
+    /// </summary>
+    /// <param name="jobId">The job the steps belong to.</param>
+    /// <param name="executionId">The execution stamp to match.</param>
+    /// <param name="statuses">The statuses to match, or none to include all statuses.</param>
+    /// <returns>The matching step states.</returns>
+    async Task<Catch<IImmutableList<JobStepState>>> GetForExecution(JobId jobId, Guid executionId, params JobStepStatus[] statuses)
+    {
+        var steps = await GetForJob(jobId, statuses).ConfigureAwait(false);
+        return steps.TryGetException(out var exception)
+            ? exception
+            : steps.AsT0.Where(step => step.ExecutionStamp is null || step.ExecutionStamp == executionId).ToImmutableList();
+    }
+
+    /// <summary>
     /// Count the number of job steps for a specific job for a specific status.
     /// </summary>
     /// <param name="jobId"><see cref="JobId"/> to count for.</param>
     /// <param name="statuses">Optional collection of <see cref="JobStepStatus"/> to count for. If not specified, all will be counted.</param>
     /// <returns>The number of job steps for the job that holds the specified status.</returns>
     Task<Catch<int>> CountForJob(JobId jobId, params JobStepStatus[] statuses);
+
+    /// <summary>
+    /// Counts steps of an execution, including unstamped steps that might belong to it.
+    /// </summary>
+    /// <param name="jobId">The job the steps belong to.</param>
+    /// <param name="executionId">The execution stamp to match.</param>
+    /// <returns>The number of matching steps.</returns>
+    async Task<Catch<int>> CountForExecution(JobId jobId, Guid executionId)
+    {
+        var steps = await GetForExecution(jobId, executionId).ConfigureAwait(false);
+        return steps.TryGetException(out var exception) ? exception : steps.AsT0.Count;
+    }
 
     /// <summary>
     /// Count the job steps of a specific job grouped by their status.

@@ -24,7 +24,10 @@ public class and_the_job_failed_before_its_steps_started : given.the_job
         _jobStepId = Guid.Parse("1a1a1a1a-0000-0000-0000-000000000099");
         _jobStep = AddJobStep(_jobStepId);
         _jobStep.Setup(_ => _.Start(It.IsAny<GrainId>())).ReturnsAsync(Result<StartJobStepError>.Failed(StartJobStepError.Completed));
-        _jobStepStorage.CountForJob(Arg.Any<JobId>(), Arg.Any<JobStepStatus[]>()).Returns(Task.FromResult(Cratis.Monads.Catch<int>.Success(0)));
+        _jobStepStorage.CountForJob(Arg.Any<JobId>(), Arg.Any<JobStepStatus[]>()).Returns(Task.FromResult(Cratis.Monads.Catch<int>.Success(1)));
+        var orphan = StoredJobStep(JobStepId.New());
+        orphan.ExecutionStamp = Guid.NewGuid();
+        orphan.Status = JobStepStatus.Failed;
         _job.CurrentState.Status = JobStatus.Failed;
         _job.CurrentState.Request = new given.SomeRequest();
         _job.CurrentState.ExecutionId = _failedExecution;

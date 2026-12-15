@@ -28,9 +28,9 @@ public abstract partial class Job<TRequest, TJobState>
             return JobIsPrepared() ? StartJobError.StepsMayHaveRun : StartJobError.Unknown;
         }
 
-        // Scheduled steps are persisted before they are dispatched, so a stored step in any status may already have run.
-        // Only a job that failed before preparing any step is safe to start again.
-        var storedSteps = await Storage.JobSteps.CountForJob(JobId, Enum.GetValues<JobStepStatus>());
+        // Scheduled steps are persisted before dispatch. Any step of this execution, including an unstamped step
+        // whose owner is unknown, may already have run.
+        var storedSteps = await CountStoredStepsForRestart();
         if (!storedSteps.TryGetResult(out var count))
         {
             return StartJobError.Unknown;
@@ -114,6 +114,10 @@ public abstract partial class Job<TRequest, TJobState>
         return await StartPreparedJob(request);
     }
 
+    Task<Catch<int>> CountStoredStepsForRestart() => State.ExecutionId is { } executionId
+        ? Storage.JobSteps.CountForExecution(JobId, executionId)
+        : Storage.JobSteps.CountForJob(JobId, Enum.GetValues<JobStepStatus>());
+
     async Task<Result<StartJobError>> ReopenStoredExecution(TRequest request)
     {
         var storedJob = await Storage.Jobs.GetJob(JobId);
@@ -151,7 +155,7 @@ public abstract partial class Job<TRequest, TJobState>
         _logger.ChangingStatus(JobStatus.PreparingJob);
         StatusChanged(JobStatus.PreparingJob);
 
-        var reopened = await Storage.Jobs.TryReopenFailed(JobId, expectedExecutionId, State);
+        var reopened = await TryReplaceFailedExecution(expectedExecutionId);
         if (reopened.TryGetResult(out var replaced) && replaced)
         {
             _stateMayBeUnsaved = false;
@@ -159,17 +163,52 @@ public abstract partial class Job<TRequest, TJobState>
             return Result<StartJobError>.Success();
         }
 
-        // A CAS miss must not leave a new execution in memory or trigger an ordinary storage write.
+        // Without a confirmed replacement, do not leave a new execution in memory or write over storage.
         (State.Status, State.StopFinalized, State.Created, State.ExecutionId, State.Request,
             State.Details, State.Progress, State.StepPlan, State.HasStoredStepPlan) = previous;
         State.StatusChanges.RemoveAt(statusCount);
-        if (reopened.TryGetException(out var exception))
+        if (reopened.TryGetException(out _))
         {
-            _logger.FailedWritingState(exception);
+            DeactivateOnIdleDuringShutdown();
             return StartJobError.Unknown;
         }
 
         return StartJobError.RestartConflict;
+    }
+
+    async Task<Catch<bool>> TryReplaceFailedExecution(Guid? expectedExecutionId)
+    {
+        Catch<bool> replaced;
+        try
+        {
+            replaced = await Storage.Jobs.TryReopenFailed(JobId, expectedExecutionId, State);
+        }
+        catch (Exception exception)
+        {
+            replaced = exception;
+        }
+
+        if (!replaced.TryGetException(out var failure))
+        {
+            return replaced;
+        }
+
+        _logger.FailedWritingState(failure);
+        try
+        {
+            // The write may have committed even though its acknowledgement was lost.
+            var stored = await Storage.Jobs.GetJob(JobId);
+            if (stored.TryGetResult(out var job) && job.ExecutionId == State.ExecutionId)
+            {
+                return true;
+            }
+        }
+        catch (Exception exception)
+        {
+            _logger.FailedWritingState(exception);
+        }
+
+        return replaced;
     }
 
     void InitializeExecution(TRequest request)

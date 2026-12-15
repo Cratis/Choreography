@@ -35,7 +35,9 @@ the same database as the silo that started it.
 ## Execution-aware restart and cleanup
 
 Each Start or Restart stores a new `JobState.ExecutionId`. Prepared steps carry that ID in `JobStepState.ExecutionStamp`.
-Terminal retention checks the selected execution and age before deleting a job, then deletes only that execution's steps.
+Restart and recovery ignore steps stamped for a different execution. Unstamped steps are still considered because
+ownership cannot be determined. Terminal retention checks the selected execution and age before deleting a job, then
+deletes only that execution's steps.
 Later sweeps retry failed step deletes. An unstamped pre-upgrade step is never automatically deleted by these sweeps; it
 remains until the job is explicitly removed or the step is cleaned up manually. SQL adds two nullable columns without
 rewriting existing rows.
@@ -43,8 +45,8 @@ rewriting existing rows.
 Custom providers can implement `IJobStorage.TryReopenFailed` as an update-only check of `Failed` and the expected execution
 ID (null matches only a pre-upgrade row). Without it, Restart reports `StartJobError.Unknown`. To protect reused job IDs,
 also implement the new `RemoveTerminal` overload with the execution ID and cutoff, the `RemoveAllForJob` overload with the
-step stamp, and `GetJobIdsWithSteps` for orphan discovery. The compatibility defaults for the two delete overloads call
-the old methods without a fence, and the default owner discovery returns no IDs.
+step stamp, and `GetJobIdsWithSteps` for orphan discovery. The defaults for the two fenced delete overloads do not
+remove anything, and the default owner discovery returns no IDs. The unfenced overloads remain available.
 
 ## What the pair means is yours
 

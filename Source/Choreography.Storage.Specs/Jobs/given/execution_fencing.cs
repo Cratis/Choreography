@@ -22,6 +22,8 @@ public abstract class execution_fencing : Specification
     JobState _reopenedJob;
     JobError _missingError;
     Guid?[] _remainingStamps;
+    Guid?[] _recoveryStamps;
+    int _executionStepCount;
     JobId[] _owners;
 
     protected abstract JobsStorage Storage { get; }
@@ -44,6 +46,9 @@ public abstract class execution_fencing : Specification
             (await Storage.Jobs.RemoveTerminal(_jobs[6].Id, _oldExecution, _created)).AsT0,
             (await Storage.Jobs.RemoveTerminal(_jobs[0].Id, _replacement, null)).AsT0];
         _owners = (await Storage.JobSteps.GetJobIdsWithSteps()).AsT0.ToArray();
+        _executionStepCount = (await Storage.JobSteps.CountForExecution(_owner, _replacement)).AsT0;
+        _recoveryStamps = (await Storage.JobSteps.GetForExecution(_owner, _replacement, JobStepStatus.Running, JobStepStatus.Failed))
+            .AsT0.Select(step => step.ExecutionStamp).ToArray();
         (await Storage.JobSteps.RemoveAllForJob(_owner, _oldExecution)).IsSuccess.ShouldBeTrue();
         _remainingStamps = (await Storage.JobSteps.GetForJob(_owner)).AsT0.Select(step => step.ExecutionStamp).ToArray();
     }
@@ -52,6 +57,8 @@ public abstract class execution_fencing : Specification
     protected void PersistTheReplacementExecution() => (_reopenedJob.Status, _reopenedJob.ExecutionId).ShouldEqual((JobStatus.PreparingJob, (Guid?)_replacement));
     protected void NotCreateAMissingJob() => _missingError.ShouldEqual(JobError.NotFound);
     protected void RemoveOnlyTheMatchingTerminalExecutionOlderThanTheCutoff() => _removed.ShouldEqual([true, false, false, false]);
+    protected void CountOnlyStepsOfTheExecutionAndUnstampedSteps() => _executionStepCount.ShouldEqual(2);
+    protected void RecoverOnlyStepsOfTheExecutionAndUnstampedSteps() => _recoveryStamps.ToHashSet().SetEquals([_replacement, null]).ShouldBeTrue();
     protected void LeaveTheReplacementAndUnstampedSteps() => _remainingStamps.ToHashSet().SetEquals([_replacement, null]).ShouldBeTrue();
     protected void FindStepOwnersForOrphanCleanup() => _owners.ToHashSet().SetEquals([_owner, _otherOwner]).ShouldBeTrue();
 
