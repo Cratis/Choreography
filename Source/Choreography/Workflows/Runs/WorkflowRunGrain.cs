@@ -175,6 +175,14 @@ public class WorkflowRunGrain(
         Execute(state => WorkflowCoordinator.Cancel(_key, state, reason, Now));
 
     /// <inheritdoc/>
+    public Task<RecordedDecision?> GetWaitDecision(WorkflowWaitId wait) =>
+        Task.FromResult(DecisionReceipts.WinnerOfWait(_state, wait));
+
+    /// <inheritdoc/>
+    public Task<RecordedDecision?> GetExecutionDecision(NodeExecutionKey execution) =>
+        Task.FromResult(DecisionReceipts.WinnerOfReconciliation(_state, execution));
+
+    /// <inheritdoc/>
     public Task<WorkflowRunSnapshot> GetSnapshot() => Task.FromResult(WorkflowRunSnapshot.Of(_state));
 
     /// <inheritdoc/>
