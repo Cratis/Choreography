@@ -14,13 +14,14 @@ public class and_the_replacement_acknowledgement_is_lost : given.the_job
 {
     readonly Guid _failedExecution = Guid.NewGuid();
     Guid? _durableExecution;
-    Mock<given.ISomeJobStep> _step;
-    Result<StartJobError> _result;
 
-    void Establish()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task should_start_the_durable_execution(bool write_reports_an_exception)
     {
-        _step = AddJobStep(JobStepId.New());
-        _step.Setup(step => step.Start(It.IsAny<GrainId>())).ReturnsAsync(Result<StartJobStepError>.Failed(StartJobStepError.Completed));
+        var step = AddJobStep(JobStepId.New());
+        step.Setup(_ => _.Start(It.IsAny<GrainId>())).ReturnsAsync(Result<StartJobStepError>.Failed(StartJobStepError.Completed));
         _jobStepStorage.CountForJob(Arg.Any<JobId>(), Arg.Any<JobStepStatus[]>()).Returns(Task.FromResult(Catch.Success(0)));
         _job.CurrentState.Status = JobStatus.Failed;
         _job.CurrentState.Request = new given.SomeRequest();
@@ -34,14 +35,18 @@ public class and_the_replacement_acknowledgement_is_lost : given.the_job
         _jobStorage.TryReopenFailed(_jobId, _failedExecution, Arg.Any<given.SomeJobState>()).Returns(call =>
         {
             _durableExecution = call.Arg<given.SomeJobState>().ExecutionId;
-            return Task.FromResult<Catch<bool>>(new TimeoutException("The write was committed but its acknowledgement was lost"));
+            if (write_reports_an_exception)
+            {
+                return Task.FromResult<Catch<bool>>(new TimeoutException("The write was committed but its acknowledgement was lost"));
+            }
+
+            return Task.FromResult<Catch<bool>>(Catch.Success(false));
         });
+
+        var result = await _job.Restart();
+
+        result.IsSuccess.ShouldBeTrue();
+        (_job.CurrentState.ExecutionId, _job.CurrentState.ExecutionId == _failedExecution).ShouldEqual((_durableExecution, false));
+        step.Verify(_ => _.Start(It.IsAny<GrainId>()), Times.Once);
     }
-
-    async Task Because() => _result = await _job.Restart();
-
-    [Fact] void should_accept_the_restart() => _result.IsSuccess.ShouldBeTrue();
-    [Fact] void should_keep_the_new_durable_execution() => (_job.CurrentState.ExecutionId, _job.CurrentState.ExecutionId == _failedExecution)
-        .ShouldEqual((_durableExecution, false));
-    [Fact] void should_start_the_steps_of_the_durable_execution() => _step.Verify(step => step.Start(It.IsAny<GrainId>()), Times.Once);
 }

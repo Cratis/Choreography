@@ -48,9 +48,14 @@ public class the_job : Specification
         _countingStepStorage.Counts = counts.ToDictionary(_ => _.Status, _ => _.Count);
 
     /// <summary>
-    /// Makes storage fail counting the steps.
+    /// Makes storage fail to supply steps for the count.
     /// </summary>
-    protected void StorageCannotCountSteps() => _countingStepStorage.Counts = null;
+    protected void StorageCannotCountSteps()
+    {
+        _countingStepStorage.Counts = null;
+        _jobStepStorage.GetForJob(Arg.Any<JobId>(), Arg.Any<JobStepStatus[]>())
+            .Returns(Task.FromResult<Catch<IImmutableList<JobStepState>>>(new InvalidOperationException("storage is down")));
+    }
 
     protected int StoredJobStepsWith(JobStepStatus status) => _storedJobStepStates.Count(state => state.Status == status);
 

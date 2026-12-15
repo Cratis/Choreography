@@ -5,7 +5,13 @@ namespace Cratis.Choreography.Jobs.for_Job.when_the_watchdog_runs;
 
 public class and_steps_are_waiting_to_start : given.a_running_job_with_steps
 {
-    void Establish() => CountStepsInStorage((JobStepStatus.Unknown, 2));
+    void Establish()
+    {
+        foreach (var stepId in _stepIds)
+        {
+            StoredJobStep(stepId).Status = JobStepStatus.Unknown;
+        }
+    }
 
     Task Because() => _job.RunWatchdog();
 

@@ -9,10 +9,10 @@ public class and_a_failed_step_waits_for_its_next_attempt : given.a_running_job_
 
     async Task Establish()
     {
+        StoredJobStep(_stepIds[0]).Status = JobStepStatus.CompletedWithFailure;
         await Fail(0);
-        CountStepsInStorage((JobStepStatus.CompletedWithFailure, 1), (JobStepStatus.Running, 1));
+        _storedJobStepStates.Remove(StoredJobStep(_stepIds[1]));
         await Succeed(1);
-        CountStepsInStorage((JobStepStatus.CompletedWithFailure, 1));
     }
 
     Task Because() => _job.RunWatchdog();

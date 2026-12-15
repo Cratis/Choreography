@@ -5,7 +5,7 @@ namespace Cratis.Choreography.Jobs.for_Job.when_the_watchdog_runs;
 
 public class and_no_step_is_left_in_storage : given.a_running_job_with_steps
 {
-    void Establish() => CountStepsInStorage();
+    void Establish() => _storedJobStepStates.Clear();
 
     Task Because() => _job.RunWatchdog();
 

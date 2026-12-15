@@ -70,7 +70,7 @@ public abstract partial class Job<TRequest, TJobState>
         using var scope = _logger.BeginJobScope(JobId, JobKey);
         try
         {
-            var counted = await Storage.JobSteps.CountByStatus(JobId);
+            var counted = await CountExecutionStepsByStatus();
             if (!TryGetCounts(counted, out var counts))
             {
                 _logger.WatchdogCouldNotCountSteps();
@@ -153,6 +153,24 @@ public abstract partial class Job<TRequest, TJobState>
     static bool LeaseOwnerIsGone(JobStepState step, ISet<string>? activeSilos) =>
         step.Lease is null || activeSilos?.Contains(step.Lease.Owner) == false;
 
+    async Task<Catch<IReadOnlyDictionary<JobStepStatus, int>>> CountExecutionStepsByStatus()
+    {
+        if (State.ExecutionId is null)
+        {
+            return await Storage.JobSteps.CountByStatus(JobId);
+        }
+
+        var steps = await ReadExecutionSteps();
+        if (steps.TryGetException(out var exception))
+        {
+            return exception;
+        }
+
+        IReadOnlyDictionary<JobStepStatus, int> counts = steps.AsT0.GroupBy(step => step.Status)
+            .ToDictionary(group => group.Key, group => group.Count());
+        return Catch.Success(counts);
+    }
+
     void EnsureWatchdog(TimeSpan dueTime)
     {
         if (_watchdogTimer is not null || !WatchdogIsEnabled)
@@ -205,7 +223,7 @@ public abstract partial class Job<TRequest, TJobState>
 
         try
         {
-            if (!TryGetCounts(await Storage.JobSteps.CountByStatus(JobId), out var counts))
+            if (!TryGetCounts(await CountExecutionStepsByStatus(), out var counts))
             {
                 return;
             }
@@ -263,7 +281,7 @@ public abstract partial class Job<TRequest, TJobState>
             return;
         }
 
-        var running = await Storage.JobSteps.GetForJob(JobId, JobStepStatus.Scheduled, JobStepStatus.Running);
+        var running = await ReadExecutionSteps(JobStepStatus.Scheduled, JobStepStatus.Running);
         if (running.TryGetException(out var exception))
         {
             _logger.WatchdogFailed(exception);

@@ -3,6 +3,8 @@
 
 using Cratis.Monads;
 
+using JobStorageError = Cratis.Choreography.Storage.Jobs.JobError;
+
 namespace Cratis.Choreography.Jobs;
 
 public abstract partial class Job<TRequest, TJobState>
@@ -156,7 +158,7 @@ public abstract partial class Job<TRequest, TJobState>
         StatusChanged(JobStatus.PreparingJob);
 
         var reopened = await TryReplaceFailedExecution(expectedExecutionId);
-        if (reopened.TryGetResult(out var replaced) && replaced)
+        if (reopened.IsSuccess)
         {
             _stateMayBeUnsaved = false;
             ClearStepNotificationRetries();
@@ -167,40 +169,26 @@ public abstract partial class Job<TRequest, TJobState>
         (State.Status, State.StopFinalized, State.Created, State.ExecutionId, State.Request,
             State.Details, State.Progress, State.StepPlan, State.HasStoredStepPlan) = previous;
         State.StatusChanges.RemoveAt(statusCount);
-        if (reopened.TryGetException(out _))
+        if (reopened.AsT1 is StartJobError.Unknown)
         {
             DeactivateOnIdleDuringShutdown();
-            return StartJobError.Unknown;
         }
 
-        return StartJobError.RestartConflict;
+        return reopened;
     }
 
-    async Task<Catch<bool>> TryReplaceFailedExecution(Guid? expectedExecutionId)
+    async Task<Result<StartJobError>> TryReplaceFailedExecution(Guid? expectedExecutionId)
     {
-        Catch<bool> replaced;
         try
         {
-            replaced = await Storage.Jobs.TryReopenFailed(JobId, expectedExecutionId, State);
-        }
-        catch (Exception exception)
-        {
-            replaced = exception;
-        }
-
-        if (!replaced.TryGetException(out var failure))
-        {
-            return replaced;
-        }
-
-        _logger.FailedWritingState(failure);
-        try
-        {
-            // The write may have committed even though its acknowledgement was lost.
-            var stored = await Storage.Jobs.GetJob(JobId);
-            if (stored.TryGetResult(out var job) && job.ExecutionId == State.ExecutionId)
+            var replaced = await Storage.Jobs.TryReopenFailed(JobId, expectedExecutionId, State);
+            if (replaced.TryGetResult(out var updated) && updated)
             {
-                return true;
+                return Result<StartJobError>.Success();
+            }
+            if (replaced.TryGetException(out var failure))
+            {
+                _logger.FailedWritingState(failure);
             }
         }
         catch (Exception exception)
@@ -208,7 +196,34 @@ public abstract partial class Job<TRequest, TJobState>
             _logger.FailedWritingState(exception);
         }
 
-        return replaced;
+        // A retry after a lost acknowledgement may see zero matching rows even though the write committed.
+        return await ReconcileReplacement(State.ExecutionId);
+    }
+
+    async Task<Result<StartJobError>> ReconcileReplacement(Guid? executionId)
+    {
+        try
+        {
+            var stored = await Storage.Jobs.GetJob(JobId);
+            if (stored.TryGetResult(out var job))
+            {
+                return job.ExecutionId == executionId ? Result<StartJobError>.Success() : StartJobError.RestartConflict;
+            }
+            if (stored.TryGetError(out var error) && error is JobStorageError.NotFound)
+            {
+                return StartJobError.RestartConflict;
+            }
+            if (stored.TryGetException(out var failure))
+            {
+                _logger.FailedWritingState(failure);
+            }
+        }
+        catch (Exception exception)
+        {
+            _logger.FailedWritingState(exception);
+        }
+
+        return StartJobError.Unknown;
     }
 
     void InitializeExecution(TRequest request)
