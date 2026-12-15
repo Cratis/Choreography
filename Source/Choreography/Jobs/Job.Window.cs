@@ -1,6 +1,7 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
+using Cratis.Choreography.Jobs.Stages;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 
@@ -10,6 +11,7 @@ public abstract partial class Job<TRequest, TJobState>
 {
     readonly HashSet<JobStepId> _started = [];
     readonly HashSet<JobStepId> _inFlight = [];
+    StepWindow? _stepWindow;
 
     /// <summary>
     /// Gets the maximum number of steps the job keeps active at once, or null to start every step up front.
@@ -34,15 +36,14 @@ public abstract partial class Job<TRequest, TJobState>
     {
         if (EffectiveMaxActiveSteps is not { } max)
         {
+            _stepWindow = null;
             _started.UnionWith(candidates.Keys);
             return candidates;
         }
 
-        var tracked = _jobStepGrains ?? [];
-        var active = tracked.Keys.Count(id => _started.Contains(id) || _inFlight.Contains(id));
-        var room = Math.Max(0, max - active);
+        var room = max - WindowForCurrentStage().Active.Count;
         var selected = candidates
-            .Where(candidate => _started.Contains(candidate.Key) || _inFlight.Contains(candidate.Key))
+            .Where(candidate => HoldsWindowPlace(candidate.Key))
             .ToDictionary(candidate => candidate.Key, candidate => candidate.Value);
         foreach (var candidate in candidates.Where(candidate => !selected.ContainsKey(candidate.Key)))
         {
@@ -53,8 +54,28 @@ public abstract partial class Job<TRequest, TJobState>
             selected[candidate.Key] = candidate.Value;
         }
 
-        _started.UnionWith(selected.Keys);
+        foreach (var stepId in selected.Keys)
+        {
+            ReserveWindowPlace(stepId);
+        }
         return selected;
+    }
+
+    bool HoldsWindowPlace(JobStepId stepId) => _started.Contains(stepId) || _inFlight.Contains(stepId);
+
+    void ReserveWindowPlace(JobStepId stepId)
+    {
+        _started.Add(stepId);
+        if (_jobStepGrains?.ContainsKey(stepId) == true)
+        {
+            _stepWindow?.Active.Add(stepId);
+        }
+    }
+
+    void RemoveTrackedStep(JobStepId stepId)
+    {
+        _jobStepGrains?.Remove(stepId);
+        _stepWindow?.Active.Remove(stepId);
     }
 
     /// <summary>
@@ -63,8 +84,75 @@ public abstract partial class Job<TRequest, TJobState>
     /// <param name="stepId">The <see cref="JobStepId"/> of the step.</param>
     void LeaveWindow(JobStepId stepId)
     {
+        _stepWindow?.Active.Remove(stepId);
         _started.Remove(stepId);
         _inFlight.Remove(stepId);
+    }
+
+    void ClearTrackedSteps()
+    {
+        _jobStepGrains?.Clear();
+        _stepWindow = null;
+    }
+
+    void ResetWindow()
+    {
+        _stepWindow = null;
+        _started.Clear();
+        _inFlight.Clear();
+    }
+
+    StepWindow WindowForCurrentStage()
+    {
+        var isStaged = IsStaged;
+        var currentStage = isStaged ? State.Progress.Stages.Current()?.Stage : null;
+        var scope = new WindowScope(_jobStepGrains, currentStage, isStaged);
+        return _stepWindow is { } window && window.Scope == scope ? window : _stepWindow = BuildWindow(scope);
+    }
+
+    StepWindow BuildWindow(WindowScope scope)
+    {
+        var window = new StepWindow(scope);
+        if (scope.Tracked is not { } tracked)
+        {
+            return window;
+        }
+
+        // Keep the tracked order and count active steps across all stages, including the last step of the
+        // previous stage until its outcome handler untracks it.
+        foreach (var stepId in tracked.Keys)
+        {
+            if (HoldsWindowPlace(stepId))
+            {
+                window.Active.Add(stepId);
+            }
+            else if (!_pendingRetries.ContainsKey(stepId) && IsInWindowStage(stepId, scope.Stage, scope.IsStaged))
+            {
+                window.Waiting.Enqueue(stepId);
+            }
+        }
+        return window;
+    }
+
+    bool IsInWindowStage(JobStepId stepId, JobStepStage? currentStage, bool isStaged) =>
+        !isStaged || (_jobStepStages.TryGetValue(stepId, out var stage) && stage == currentStage);
+
+    bool IsWaiting(JobStepId stepId) => !HoldsWindowPlace(stepId) && !_pendingRetries.ContainsKey(stepId);
+
+    Dictionary<JobStepId, IJobStep>? TakeWaitingSteps(int max)
+    {
+        var window = WindowForCurrentStage();
+        Dictionary<JobStepId, IJobStep>? selected = null;
+        while (window.Active.Count < max && window.Waiting.TryDequeue(out var stepId))
+        {
+            // A queued step may have been restarted separately or reported an outcome before its turn.
+            if (_jobStepGrains?.TryGetValue(stepId, out var grain) == true && IsWaiting(stepId))
+            {
+                ReserveWindowPlace(stepId);
+                (selected ??= []).Add(stepId, grain);
+            }
+        }
+        return selected;
     }
 
     /// <summary>
@@ -90,11 +178,8 @@ public abstract partial class Job<TRequest, TJobState>
         {
             while (true)
             {
-                var waiting = StepsInCurrentStage()
-                    .Where(step => !_started.Contains(step.Key) && !_inFlight.Contains(step.Key) && !_pendingRetries.ContainsKey(step.Key))
-                    .ToDictionary(step => step.Key, step => step.Value);
-                var window = SelectWindow(waiting);
-                if (window.Count == 0)
+                var window = TakeWaitingSteps(EffectiveMaxActiveSteps ?? int.MaxValue);
+                if (window is null)
                 {
                     return;
                 }
@@ -136,7 +221,7 @@ public abstract partial class Job<TRequest, TJobState>
         }
 
         var neverStarted = StepsInCurrentStage()
-            .Where(step => !_started.Contains(step.Key) && !_inFlight.Contains(step.Key))
+            .Where(step => !HoldsWindowPlace(step.Key))
             .Select(step => step.Key)
             .ToList();
         foreach (var stepId in neverStarted)
@@ -145,7 +230,17 @@ public abstract partial class Job<TRequest, TJobState>
         }
 
         // The next execution begins with an empty window.
-        _started.Clear();
-        _inFlight.Clear();
+        ResetWindow();
+    }
+
+    readonly record struct WindowScope(Dictionary<JobStepId, IJobStep>? Tracked, JobStepStage? Stage, bool IsStaged);
+
+    sealed class StepWindow(WindowScope scope)
+    {
+        public WindowScope Scope { get; } = scope;
+
+        public Queue<JobStepId> Waiting { get; } = new();
+
+        public HashSet<JobStepId> Active { get; } = [];
     }
 }

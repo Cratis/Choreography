@@ -67,8 +67,7 @@ public abstract partial class Job<TRequest, TJobState>
 
             _logger.RetryingFailedSteps(failed.Count);
             _jobStepGrains ??= [];
-            _started.Clear();
-            _inFlight.Clear();
+            ResetWindow();
             foreach (var step in failed)
             {
                 var stepId = step.Id.JobStepId;
@@ -122,6 +121,12 @@ public abstract partial class Job<TRequest, TJobState>
                 continue;
             }
 
+            if (!HoldsWindowPlace(stepId))
+            {
+                // A failed report from an earlier execution can retry before this execution selected the step.
+                // It was excluded while pending; let the window consider it again in tracked order.
+                _stepWindow = null;
+            }
             await RetryStep(stepId, step!, attempt);
         }
 
@@ -257,7 +262,7 @@ public abstract partial class Job<TRequest, TJobState>
             State.Progress.FailedSteps++;
             CountStepOutcomeInStage(stepId, succeeded: false);
             await UnsubscribeJobStep(stepId);
-            _jobStepGrains?.Remove(stepId);
+            RemoveTrackedStep(stepId);
             LeaveWindow(stepId);
         }
     }

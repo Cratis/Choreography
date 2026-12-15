@@ -63,6 +63,8 @@ public abstract partial class Job<TRequest, TJobState>
 
     void TrackStagesOf(IEnumerable<JobStepState> steps)
     {
+        // Storage can change the stage membership of tracked steps and mark steps as already running.
+        _stepWindow = null;
         foreach (var step in steps)
         {
             _jobStepStages[step.Id.JobStepId] = step.Stage;
@@ -221,7 +223,7 @@ public abstract partial class Job<TRequest, TJobState>
             foreach (var (id, grain) in StepsIn(stage.Stage))
             {
                 await RecordJobStepStatus(id, grain, JobStepStatus.Unreachable);
-                _jobStepGrains?.Remove(id);
+                RemoveTrackedStep(id);
                 _jobStepStages.Remove(id);
             }
             State.Progress.UnreachableSteps += stage.RemainingSteps;

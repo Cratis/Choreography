@@ -248,7 +248,7 @@ public abstract partial class Job<TRequest, TJobState>
             }
         }
         await UnsubscribeJobStep(stepId);
-        _jobStepGrains.Remove(stepId);
+        RemoveTrackedStep(stepId);
     }
 
     async Task<JobDrainStatus> SettleDrain()
