@@ -13,7 +13,9 @@ public class and_a_step_failed_to_start : given.a_job_that_completed_with_failur
     void Establish()
     {
         _job.RetryFailedStepsAllowed = true;
-        StoredJobStep(_failedId).Status = JobStepStatus.Failed;
+        var step = StoredJobStep(_failedId);
+        step.Status = JobStepStatus.Failed;
+        step.StatusChanges.Add(new() { Status = JobStepStatus.Failed });
     }
 
     async Task Because() => _result = await _job.RetryFailed();
