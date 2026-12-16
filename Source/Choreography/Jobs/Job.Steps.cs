@@ -277,22 +277,28 @@ public abstract partial class Job<TRequest, TJobState>
     /// Recount the job's progress from the persisted state of its steps.
     /// </summary>
     /// <param name="countStopped">Whether stopped steps count as stopped, as they do when a stop settles, rather than as left to resume.</param>
+    /// <param name="preloaded">Every step of the job when the caller has already read them, which saves reading them again.</param>
     /// <returns>The steps the progress was recounted from, or null when they could not be read.</returns>
     /// <remarks>
     /// The progress is maintained by counting step outcomes as they are reported, so an outcome that never reached
     /// storage leaves it permanently short of the total and the job never finishes (#3944). The steps are the record
     /// of what actually happened, so they are what a stalled job's progress is rebuilt from.
     /// </remarks>
-    async Task<IImmutableList<JobStepState>?> ReconcileProgressFromJobSteps(bool countStopped = false)
+    async Task<IImmutableList<JobStepState>?> ReconcileProgressFromJobSteps(bool countStopped = false, IImmutableList<JobStepState>? preloaded = null)
     {
-        var getJobSteps = await Storage.JobSteps.GetForJob(JobId);
-        if (getJobSteps.TryGetException(out var exception))
+        var steps = preloaded;
+        if (steps is null)
         {
-            _logger.FailedReconcilingProgressFromJobSteps(exception);
-            return null;
+            var getJobSteps = await Storage.JobSteps.GetForJob(JobId);
+            if (getJobSteps.TryGetException(out var exception))
+            {
+                _logger.FailedReconcilingProgressFromJobSteps(exception);
+                return null;
+            }
+
+            steps = getJobSteps.AsT0;
         }
 
-        var steps = getJobSteps.AsT0;
         State.Progress.TotalSteps = steps.Count;
         State.Progress.SuccessfulSteps = steps.Count(_ => _.Status is JobStepStatus.CompletedSuccessfully);
         State.Progress.FailedSteps = steps.Count(_ => _.Status is JobStepStatus.CompletedWithFailure or JobStepStatus.Failed);
