@@ -50,7 +50,16 @@ public abstract partial class Job<TRequest, TJobState>
     {
         not JobStatus.Failed => CannotResumeJobError.NotFailed,
         _ when !JobIsPrepared() || State.ExecutionId is null => CannotResumeJobError.JobIsNotPrepared,
-        _ when _completionRetryTimer is not null => CannotResumeJobError.JobCannotBeResumed,
+        _ when _completionRetryTimer is not null || FailedBeforeDispatchCompleted() => CannotResumeJobError.JobCannotBeResumed,
         _ => null
     };
+
+    /// <summary>
+    /// Checks whether the job failed before it could be reopened as Running without repeating dispatch initialization.
+    /// </summary>
+    /// <returns>Whether the last non-terminal status was during startup.</returns>
+    bool FailedBeforeDispatchCompleted() =>
+        State.StatusChanges.LastOrDefault(change => change.Status is not
+            (JobStatus.Failed or JobStatus.CompletedSuccessfully or JobStatus.CompletedWithFailures))?.Status
+            is JobStatus.PreparingJob or JobStatus.PreparingSteps or JobStatus.StartingSteps;
 }
