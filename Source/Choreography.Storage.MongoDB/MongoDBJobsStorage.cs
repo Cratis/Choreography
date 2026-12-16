@@ -74,7 +74,8 @@ public class MongoDBJobsStorage(
             new Jobs.JobStorage(database, jobTypes, _loggerFactory.CreateLogger<Jobs.JobStorage>(), retry),
             new Jobs.JobStepStorage(database, retry))
         {
-            StepPlans = new Jobs.JobStepPlanStorage(database, retry)
+            StepPlans = new Jobs.JobStepPlanStorage(database, retry),
+            StepEvidence = new Jobs.JobStepEvidenceStorage(database, retry)
         };
         return _storageByScopeAndNamespace.GetOrAdd(key, storage);
     }
