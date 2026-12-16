@@ -318,6 +318,27 @@ public class JobStorage(IMongoDatabase database, IJobTypes jobTypes) : IJobStora
         }
     }
 
+    /// <inheritdoc/>
+    public async Task<Catch<bool>> RecordCountedOutcome<TJobState>(JobId jobId, JobStepId stepId, TJobState state)
+        where TJobState : JobState
+    {
+        try
+        {
+            var members = BsonClassMap.LookupClassMap(state.GetType());
+            var counted = members.GetMemberMap(nameof(JobState.CompletedStepsCounted)).ElementName;
+            var progress = members.GetMemberMap(nameof(JobState.Progress)).ElementName;
+            var update = Builders<JobState>.Update.AddToSet(counted, stepId).Set(progress, state.Progress);
+            var updated = await _retry.Execute(
+                $"recording a counted outcome for job {jobId}",
+                () => Collection.UpdateOneAsync(GetIdFilter<JobState>(jobId), update)).ConfigureAwait(false);
+            return updated.MatchedCount == 1;
+        }
+        catch (Exception exception)
+        {
+            return exception;
+        }
+    }
+
     /// <summary>
     /// Gets the filter matching jobs in any of the given statuses, or every job when no status is given.
     /// </summary>
@@ -457,26 +478,5 @@ public class JobStorage(IMongoDatabase database, IJobTypes jobTypes) : IJobStora
             jobs.Add(BsonSerializer.Deserialize<TJobState>(document));
         }
         return jobs;
-    }
-
-    /// <inheritdoc/>
-    public async Task<Catch<bool>> RecordCountedOutcome<TJobState>(JobId jobId, JobStepId stepId, TJobState state)
-        where TJobState : JobState
-    {
-        try
-        {
-            var members = BsonClassMap.LookupClassMap(state.GetType());
-            var counted = members.GetMemberMap(nameof(JobState.CompletedStepsCounted)).ElementName;
-            var progress = members.GetMemberMap(nameof(JobState.Progress)).ElementName;
-            var update = Builders<JobState>.Update.AddToSet(counted, stepId).Set(progress, state.Progress);
-            var updated = await _retry.Execute(
-                $"recording a counted outcome for job {jobId}",
-                () => Collection.UpdateOneAsync(GetIdFilter<JobState>(jobId), update)).ConfigureAwait(false);
-            return updated.MatchedCount == 1;
-        }
-        catch (Exception exception)
-        {
-            return exception;
-        }
     }
 }

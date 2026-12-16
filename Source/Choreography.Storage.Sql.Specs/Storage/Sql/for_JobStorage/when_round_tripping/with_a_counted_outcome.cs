@@ -29,6 +29,6 @@ public class with_a_counted_outcome : given.jobs_in_storage
         _result = (await _storage.Read<JobState>(_firstJob.Id)).AsT0;
     }
 
-    [Fact] void should_preserve_both_the_legacy_and_new_ids() => _result.CompletedStepsCounted.ShouldEqual([_legacy, _counted]);
+    [Fact] void should_preserve_both_the_legacy_and_new_ids() => _result.CompletedStepsCounted.ToArray().ShouldEqual(new[] { _legacy, _counted });
     [Fact] void should_preserve_progress() => _result.Progress.SuccessfulSteps.ShouldEqual(2);
 }
