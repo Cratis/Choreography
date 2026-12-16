@@ -48,7 +48,7 @@ public sealed record JobQuery
 
     /// <summary>
     /// Gets whether <see cref="IJobStorage.GetJobSummaries"/> returns the newest rows first.
-    /// Cursor bounds apply in either order.
+    /// Reverses the sort order, not the bounds: <see cref="After"/> remains exclusive and <see cref="Through"/> remains inclusive.
     /// </summary>
     public bool NewestFirst { get; init; }
 }

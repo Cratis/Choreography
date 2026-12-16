@@ -23,7 +23,7 @@ public class with_a_window_failure_on_the_injected_clock : given.the_manager
 
     void Establish()
     {
-        var created = _clock.Now.AddDays(-2);
+        var created = DateTimeOffset.UtcNow.AddDays(-2);
         _job = new()
         {
             Id = JobId.New(),
@@ -54,6 +54,7 @@ public class with_a_window_failure_on_the_injected_clock : given.the_manager
     {
         await _silo.TimerRegistry.FireAllAsync();
         _job.Status.ShouldEqual(JobStatus.Failed);
+        _job.StatusChanges[^1].Occurred.ShouldEqual(_clock.Now);
         _clock.Now = _clock.Now.AddMinutes(59);
         await _silo.TimerRegistry.FireAllAsync();
         _storedJobs.ShouldContain(_job);

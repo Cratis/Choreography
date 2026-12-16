@@ -305,7 +305,8 @@ public partial class JobsManager(
 
         logger.CleaningUpDeadJobs();
 
-        var now = _timeProvider.GetUtcNow();
+        // Job creation is stamped with wall-clock UTC.
+        var now = DateTimeOffset.UtcNow;
         var cleanupOptions = options.Value;
         var deadJobCutoff = now - cleanupOptions.DeadJobThreshold;
         var getPreparingJobs = await _jobStorage!.GetJobs(new JobQuery
@@ -706,7 +707,9 @@ public partial class JobsManager(
 
     async Task<bool> RemoveTerminalJob(JobSummary job, DateTimeOffset cutoff)
     {
-        var withinFailureRetention = job.WasFailedByUnresolvableJobWindow && job.LastStatusChangeOccurred >= cutoff;
+        // Window failures are stamped with the injected clock, not the creation clock used by the cutoff.
+        var withinFailureRetention = job.WasFailedByUnresolvableJobWindow &&
+            job.LastStatusChangeOccurred >= _timeProvider.GetUtcNow() - options.Value.TerminalJobRetention;
         if (withinFailureRetention && await GetFencedTerminalRemovalSupport() is not false)
         {
             return false;
