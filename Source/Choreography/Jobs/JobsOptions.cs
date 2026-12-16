@@ -101,6 +101,7 @@ public class JobsOptions
     /// A host that later knows the type can continue the job via <see cref="IJob.ResumeFailed"/>. Jobs in
     /// <see cref="JobStatus.PreparingSteps"/> and <see cref="JobStatus.StartingSteps"/> remain warn-only because they cannot continue after failure.
     /// The window is ignored if storage does not declare ordered summaries, conditional failure, and fenced terminal removal.
+    /// SQLite does not declare ordered summaries, so the window remains off while terminal retention still uses fenced removal.
     /// Enable it only after every silo supports both fenced removal and continuing failed jobs from checkpoints.
     /// Defaults to <see cref="TimeSpan.Zero"/>. Zero or less, including <see cref="Timeout.InfiniteTimeSpan"/>, disables this window.
     /// </remarks>

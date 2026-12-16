@@ -83,12 +83,13 @@ public abstract class execution_fencing : Specification
         (await Storage.Jobs.GetJob(job.Id)).AsT1.ShouldEqual(JobError.NotFound);
     }
 
-    protected async Task ReadTerminalMetadataWithinTheSweep()
+    protected async Task ReadTerminalMetadataWithinTheSweep(bool supportsOrderedSummaries = true)
     {
         var window = Storage.JobWindow;
         window.ShouldNotBeNull();
-        const JobWindowCapabilities Required = JobWindowCapabilities.OrderedSummaries | JobWindowCapabilities.ConditionalFail | JobWindowCapabilities.FencedRemoval | JobWindowCapabilities.ReasonCode;
+        const JobWindowCapabilities Required = JobWindowCapabilities.ConditionalFail | JobWindowCapabilities.FencedRemoval | JobWindowCapabilities.ReasonCode;
         (window.Capabilities & Required).ShouldEqual(Required);
+        window.Capabilities.HasFlag(JobWindowCapabilities.OrderedSummaries).ShouldEqual(supportsOrderedSummaries);
         var unknown = Job(Guid.Parse("00000000-0000-0000-0000-000000000001"), JobStatus.Failed, _oldExecution);
         unknown.Type = new("NoLongerRegistered");
         unknown.Request = new UnknownRequest("A request the provider must not deserialize");

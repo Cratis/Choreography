@@ -36,8 +36,11 @@ public class JobStorage(
     JsonSerializerOptions hostJsonSerializerOptions) : IJobStorage, IJobWindowStorage
 {
     static readonly JobStatus[] _terminalStatuses = [JobStatus.CompletedSuccessfully, JobStatus.CompletedWithFailures, JobStatus.Failed];
+    readonly Func<JobsDbContext> _contextFactory = contextFactory;
+    readonly IJobTypes _jobTypes = jobTypes;
     readonly JsonSerializerOptions _jsonSerializerOptions = WithJobStateConverter(hostJsonSerializerOptions, jobTypes);
     readonly ILogger<JobStorage> _logger = NullLogger<JobStorage>.Instance;
+    volatile JobWindowCapabilities _windowCapabilities;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="JobStorage"/> class with logging.
@@ -54,15 +57,32 @@ public class JobStorage(
         : this(contextFactory, jobTypes, hostJsonSerializerOptions) => _logger = logger;
 
     /// <inheritdoc/>
-    public JobWindowCapabilities Capabilities => JobWindowCapabilities.OrderedSummaries | JobWindowCapabilities.ConditionalFail |
-        JobWindowCapabilities.FencedRemoval | JobWindowCapabilities.ReasonCode;
+    /// <remarks>
+    /// SQLite does not advertise <see cref="JobWindowCapabilities.OrderedSummaries"/> because its legacy summary page
+    /// selects keys and rows separately. A replacement between reads can invalidate the cursor bounds. SQLite still
+    /// supports conditional writes, including history-fenced terminal removal.
+    /// </remarks>
+    public JobWindowCapabilities Capabilities
+    {
+        get
+        {
+            if (_windowCapabilities == JobWindowCapabilities.None)
+            {
+                const JobWindowCapabilities ConditionalWrites = JobWindowCapabilities.ConditionalFail |
+                    JobWindowCapabilities.FencedRemoval | JobWindowCapabilities.ReasonCode;
+                using var dbContext = _contextFactory();
+                _windowCapabilities = dbContext.Database.IsSqlite() ? ConditionalWrites : ConditionalWrites | JobWindowCapabilities.OrderedSummaries;
+            }
+            return _windowCapabilities;
+        }
+    }
 
     /// <inheritdoc/>
     public async Task<Catch<JobState, JobError>> GetJob(JobId jobId)
     {
         try
         {
-            await using var dbContext = contextFactory();
+            await using var dbContext = _contextFactory();
             var job = await dbContext.Jobs.FirstOrDefaultAsync(j => j.Id == jobId.Value);
             return job is not null ? job.ToJobState(_jsonSerializerOptions) : JobError.NotFound;
         }
@@ -77,7 +97,7 @@ public class JobStorage(
     {
         try
         {
-            await using var dbContext = contextFactory();
+            await using var dbContext = _contextFactory();
             var type = await dbContext.Jobs.AsNoTracking()
                 .Where(job => job.Id == jobId.Value)
                 .Select(job => job.Type)
@@ -95,7 +115,7 @@ public class JobStorage(
     {
         try
         {
-            await using var dbContext = contextFactory();
+            await using var dbContext = _contextFactory();
             var query = dbContext.Jobs.AsQueryable();
 
             if (statuses.Length > 0)
@@ -120,7 +140,7 @@ public class JobStorage(
     {
         try
         {
-            await using var dbContext = contextFactory();
+            await using var dbContext = _contextFactory();
             var predicate = FinalizedStopFilter.For(dbContext, out var table);
             if (predicate is null)
             {
@@ -152,7 +172,7 @@ public class JobStorage(
     {
         try
         {
-            await using var dbContext = contextFactory();
+            await using var dbContext = _contextFactory();
             var jobs = dbContext.Jobs.AsQueryable();
 
             if (query.Type is { } type)
@@ -225,7 +245,7 @@ public class JobStorage(
     {
         try
         {
-            await using var dbContext = contextFactory();
+            await using var dbContext = _contextFactory();
             var job = await dbContext.Jobs.FirstOrDefaultAsync(j => j.Id == jobId.Value);
             if (job is not null)
             {
@@ -264,7 +284,7 @@ public class JobStorage(
         {
             var state = (JobState)(object)reopened!;
             var json = JsonSerializer.Serialize(reopened, _jsonSerializerOptions);
-            await using var dbContext = contextFactory();
+            await using var dbContext = _contextFactory();
             var updated = await dbContext.Jobs
                 .Where(job => job.Id == jobId.Value && job.Status == expectedStatus && job.ExecutionId == expectedExecutionId)
                 .ExecuteUpdateAsync(update => update
@@ -291,7 +311,7 @@ public class JobStorage(
                 return error;
             }
 
-            await using var dbContext = contextFactory();
+            await using var dbContext = _contextFactory();
             var job = await dbContext.Jobs.FirstOrDefaultAsync(j => j.Id == jobId.Value);
 
             if (job is null)
@@ -328,7 +348,7 @@ public class JobStorage(
                 return error;
             }
 
-            await using var dbContext = contextFactory();
+            await using var dbContext = _contextFactory();
 
             var job = new Job
             {
@@ -365,12 +385,12 @@ public class JobStorage(
                 return error;
             }
 
-            if (jobTypes.GetFor(typeof(TJobType)).TryPickT1(out _, out var jobType))
+            if (_jobTypes.GetFor(typeof(TJobType)).TryPickT1(out _, out var jobType))
             {
                 return JobError.TypeIsNotAssociatedWithAJobType;
             }
 
-            await using var dbContext = contextFactory();
+            await using var dbContext = _contextFactory();
             var jobTypeValue = jobType.Value;
             var query = dbContext.Jobs.Where(j => j.Type == jobTypeValue);
 
@@ -484,7 +504,7 @@ public class JobStorage(
     {
         try
         {
-            await using var dbContext = contextFactory();
+            await using var dbContext = _contextFactory();
             var query = dbContext.Jobs.Where(job => job.Id == jobId.Value && _terminalStatuses.Contains(job.Status)).Where(executionFilter);
             if (createdBefore is { } cutoff)
             {
@@ -507,7 +527,7 @@ public class JobStorage(
     bool IsRegistered(Job job)
     {
         var jobType = new JobType(job.Type);
-        if (jobTypes.GetClrTypeFor(jobType).IsSuccess)
+        if (_jobTypes.GetClrTypeFor(jobType).IsSuccess)
         {
             return true;
         }
@@ -535,7 +555,7 @@ public class JobStorage(
     {
         try
         {
-            await using var dbContext = contextFactory();
+            await using var dbContext = _contextFactory();
             var sqlite = dbContext.Database.IsSqlite();
             var projection = ProjectJobHistory(dbContext);
             var jobs = sqlite ? dbContext.Jobs.AsNoTracking() : projection;
@@ -564,7 +584,7 @@ public class JobStorage(
     {
         try
         {
-            await using var dbContext = contextFactory();
+            await using var dbContext = _contextFactory();
             return await dbContext.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
             {
                 dbContext.ChangeTracker.Clear();

@@ -346,7 +346,7 @@ public partial class JobsManager(
 
     async Task<bool> CleanupTerminalSummaries(JobQuery query, DateTimeOffset cutoff, bool drainTerminalBacklog)
     {
-        var windowStore = GetWindowSupport();
+        var windowStore = GetWindowStorageWith(JobWindowCapabilities.OrderedSummaries);
         do
         {
             var result = windowStore is not null ? await windowStore.GetSummaries(query) : await _jobStorage!.GetJobSummaries(query);
@@ -747,9 +747,8 @@ public partial class JobsManager(
 
     async Task<Catch<bool>> RemoveObservedTerminal(JobSummary job, DateTimeOffset cutoff)
     {
-        // A job can resume and fail again without changing its execution ID. Fence the delete by the observed history as well.
-        var store = GetWindowSupport();
-        if (store is not null)
+        // Use the history fence even when the provider cannot enable the unresolvable job window.
+        if (GetWindowStorageWith(JobWindowCapabilities.FencedRemoval) is { } store)
         {
             return await store.TryRemoveTerminal(job.Id, job.ExecutionId, cutoff, job.StatusChanges);
         }
@@ -762,6 +761,12 @@ public partial class JobsManager(
         return removeJob.TryGetException(out var unsupported) && unsupported is NotSupportedException
             ? await _jobStorage!.RemoveTerminal(job.Id, job.ExecutionId, cutoff)
             : removeJob;
+    }
+
+    IJobWindowStorage? GetWindowStorageWith(JobWindowCapabilities capability)
+    {
+        var store = _jobsStorageForScope?.JobWindow;
+        return store?.Capabilities.HasFlag(capability) is true ? store : null;
     }
 
     async Task RemoveExecutionSteps(JobId jobId, Guid? executionId)

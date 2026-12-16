@@ -3,6 +3,7 @@
 
 using System.Text.Json;
 using Cratis.Choreography.Jobs;
+using Cratis.Choreography.Storage.Jobs;
 using Cratis.Choreography.Storage.Specs.Jobs.given;
 using Cratis.Choreography.Storage.Sql.Jobs;
 using Cratis.Json;
@@ -28,7 +29,9 @@ public class when_fencing_executions : execution_fencing
     [Fact] void should_leave_the_replacement_and_unstamped_steps() => LeaveTheReplacementAndUnstampedSteps();
     [Fact] void should_find_step_owners_for_orphan_cleanup() => FindStepOwnersForOrphanCleanup();
     [Fact] Task should_remove_only_the_observed_terminal_checkpoint() => RemoveOnlyTheObservedTerminalCheckpoint();
-    [Fact] Task should_page_over_terminal_metadata_for_unknown_types() => ReadTerminalMetadataWithinTheSweep();
+    [Fact] void should_advertise_fenced_removal_but_not_ordered_window_summaries() =>
+        Storage.JobWindow!.Capabilities.ShouldEqual(JobWindowCapabilities.ConditionalFail | JobWindowCapabilities.FencedRemoval | JobWindowCapabilities.ReasonCode);
+    [Fact] Task should_page_over_terminal_metadata_for_unknown_types() => ReadTerminalMetadataWithinTheSweep(supportsOrderedSummaries: false);
     [Fact] Task should_fence_window_failure_and_removal_across_resume() => FenceWindowFailureAndRemovalAcrossResume();
     [Fact] Task should_read_legacy_failure_without_reason_code() => ReadLegacyFailureWithoutReasonCode(RemoveReasonCodeField);
     [Fact] Task should_remove_only_unstamped_steps_for_the_job() => RemoveOnlyUnstampedStepsForTheJob();
