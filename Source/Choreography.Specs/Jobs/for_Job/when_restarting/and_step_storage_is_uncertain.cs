@@ -10,12 +10,16 @@ using JobStorageError = Cratis.Choreography.Storage.Jobs.JobError;
 
 namespace Cratis.Choreography.Jobs.for_Job.when_restarting;
 
+[PerFactSpecificationLifecycle]
 public class and_step_storage_is_uncertain : given.the_job
 {
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task should_refuse_to_restart(bool throws)
+    [Fact]
+    public Task should_refuse_to_restart_when_reading_steps_reports_an_error() => RefuseToRestart(false);
+
+    [Fact]
+    public Task should_refuse_to_restart_when_reading_steps_throws() => RefuseToRestart(true);
+
+    async Task RefuseToRestart(bool throws)
     {
         var executionId = Guid.NewGuid();
         _job.CurrentState.Status = JobStatus.Failed;
