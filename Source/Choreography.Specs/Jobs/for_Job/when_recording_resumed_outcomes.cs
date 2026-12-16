@@ -2,14 +2,17 @@
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
 using System.Collections.Immutable;
+using System.Reactive.Subjects;
 using System.Text.Json;
 using Cratis.Choreography.Jobs.for_Job.given;
 using Cratis.Choreography.Serialization;
 using Cratis.Choreography.Storage;
 using Cratis.Choreography.Storage.Jobs;
 using Cratis.Monads;
+using OneOf.Types;
 using Orleans.Core;
 using Orleans.TestKit;
+using Catch = Cratis.Monads.Catch;
 
 namespace Cratis.Choreography.Jobs.for_Job;
 
@@ -24,7 +27,7 @@ public class when_recording_resumed_outcomes(ITestOutputHelper output) : Specifi
         StatusChanges = [new() { Status = JobStatus.StartingSteps }, new() { Status = JobStatus.Stopped }, new() { Status = JobStatus.Running }],
         Progress = new() { TotalSteps = 2050, SuccessfulSteps = 1 }
     };
-    readonly IJobStorage _jobs = Substitute.For<IJobStorage>();
+    readonly CheckpointStorage _jobs = new();
     readonly SomeJobState _checkpoint = new();
     ResumedJob _job;
 
@@ -32,15 +35,12 @@ public class when_recording_resumed_outcomes(ITestOutputHelper output) : Specifi
     {
         _checkpoint.Status = _state.Status;
         _checkpoint.StatusChanges = _state.StatusChanges;
-        _jobs.RecordCountedOutcome(_jobId, Arg.Any<JobStepId>(), Arg.Any<SomeJobState>()).Returns(call =>
+        _jobs.Recorded = (stepId, progress) =>
         {
-            var stepId = call.Arg<JobStepId>();
-            var state = call.Arg<SomeJobState>();
             _checkpoint.CompletedStepsCounted.Add(stepId);
-            _checkpoint.Progress = state.Progress with { };
-            Measure(new { JobId = _jobId, StepId = stepId, state.Progress });
-            return Catch<bool>.Success(true);
-        });
+            _checkpoint.Progress = progress with { };
+            Measure(new { JobId = _jobId, StepId = stepId, Progress = progress });
+        };
         _job = await Activate(_state);
     }
 
@@ -89,6 +89,28 @@ public class when_recording_resumed_outcomes(ITestOutputHelper output) : Specifi
         _writeSizes.Max().ShouldBeLessThan(512);
         _state.CompletedStepsCounted.ShouldEqual(_checkpoint.CompletedStepsCounted);
         _checkpoint.Progress.SuccessfulSteps.ShouldEqual(2049);
+    }
+
+    public class CheckpointStorage : IJobStorage
+    {
+        public Action<JobStepId, JobProgress> Recorded { get; set; } = (_, _) => { };
+
+        public Task<Catch<bool>> RecordCountedOutcome<TJobState>(JobId jobId, JobStepId stepId, TJobState state)
+            where TJobState : JobState
+        {
+            Recorded(stepId, state.Progress);
+            return Task.FromResult(Catch<bool>.Success(true));
+        }
+
+        public Task<Catch<JobState, Storage.Jobs.JobError>> GetJob(JobId jobId) => throw new NotSupportedException();
+        public Task<Catch<IImmutableList<JobState>>> GetJobs(params JobStatus[] statuses) => throw new NotSupportedException();
+        public Task<Catch<IImmutableList<JobState>>> GetJobs(JobQuery query) => throw new NotSupportedException();
+        public Catch<ISubject<IEnumerable<JobState>>> ObserveJobs(params JobStatus[] statuses) => throw new NotSupportedException();
+        public Task<Catch> Remove(JobId jobId) => throw new NotSupportedException();
+        public Task<Catch<bool>> RemoveTerminal(JobId jobId) => throw new NotSupportedException();
+        public Task<Catch<TJobState, Storage.Jobs.JobError>> Read<TJobState>(JobId jobId) => throw new NotSupportedException();
+        public Task<Catch<None, Storage.Jobs.JobError>> Save<TJobState>(JobId jobId, TJobState state) => throw new NotSupportedException();
+        public Task<Catch<IImmutableList<TJobState>, Storage.Jobs.JobError>> GetJobs<TJobType, TJobState>(params JobStatus[] statuses) => throw new NotSupportedException();
     }
 
     public class ResumedJob : Job<SomeRequest, SomeJobState>, IGrainType
