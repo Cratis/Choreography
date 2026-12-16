@@ -60,6 +60,18 @@ public interface IJobs
     Task<RestartJobResult> Restart(JobKey key, JobId jobId);
 
     /// <summary>
+    /// Continues a known failed job from its prepared checkpoint through its grain.
+    /// </summary>
+    /// <param name="key">The job's storage scope and namespace.</param>
+    /// <param name="jobId">The job identity.</param>
+    /// <returns>The resume outcome. Storage and grain-call exceptions propagate.</returns>
+    /// <remarks>
+    /// Lost replies from <see cref="IJobStep.Start"/> or <see cref="IJobStep.Retry"/> are not reconciled beyond existing recovery.
+    /// Call this method only after every silo is running a version that supports it.
+    /// </remarks>
+    Task<ResumeFailedJobResult> ResumeFailed(JobKey key, JobId jobId);
+
+    /// <summary>
     /// Stops a known job and waits until its steps are drained, through its grain; see <see cref="IJobDrain.StopAndDrain"/>.
     /// </summary>
     /// <param name="key">The job's storage scope and namespace.</param>

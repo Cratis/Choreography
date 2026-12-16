@@ -320,6 +320,9 @@ public abstract partial class Job<TRequest, TJobState>
         _ = await HandleCompletionResult(await HandleCompletion());
     }
 
+    bool IsWatchdogRestartCandidate(JobStepState step, DateTimeOffset now, TimeSpan leaseTimeout) =>
+        (!IsRunningFromFailedCheckpoint || !OutcomeWasCounted(step.Id.JobStepId)) && LeaseExpired(step, now, leaseTimeout);
+
     async Task RestartStepsWhoseOwnerIsGone()
     {
         var leaseTimeout = JobsOptionsOrDefault.StepLeaseTimeout;
@@ -336,7 +339,7 @@ public abstract partial class Job<TRequest, TJobState>
         }
 
         var now = DateTimeOffset.UtcNow;
-        var expired = running.AsT0.Where(step => LeaseExpired(step, now, leaseTimeout)).ToList();
+        var expired = running.AsT0.Where(step => IsWatchdogRestartCandidate(step, now, leaseTimeout)).ToList();
         if (expired.Count == 0)
         {
             return;

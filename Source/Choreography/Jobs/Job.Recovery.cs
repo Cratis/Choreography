@@ -63,6 +63,13 @@ public abstract partial class Job<TRequest, TJobState>
         var resumable = !_hasLiveStepTracking && restartStoppedSteps
             ? await GetIdAndGrainReferenceForNonCompletedJobSteps()
             : await GetIdAndGrainReferenceJobSteps(JobStepStatus.Scheduled, JobStepStatus.Running, JobStepStatus.Unknown);
+        if (IsRunningFromFailedCheckpoint)
+        {
+            foreach (var stepId in resumable.Keys.Where(OutcomeWasCounted).ToList())
+            {
+                resumable.Remove(stepId);
+            }
+        }
         if (_hasLiveStepTracking)
         {
             // Storage and outcome delivery are not atomic: success deletes storage before its report,

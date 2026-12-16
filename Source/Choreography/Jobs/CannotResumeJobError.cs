@@ -32,4 +32,9 @@ public enum CannotResumeJobError
     /// Preparation or startup was interrupted without a durable step plan. Replanning is unsafe.
     /// </summary>
     MissingStepPlan = 4,
+
+    /// <summary>
+    /// The job was not failed; nothing was done.
+    /// </summary>
+    NotFailed = 5,
 }
