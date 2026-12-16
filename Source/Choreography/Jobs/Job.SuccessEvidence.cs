@@ -10,15 +10,15 @@ namespace Cratis.Choreography.Jobs;
 public abstract partial class Job<TRequest, TJobState>
 {
     /// <summary>
-    /// Gets whether the current execution carries durable step success evidence.
+    /// Gets whether the current execution requires durable step success evidence.
     /// </summary>
     /// <remarks>
     /// An execution is new, and fails closed, only when its plan was recorded for that execution. Every other execution -
     /// one begun before the plan was recorded, by an older release, or on storage that keeps no evidence - keeps
-    /// the legacy inference from the absence of step rows.
+    /// the legacy inference from the absence of step rows. Once enrolled, the execution stays enrolled even if the
+    /// evidence storage or the silos that write markers become unavailable.
     /// </remarks>
     bool HasSuccessEvidence =>
-        Storage.StepEvidence is not null &&
         State.ExecutionId is { } executionId &&
         State.SuccessEvidenceExecutionId == executionId &&
         State.PlannedSteps is not null;
@@ -54,55 +54,11 @@ public abstract partial class Job<TRequest, TJobState>
     }
 
     /// <summary>
-    /// Decides whether the execution may finalize as a success, and gives up the evidence when it can no longer be kept.
+    /// Decides whether the execution may finalize as a success.
     /// </summary>
     /// <returns>True when the success markers cover the recorded plan; false when finalization has to wait.</returns>
-    /// <remarks>
-    /// Waiting never hangs the execution: when a silo that cannot write markers has joined since the plan was recorded, the
-    /// execution gives up its evidence with a warning and the next watchdog tick finalizes it by the legacy inference.
-    /// </remarks>
-    async Task<bool> SuccessEvidenceCoversThePlan()
-    {
-        var evidence = await ReadSuccessEvidence();
-        if (evidence is not null && evidence.Sum(_ => _.Succeeded) >= State.PlannedSteps)
-        {
-            return true;
-        }
-
-        await GiveUpSuccessEvidenceWhenSupportWasLost();
-        return false;
-    }
-
-    async Task GiveUpSuccessEvidenceWhenSupportWasLost()
-    {
-        if (await SuccessEvidenceIsStillSupported())
-        {
-            return;
-        }
-
-        _logger.GivingUpSuccessEvidenceBecauseSupportWasLost();
-        State.SuccessEvidenceExecutionId = null;
-        State.PlannedSteps = null;
-        await WriteState();
-    }
-
-    async Task<bool> SuccessEvidenceIsStillSupported()
-    {
-        try
-        {
-            var plan = await LoadStepPlan();
-            if (plan is null)
-            {
-                return JobStepSuccessEvidenceIsSupportedByEverySilo([]);
-            }
-
-            return JobStepSuccessEvidenceIsSupportedByEverySilo([.. plan.Select(step => (Type)step.Type).Distinct()]);
-        }
-        catch
-        {
-            return false;
-        }
-    }
+    async Task<bool> SuccessEvidenceCoversThePlan() =>
+        await ReadSuccessEvidence() is { } evidence && evidence.Sum(_ => _.Succeeded) >= State.PlannedSteps;
 
     /// <summary>
     /// Reads the success evidence of the current execution.
@@ -110,9 +66,14 @@ public abstract partial class Job<TRequest, TJobState>
     /// <returns>The counts per stage, or null when the read is uncertain.</returns>
     async Task<IReadOnlyList<JobStepEvidenceCount>?> ReadSuccessEvidence()
     {
+        if (Storage.StepEvidence is not { } store)
+        {
+            return null;
+        }
+
         try
         {
-            var read = await Storage.StepEvidence!.Count(JobId, State.ExecutionId!.Value);
+            var read = await store.Count(JobId, State.ExecutionId!.Value);
             if (read.TryGetException(out var exception))
             {
                 _logger.FailedReadingSuccessEvidence(exception);

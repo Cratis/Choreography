@@ -290,9 +290,6 @@ public static partial class JobLogMessages
     [LoggerMessage(LogLevel.Warning, "Deferring finalization of the job: {Planned} steps are planned, {Succeeded} have success evidence and {Unsuccessful} failed or never started")]
     internal static partial void DeferringFinalizationWithoutSuccessEvidence(this ILogger<IJob> logger, int planned, int succeeded, int unsuccessful);
 
-    [LoggerMessage(LogLevel.Warning, "A silo that does not write step success markers can host the job or its steps again; the execution gives up its success evidence and finalizes by inference")]
-    internal static partial void GivingUpSuccessEvidenceBecauseSupportWasLost(this ILogger<IJob> logger);
-
     [LoggerMessage(LogLevel.Warning, "The execution has no success evidence (it began before it was recorded); inferring success from the absence of step rows")]
     internal static partial void FinalizingFromAbsenceOfStepRows(this ILogger<IJob> logger);
 

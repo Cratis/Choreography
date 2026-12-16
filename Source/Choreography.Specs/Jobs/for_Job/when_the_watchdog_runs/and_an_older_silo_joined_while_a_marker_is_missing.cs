@@ -18,6 +18,6 @@ public class and_an_older_silo_joined_while_a_marker_is_missing : given.a_runnin
         await _job.RunWatchdog();
     }
 
-    [Fact] void should_give_up_the_evidence() => _job.CurrentState.SuccessEvidenceExecutionId.ShouldBeNull();
-    [Fact] void should_not_leave_the_job_running_forever() => _job.CurrentState.Status.ShouldEqual(JobStatus.CompletedSuccessfully);
+    [Fact] void should_not_count_the_missing_step_as_successful() => _job.CurrentState.Progress.SuccessfulSteps.ShouldEqual(1);
+    [Fact] void should_defer_finalization() => _job.CurrentState.Status.ShouldEqual(JobStatus.Running);
 }

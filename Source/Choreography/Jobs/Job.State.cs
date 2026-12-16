@@ -22,20 +22,11 @@ public abstract partial class Job<TRequest, TJobState>
         try
         {
             await WriteStateAsync();
-            _stateMayBeUnsaved = false;
             if (CanRemoveStoredStepPlan)
             {
                 await RemoveStoredStepPlan();
             }
-            if (State.Status is not (JobStatus.Stopped or JobStatus.Removing))
-            {
-                ClearStepNotificationRetries();
-            }
-            if (State.Status is JobStatus.Running)
-            {
-                // Only a durable reopening may cancel recovery of the previous completion.
-                ResetCompletionFinalization();
-            }
+            OnStateWritten();
             return Catch.Success();
         }
         catch (Exception e)
@@ -43,6 +34,20 @@ public abstract partial class Job<TRequest, TJobState>
             _stateMayBeUnsaved = true;
             _logger.FailedWritingState(e);
             return e;
+        }
+    }
+
+    void OnStateWritten()
+    {
+        _stateMayBeUnsaved = false;
+        if (State.Status is not (JobStatus.Stopped or JobStatus.Removing))
+        {
+            ClearStepNotificationRetries();
+        }
+        if (State.Status is JobStatus.Running)
+        {
+            // Only a durable reopening may cancel recovery of the previous completion.
+            ResetCompletionFinalization();
         }
     }
 
@@ -108,7 +113,7 @@ public abstract partial class Job<TRequest, TJobState>
         var stopFinalized = State.StopFinalized;
         var executionId = State.ExecutionId;
         change();
-        var written = reopensTerminal is { } terminal ? await ReopenTerminalThenWrite(executionId, terminal) : await WriteState();
+        var written = reopensTerminal is { } terminal ? await ReopenTerminal(executionId, terminal) : await WriteState();
         if (written.TryGetException(out _))
         {
             while (State.StatusChanges.Count > statusChanges)
@@ -123,7 +128,7 @@ public abstract partial class Job<TRequest, TJobState>
     }
 
     /// <summary>
-    /// Reopens a terminal job with one conditional write, and only then writes the state as usual.
+    /// Reopens a terminal job with one conditional write when the store supports it.
     /// </summary>
     /// <param name="executionId">The execution the terminal job has to be of.</param>
     /// <param name="terminal">The terminal status the job has to be in.</param>
@@ -132,14 +137,20 @@ public abstract partial class Job<TRequest, TJobState>
     /// Retention removes a terminal job conditionally, so it and this reopening cannot both win: a reopening that loses
     /// writes nothing, and a removal that loses keeps the job. A storage that cannot reopen conditionally writes as before.
     /// </remarks>
-    async Task<Catch> ReopenTerminalThenWrite(Guid? executionId, JobStatus terminal)
+    async Task<Catch> ReopenTerminal(Guid? executionId, JobStatus terminal)
     {
         try
         {
             var reopened = await Storage.Jobs.TryReopen(JobId, executionId, terminal, State);
-            if (reopened.TryGetResult(out var updated) && !updated)
+            if (reopened.TryGetResult(out var updated))
             {
-                return new InvalidOperationException("The terminal job was removed or replaced before it could be reopened");
+                if (!updated)
+                {
+                    return new InvalidOperationException("The terminal job was removed or replaced before it could be reopened");
+                }
+
+                OnStateWritten();
+                return Catch.Success();
             }
             if (reopened.TryGetException(out var failure) && failure is not NotSupportedException)
             {

@@ -3,6 +3,7 @@
 
 using Cratis.Monads;
 using Moq;
+using Catch = Cratis.Monads.Catch;
 
 namespace Cratis.Choreography.Jobs.for_Job.when_retrying_failed_steps.given;
 
@@ -22,5 +23,12 @@ public class a_job_with_completion_recovery : for_Job.given.a_job_ready_to_compl
         _job.RetryFailedStepsAllowed = true;
         _job.CurrentState.Progress.SuccessfulSteps = 0;
         _job.CurrentState.Progress.FailedSteps = 1;
+        _jobStorage.TryReopen(_jobId, Arg.Any<Guid?>(), JobStatus.CompletedWithFailures, Arg.Any<for_Job.given.SomeJobState>())
+            .Returns(call =>
+            {
+                _storedStatus = call.ArgAt<for_Job.given.SomeJobState>(3).Status;
+                _writtenStatuses.Add(_storedStatus);
+                return Task.FromResult(Catch.Success(true));
+            });
     }
 }

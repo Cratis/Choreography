@@ -15,7 +15,8 @@ public class and_the_running_write_fails_after_durable_completion : given.a_job_
         _job.ShouldBeRemovedAfterCompletedWithFailures = true;
         _failClears = true;
         await _job.Resume();
-        _failWrites = true;
+        _jobStorage.TryReopen(_jobId, Arg.Any<Guid?>(), JobStatus.CompletedWithFailures, Arg.Any<for_Job.given.SomeJobState>())
+            .Returns(Task.FromResult<Cratis.Monads.Catch<bool>>(new InvalidOperationException("The conditional write failed")));
     }
 
     async Task Because()
@@ -23,7 +24,6 @@ public class and_the_running_write_fails_after_durable_completion : given.a_job_
         _result = await _job.RetryFailed();
         _statusAfterRefusal = _job.CurrentState.Status;
         _failedStepsAfterRefusal = _job.CurrentState.Progress.FailedSteps;
-        _failWrites = false;
         await _silo.TimerRegistry.FireAllAsync();
     }
 
@@ -32,7 +32,6 @@ public class and_the_running_write_fails_after_durable_completion : given.a_job_
     [Fact] void should_restore_the_failed_step_count() => _failedStepsAfterRefusal.ShouldEqual(1);
     [Fact] void should_leave_the_durable_record_terminal() => _storedStatus.ShouldEqual(JobStatus.CompletedWithFailures);
     [Fact] void should_not_persist_a_running_record() => _writtenStatuses.ShouldContainOnly(JobStatus.CompletedWithFailures);
-    [Fact] void should_attempt_the_running_write_once() => _writeAttempts.ShouldEqual(2);
     [Fact] void should_preserve_the_pending_clear_retry() => _clearAttempts.ShouldEqual(2);
     [Fact] void should_not_repeat_the_completion_hook() => _job.AllStepsCompletedCount.ShouldEqual(1);
     [Fact] void should_not_run_the_failed_step() => _failed.Verify(step => step.Retry(It.IsAny<GrainId>(), It.IsAny<int>()), Times.Never);

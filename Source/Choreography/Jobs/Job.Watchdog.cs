@@ -284,7 +284,6 @@ public abstract partial class Job<TRequest, TJobState>
                 State.PlannedSteps!.Value,
                 State.Progress.SuccessfulSteps,
                 State.Progress.FailedSteps + State.Progress.UnreachableSteps);
-            await GiveUpSuccessEvidenceWhenSupportWasLost();
             return;
         }
 
@@ -300,8 +299,8 @@ public abstract partial class Job<TRequest, TJobState>
         ClearTrackedSteps();
         _started.Clear();
         _inFlight.Clear();
-        DisposeWatchdog();
 
+        // Completion can still defer after reconciliation. The terminal status change stops the watchdog.
         _ = await HandleCompletionResult(await HandleCompletion());
     }
 
