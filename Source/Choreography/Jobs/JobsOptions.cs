@@ -81,17 +81,29 @@ public class JobsOptions
     /// Gets the minimum time since the last stored status change (or creation) before cleanup can fail a job of an unregistered type.
     /// </summary>
     /// <remarks>
-    /// Cleanup moves only <see cref="JobStatus.PreparingJob"/> jobs to <see cref="JobStatus.Failed"/> rather than deleting them.
-    /// A host that knows the type but joins after the window may find such a job already failed; it can be restarted.
-    /// Jobs in <see cref="JobStatus.PreparingSteps"/>, <see cref="JobStatus.Running"/>, or <see cref="JobStatus.StartingSteps"/>
-    /// may have persisted steps and stay resumable until a host that knows their type joins. Warnings cover only the first few
-    /// pages of those jobs per scan. A fail-safe terminal state and checkpoint-preserving restart remain follow-up work.
+    /// This timeout applies only to <see cref="JobStatus.PreparingJob"/> jobs. Cleanup moves them to <see cref="JobStatus.Failed"/>
+    /// rather than deleting them, so a host that later knows the type can restart them.
+    /// Warnings cover only the first few pages of jobs in <see cref="JobStatus.PreparingSteps"/>, <see cref="JobStatus.Running"/>,
+    /// or <see cref="JobStatus.StartingSteps"/> per scan. See <see cref="UnresolvableJobWindow"/> for opting in to failing running jobs.
     /// Rechecking the active roster and manifest immediately before the write narrows, but cannot close, the race with a joining host.
     /// Cleanup runs on a timer while the jobs manager is active. After idle collection, the next scan needs reactivation
     /// (for example, by rehydration or a job call) and a timer tick.
-    /// Defaults to 1 hour. Zero or less, including <see cref="Timeout.InfiniteTimeSpan"/>, disables these scans.
+    /// Defaults to 1 hour. Zero or less, including <see cref="Timeout.InfiniteTimeSpan"/>, disables this timeout and the warnings.
     /// </remarks>
     public TimeSpan UnresolvableJobTimeout { get; init; } = TimeSpan.FromHours(1);
+
+    /// <summary>
+    /// Gets the minimum time since the last stored status change (or creation) before cleanup can fail a running job of an unregistered type.
+    /// </summary>
+    /// <remarks>
+    /// This window applies only to <see cref="JobStatus.Running"/> jobs in the bounded warning scan, and failure requires
+    /// confirmation that no active silo advertises the type. A host that later knows the type can continue the job from its checkpoint
+    /// via <see cref="IJob.ResumeFailed"/>. <see cref="JobStatus.PreparingSteps"/> and <see cref="JobStatus.StartingSteps"/> remain
+    /// warn-only because <see cref="IJob.ResumeFailed"/> cannot continue jobs failed at those stages.
+    /// Enable this only once every silo runs a version that supports continuing failed jobs from their checkpoints.
+    /// Defaults to <see cref="TimeSpan.Zero"/>. Zero or less, including <see cref="Timeout.InfiniteTimeSpan"/>, disables this window.
+    /// </remarks>
+    public TimeSpan UnresolvableJobWindow { get; init; } = TimeSpan.Zero;
 
     /// <summary>
     /// Gets how long immutable terminal jobs are retained before cleanup.

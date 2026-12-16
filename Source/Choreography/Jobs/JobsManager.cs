@@ -38,6 +38,7 @@ public class JobsManager(
     const int MaxUnresolvableFailurePages = 50;
     const int MaxUnresolvableWarningPages = 4;
     static readonly JobStatus[] _failUnresolvableStatuses = [JobStatus.PreparingJob];
+    static readonly JobStatus[] _failUnresolvableRunningStatuses = [JobStatus.Running];
     static readonly JobStatus[] _warnUnresolvableStatuses = [JobStatus.PreparingSteps, JobStatus.Running, JobStatus.StartingSteps];
     static readonly JobStatus[] _interruptedStatuses = [JobStatus.Running, JobStatus.PreparingJob, JobStatus.PreparingSteps, JobStatus.StartingSteps];
     static readonly JobStatus[] _stoppingStatuses = [JobStatus.Stopped, JobStatus.Removing];
@@ -376,29 +377,38 @@ public class JobsManager(
     async Task CleanupUnresolvableJobs(JobsOptions cleanupOptions)
     {
         var timeout = cleanupOptions.UnresolvableJobTimeout;
-        if (timeout <= TimeSpan.Zero || _jobTypeCoverage is not { } coverage)
+        var window = cleanupOptions.UnresolvableJobWindow;
+        var preparingJobCleanupEnabled = timeout > TimeSpan.Zero;
+        if (!preparingJobCleanupEnabled && window <= TimeSpan.Zero)
+        {
+            return;
+        }
+        if (_jobTypeCoverage is not { } coverage)
         {
             return;
         }
 
         using var scope = logger.BeginJobsManagerScope(_key);
         var pageSize = Math.Max(1, cleanupOptions.MaxTerminalJobsPerCleanup);
-        var limitReached = await ScanUnresolvableJobs(
-            _failUnresolvableStatuses,
-            pageSize,
-            MaxUnresolvableFailurePages,
-            summary => InspectUnresolvablePreparingJob(summary, timeout, coverage));
-        if (limitReached)
+        if (preparingJobCleanupEnabled)
         {
-            logger.UnresolvableJobFailureScanLimitReached(MaxUnresolvableFailurePages);
+            var limitReached = await ScanUnresolvableJobs(
+                _failUnresolvableStatuses,
+                pageSize,
+                MaxUnresolvableFailurePages,
+                summary => InspectUnresolvablePreparingJob(summary, timeout, coverage));
+            if (limitReached)
+            {
+                logger.UnresolvableJobFailureScanLimitReached(MaxUnresolvableFailurePages);
+            }
         }
 
-        HashSet<JobId> warned = [];
+        HashSet<JobId>? warned = preparingJobCleanupEnabled ? [] : null;
         await ScanUnresolvableJobs(
-            _warnUnresolvableStatuses,
+            warned is not null ? _warnUnresolvableStatuses : _failUnresolvableRunningStatuses,
             pageSize,
             MaxUnresolvableWarningPages,
-            summary => WarnAboutUnresolvableResumableJob(summary, coverage, warned));
+            summary => InspectUnresolvableResumableJob(summary, window, coverage, warned));
     }
 
     async Task<bool> ScanUnresolvableJobs(JobStatus[] statuses, int pageSize, int pageLimit, Func<JobSummary, Task> inspect)
@@ -433,38 +443,56 @@ public class JobsManager(
 
     async Task InspectUnresolvablePreparingJob(JobSummary summary, TimeSpan timeout, IJobTypeCoverage coverage)
     {
-        // PreparingSteps can already have persisted steps, which prevents restarting a failed job.
         if (summary.Status != JobStatus.PreparingJob)
         {
             return;
         }
 
-        var age = _timeProvider.GetUtcNow() - (summary.LastStatusChangeOccurred ?? summary.Created);
+        var age = GetJobAge(summary);
         if (age >= timeout && !jobTypes.GetClrTypeFor(summary.Type).IsSuccess)
         {
-            await TryFailUnresolvableJob(summary, age, coverage);
+            await TryFailUnresolvableJob(summary, age, coverage, _failUnresolvableStatuses);
         }
     }
 
-    async Task WarnAboutUnresolvableResumableJob(JobSummary summary, IJobTypeCoverage coverage, HashSet<JobId> warned)
+    async Task InspectUnresolvableResumableJob(JobSummary summary, TimeSpan window, IJobTypeCoverage coverage, HashSet<JobId>? warned)
     {
-        if (warned.Contains(summary.Id) || jobTypes.GetClrTypeFor(summary.Type).IsSuccess)
+        if (warned?.Contains(summary.Id) is true || jobTypes.GetClrTypeFor(summary.Type).IsSuccess)
         {
             return;
         }
 
-        if (await coverage.IsAdvertised(summary.Type) is not true)
+        if (await TryFailUnresolvableRunningJob(summary, window, coverage))
+        {
+            return;
+        }
+
+        if (warned is not null && await coverage.IsAdvertised(summary.Type) is not true)
         {
             warned.Add(summary.Id);
             logger.WaitingForHostThatKnowsJobType(summary.Id, summary.Type, summary.Status);
         }
     }
 
-    async Task TryFailUnresolvableJob(JobSummary summary, TimeSpan age, IJobTypeCoverage coverage)
+    async Task<bool> TryFailUnresolvableRunningJob(JobSummary summary, TimeSpan window, IJobTypeCoverage coverage)
+    {
+        // ResumeFailed cannot continue a job that failed before dispatch initialization completed.
+        if (summary.Status is not JobStatus.Running || window <= TimeSpan.Zero)
+        {
+            return false;
+        }
+
+        var age = GetJobAge(summary);
+        return age >= window && await TryFailUnresolvableJob(summary, age, coverage, _failUnresolvableRunningStatuses);
+    }
+
+    TimeSpan GetJobAge(JobSummary summary) => _timeProvider.GetUtcNow() - (summary.LastStatusChangeOccurred ?? summary.Created);
+
+    async Task<bool> TryFailUnresolvableJob(JobSummary summary, TimeSpan age, IJobTypeCoverage coverage, JobStatus[] expectedStatuses)
     {
         if (await coverage.IsAdvertised(summary.Type) is not false)
         {
-            return;
+            return false;
         }
 
         var change = new JobStatusChanged
@@ -477,18 +505,21 @@ public class JobsManager(
         // Recheck just before the conditional write. Orleans membership and storage cannot share a transaction.
         if (await coverage.IsAdvertised(summary.Type) is not false)
         {
-            return;
+            return false;
         }
 
-        var failed = await _jobStorage!.TryFailJob(summary.Id, summary.ExecutionId, _failUnresolvableStatuses, summary.StatusChanges, change);
+        var failed = await _jobStorage!.TryFailJob(summary.Id, summary.ExecutionId, expectedStatuses, summary.StatusChanges, change);
         if (failed.TryGetException(out var exception))
         {
             logger.UnknownError(exception, summary.Id);
         }
-        if (failed.TryGetResult(out var applied) && applied)
+        if (!failed.TryGetResult(out var applied) || !applied)
         {
-            logger.FailingUnresolvableJob(summary.Id, summary.Type, age);
+            return false;
         }
+
+        logger.FailingUnresolvableJob(summary.Id, summary.Type, age);
+        return true;
     }
 
     void SubscribeToDeactivation()
