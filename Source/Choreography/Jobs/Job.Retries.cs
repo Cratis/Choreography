@@ -44,7 +44,7 @@ public abstract partial class Job<TRequest, TJobState>
                 return Result.Failed<int, RetryFailedStepsError>(RetryFailedStepsError.CouldNotPersist);
             }
 
-            var getFailed = await Storage.JobSteps.GetForJob(JobId, JobStepStatus.CompletedWithFailure);
+            var getFailed = await Storage.JobSteps.GetForJob(JobId, JobStepStatus.CompletedWithFailure, JobStepStatus.Failed);
             getFailed.RethrowError();
             var failed = getFailed.AsT0;
             if (failed.Count == 0)
@@ -79,8 +79,16 @@ public abstract partial class Job<TRequest, TJobState>
             _countsFromStorage = false;
 
             var window = SelectWindow(failed.ToDictionary(step => step.Id.JobStepId, step => _jobStepGrains[step.Id.JobStepId]));
-            _ = await StartAndSubscribeToJobSteps(this.GetGrainId(), window);
-            return Result.Success<int, RetryFailedStepsError>(failed.Count);
+            var started = await StartAndSubscribeToJobSteps(this.GetGrainId(), window);
+            if (started.IsSuccess)
+            {
+                return Result.Success<int, RetryFailedStepsError>(failed.Count);
+            }
+
+            // Steps that could not start again were recorded and counted as failed once more, so the job can complete with
+            // failures again and stay retryable. Reporting success here would tell the caller the work is being redone.
+            _ = await HandleCompletionResult(await HandleCompletion());
+            return Result.Failed<int, RetryFailedStepsError>(RetryFailedStepsError.CouldNotStart);
         }
         catch (Exception ex)
         {
