@@ -25,6 +25,7 @@ public class when_fencing_executions : execution_fencing
     [Fact] void should_leave_the_replacement_and_unstamped_steps() => LeaveTheReplacementAndUnstampedSteps();
     [Fact] void should_find_step_owners_for_orphan_cleanup() => FindStepOwnersForOrphanCleanup();
     [Fact] Task should_remove_only_the_observed_terminal_checkpoint() => RemoveOnlyTheObservedTerminalCheckpoint();
+    [Fact] Task should_page_over_terminal_metadata_for_unknown_types() => ReadTerminalMetadataWithinTheSweep();
     [Fact] Task should_remove_only_unstamped_steps_for_the_job() => RemoveOnlyUnstampedStepsForTheJob();
 
     async Task Destroy()

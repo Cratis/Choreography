@@ -83,6 +83,38 @@ public abstract class execution_fencing : Specification
         (await Storage.Jobs.GetJob(job.Id)).AsT1.ShouldEqual(JobError.NotFound);
     }
 
+    protected async Task ReadTerminalMetadataWithinTheSweep()
+    {
+        var unknown = Job(Guid.Parse("00000000-0000-0000-0000-000000000001"), JobStatus.Failed, _oldExecution);
+        unknown.Type = new("NoLongerRegistered");
+        unknown.Request = new UnknownRequest("A request the provider must not deserialize");
+        unknown.StatusChanges =
+        [
+            new() { Status = JobStatus.Running, Occurred = _created.AddHours(1) },
+            new()
+            {
+                Status = JobStatus.Failed,
+                Occurred = _created.AddHours(2),
+                ExceptionMessages = [JobSummary.UnresolvableJobFailureMessage(unknown.Type)]
+            }
+        ];
+        var end = Job(Guid.Parse("00000000-0000-0000-0000-000000000002"), JobStatus.Failed, _oldExecution);
+        (await Storage.Jobs.Save(unknown.Id, unknown)).IsSuccess.ShouldBeTrue();
+        (await Storage.Jobs.Save(end.Id, end)).IsSuccess.ShouldBeTrue();
+
+        var query = new JobQuery { Statuses = [JobStatus.Failed], CreatedBefore = _created.AddDays(1), Take = 1 };
+
+        // Other contract cases use the same fixture. Filter this sweep to its intended key range.
+        var start = (_created, (JobId)Guid.Empty);
+        var newest = (await Storage.Jobs.GetJobSummaries(query with { After = start, Through = (_created, end.Id), NewestFirst = true })).AsT0.Single();
+        newest.Id.ShouldEqual(end.Id);
+        var first = (await Storage.Jobs.GetJobSummaries(query with { After = start, Through = (newest.Created, newest.Id) })).AsT0.Single();
+        (first.Id, first.LastStatusChangeOccurred, first.WasFailedByUnresolvableJobWindow).ShouldEqual((unknown.Id, (DateTimeOffset?)_created.AddHours(2), true));
+        var second = (await Storage.Jobs.GetJobSummaries(query with { After = (first.Created, first.Id), Through = (newest.Created, newest.Id) })).AsT0.Single();
+        second.Id.ShouldEqual(end.Id);
+        (await Storage.Jobs.GetJobSummaries(query with { After = (second.Created, second.Id), Through = (newest.Created, newest.Id) })).AsT0.ShouldBeEmpty();
+    }
+
     protected async Task RemoveOnlyUnstampedStepsForTheJob()
     {
         // Exercise both the active and failed stores, with steps both with and without a stamp in each.
@@ -141,4 +173,6 @@ public abstract class execution_fencing : Specification
         var step = new JobStepState { Id = new(jobId, stepId), ExecutionStamp = stamp, Status = status };
         (await Storage.JobSteps.Save(jobId, stepId, step)).IsSuccess.ShouldBeTrue();
     }
+
+    sealed record UnknownRequest(string Message) : IJobRequest;
 }

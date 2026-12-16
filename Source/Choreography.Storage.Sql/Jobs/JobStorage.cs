@@ -532,8 +532,8 @@ public class JobStorage(
             }
 
             var rows = sqlite
-                ? await GetJobHistoryPageOnSqlite(jobs, projection, query)
-                : await GetJobHistoryPage(jobs, query);
+                ? await JobSummaryPaging.GetPageOnSqlite(jobs, projection, query)
+                : await JobSummaryPaging.GetPage(jobs, query);
             return rows.Select(ToSummary).ToImmutableList();
         }
         catch (Exception ex)
@@ -613,58 +613,21 @@ public class JobStorage(
         return dbContext.Jobs.FromSqlRaw(sql).AsNoTracking();
     }
 
-    static Task<List<Job>> GetJobHistoryPage(IQueryable<Job> jobs, JobQuery query)
-    {
-        if (query.CreatedBefore is { } cutoff)
-        {
-            jobs = jobs.Where(job => job.Created < cutoff);
-        }
-
-        if (query.After is { } after)
-        {
-            jobs = jobs.Where(job => job.Created > after.Created || (job.Created == after.Created && job.Id.CompareTo(after.Id.Value) > 0));
-        }
-
-        jobs = jobs.OrderBy(job => job.Created).ThenBy(job => job.Id);
-        if (query.Take > 0)
-        {
-            jobs = jobs.Take(query.Take);
-        }
-
-        return jobs.ToListAsync();
-    }
-
-    static async Task<List<Job>> GetJobHistoryPageOnSqlite(IQueryable<Job> jobs, IQueryable<Job> projection, JobQuery query)
-    {
-        // Match GetPageOnSqlite: SQLite stores the original offset as text, so page by instant in memory.
-        var keys = await jobs.Select(job => new { job.Id, job.Created }).ToListAsync();
-        var matching = keys.Where(key => query.CreatedBefore is null || key.Created < query.CreatedBefore);
-        if (query.After is { } after)
-        {
-            matching = matching.Where(key => key.Created > after.Created || (key.Created == after.Created && key.Id.CompareTo(after.Id.Value) > 0));
-        }
-
-        var ids = matching.OrderBy(key => key.Created).ThenBy(key => key.Id)
-            .Take(query.Take > 0 ? query.Take : int.MaxValue).Select(key => key.Id).ToArray();
-        if (ids.Length == 0)
-        {
-            return [];
-        }
-        var rows = await projection.Where(job => ids.Contains(job.Id)).ToListAsync();
-        var byId = rows.ToDictionary(row => row.Id);
-        return ids.Where(byId.ContainsKey).Select(id => byId[id]).ToList();
-    }
-
     JobSummary ToSummary(Job job)
     {
         using var history = JsonDocument.Parse(job.StateJson);
         var changes = history.RootElement;
         var count = changes.ValueKind == JsonValueKind.Array ? changes.GetArrayLength() : 0;
-        var last = count > 0 ? changes[count - 1].Deserialize<JobStatusChanged>(_jsonSerializerOptions)?.Occurred : null;
-        return new(job.Id, new JobType(job.Type), job.Status, job.Created, count, last, job.ExecutionId)
+        var latest = count > 0 ? changes[count - 1].Deserialize<JobStatusChanged>(_jsonSerializerOptions) : null;
+        var previous = job.Status is JobStatus.Failed && count > 1
+            ? changes[count - 2].Deserialize<JobStatusChanged>(_jsonSerializerOptions)?.Status ?? JobStatus.None
+            : JobStatus.None;
+        var type = new JobType(job.Type);
+        return new(job.Id, type, job.Status, job.Created, count, latest?.Occurred, job.ExecutionId)
         {
             HasRunningCheckpoint = job.Status is JobStatus.Running && count > 0 && JobSummary.HasRunningCheckpointIn(
-                changes.EnumerateArray().Select(change => change.Deserialize<JobStatusChanged>(_jsonSerializerOptions)?.Status ?? JobStatus.None))
+                changes.EnumerateArray().Select(change => change.Deserialize<JobStatusChanged>(_jsonSerializerOptions)?.Status ?? JobStatus.None)),
+            WasFailedByUnresolvableJobWindow = JobSummary.IsUnresolvableRunningFailure(type, previous, latest)
         };
     }
 }

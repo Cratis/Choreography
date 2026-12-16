@@ -24,5 +24,5 @@ public class when_unresolvable_job_cleanup_is_disabled : given.the_manager
     Task Because() => _silo.TimerRegistry.FireAllAsync();
 
     [Fact]
-    async Task should_not_consider_failing_the_job() => await _jobStorage.DidNotReceive().GetJobSummaries(Arg.Any<JobQuery>());
+    async Task should_not_consider_failing_the_job() => await _jobStorage.DidNotReceive().GetJobSummaries(Arg.Is<JobQuery>(query => query.Statuses.Contains(JobStatus.PreparingJob)));
 }

@@ -29,17 +29,12 @@ namespace Cratis.Choreography.Jobs;
 /// <param name="logger">Logger for logging.</param>
 [Reentrant]
 [GrainType("cratis-orleans-jobs-manager")]
-public class JobsManager(
+public partial class JobsManager(
     IJobsStorage jobsStorage,
     IJobTypes jobTypes,
     IOptions<JobsOptions> options,
     ILogger<JobsManager> logger) : Grain, IJobsManager
 {
-    const int MaxUnresolvableFailurePages = 50;
-    const int MaxUnresolvableWarningPages = 4;
-    static readonly JobStatus[] _failUnresolvableStatuses = [JobStatus.PreparingJob];
-    static readonly JobStatus[] _failUnresolvableRunningStatuses = [JobStatus.Running];
-    static readonly JobStatus[] _warnUnresolvableStatuses = [JobStatus.PreparingSteps, JobStatus.Running, JobStatus.StartingSteps];
     static readonly JobStatus[] _interruptedStatuses = [JobStatus.Running, JobStatus.PreparingJob, JobStatus.PreparingSteps, JobStatus.StartingSteps];
     static readonly JobStatus[] _stoppingStatuses = [JobStatus.Stopped, JobStatus.Removing];
     static readonly JobStatus[] _rehydratedStatuses = [.. _interruptedStatuses, .. _stoppingStatuses];
@@ -53,6 +48,7 @@ public class JobsManager(
 
     IJobTypeCoverage? _jobTypeCoverage;
     TimeProvider _timeProvider = TimeProvider.System;
+    bool? _supportsFencedTerminalRemoval;
 
     CancellationTokenSource _rehydrationCancellation = null!;
     IDisposable? _deactivationSubscription;
@@ -66,9 +62,6 @@ public class JobsManager(
     IJobStepStorage? _jobStepStorage;
     JobsManagerKey _key = JobsManagerKey.NotSet;
     IGrainTimer? _cleanupTimer;
-    (DateTimeOffset Created, JobId Id)? _unresolvableRunningCursor;
-    bool? _supportsFencedTerminalRemoval;
-    bool _warnedAboutUnsupportedWindow;
 
     /// <inheritdoc/>
     public override Task OnActivateAsync(CancellationToken cancellationToken)
@@ -284,24 +277,6 @@ public class JobsManager(
     public Task CleanupDeadJobs() => CleanupDeadJobs(drainTerminalBacklog: true);
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    static string UnresolvableJobFailureMessage(JobType type) => $"Job type '{type}' is not registered on any host";
-
-    static bool IsWithinWindowFailureRetention(JobState job, DateTimeOffset cutoff)
-    {
-        if (job.Status is not JobStatus.Failed || job.StatusChanges.Count < 2)
-        {
-            return false;
-        }
-        if (job.StatusChanges[^2].Status is not JobStatus.Running)
-        {
-            return false;
-        }
-
-        var failure = job.StatusChanges[^1];
-        return failure.Status is JobStatus.Failed && failure.Occurred >= cutoff &&
-            failure.ExceptionMessages.Contains(UnresolvableJobFailureMessage(job.Type), StringComparer.Ordinal);
-    }
-
     static IDisposable ObserveDeactivation(IGrainContext grainContext, CancellationTokenSource cancellation)
     {
         // Orleans 10.3.1: GrainLifecycleEvents is a diagnostic API which may change between minor versions.
@@ -330,7 +305,7 @@ public class JobsManager(
 
         logger.CleaningUpDeadJobs();
 
-        var now = DateTimeOffset.UtcNow;
+        var now = _timeProvider.GetUtcNow();
         var cleanupOptions = options.Value;
         var deadJobCutoff = now - cleanupOptions.DeadJobThreshold;
         var getPreparingJobs = await _jobStorage!.GetJobs(new JobQuery
@@ -357,18 +332,59 @@ public class JobsManager(
         }
 
         var terminalJobCutoff = now - cleanupOptions.TerminalJobRetention;
-        var pageSize = Math.Max(1, cleanupOptions.MaxTerminalJobsPerCleanup);
+        var query = new JobQuery
+        {
+            Statuses = _terminalStatuses,
+            CreatedBefore = terminalJobCutoff,
+            Take = Math.Max(1, cleanupOptions.MaxTerminalJobsPerCleanup)
+        };
+        if (!await CleanupTerminalSummaries(query, terminalJobCutoff, drainTerminalBacklog))
+        {
+            await CleanupLegacyTerminalJobs(query, terminalJobCutoff, drainTerminalBacklog);
+        }
+    }
+
+    async Task<bool> CleanupTerminalSummaries(JobQuery query, DateTimeOffset cutoff, bool drainTerminalBacklog)
+    {
+        do
+        {
+            var result = await _jobStorage!.GetJobSummaries(query);
+            if (result.TryGetException(out var exception))
+            {
+                if (exception is NotSupportedException && query.After is null)
+                {
+                    return false;
+                }
+                logger.FailedToGetJobsForCleanup(exception);
+                return true;
+            }
+
+            var summaries = result.AsT0;
+            await CleanupTerminalJobs(summaries, cutoff);
+            if (summaries.Count < query.Take)
+            {
+                return true;
+            }
+
+            var last = summaries[^1];
+            var next = (last.Created, last.Id);
+            if (next == query.After)
+            {
+                return true;
+            }
+            query = query with { After = next };
+        }
+        while (drainTerminalBacklog);
+        return true;
+    }
+
+    async Task CleanupLegacyTerminalJobs(JobQuery query, DateTimeOffset cutoff, bool drainTerminalBacklog)
+    {
         var seen = new HashSet<JobId>();
         var skip = 0;
         do
         {
-            var getTerminalJobs = await _jobStorage!.GetJobs(new JobQuery
-            {
-                Statuses = _terminalStatuses,
-                CreatedBefore = terminalJobCutoff,
-                Take = pageSize,
-                Skip = skip
-            });
+            var getTerminalJobs = await _jobStorage!.GetJobs(query with { Skip = skip });
             if (getTerminalJobs.TryGetException(out var exception))
             {
                 logger.FailedToGetJobsForCleanup(exception);
@@ -376,9 +392,9 @@ public class JobsManager(
             }
 
             var terminalJobs = getTerminalJobs.AsT0;
-            var unseen = terminalJobs.Where(job => seen.Add(job.Id)).ToImmutableList();
-            var removed = await CleanupTerminalJobs(unseen, terminalJobCutoff);
-            if (terminalJobs.Count < pageSize || unseen.Count == 0)
+            var unseen = terminalJobs.Where(job => seen.Add(job.Id)).Select(JobSummary.FromState).ToImmutableList();
+            var removed = await CleanupTerminalJobs(unseen, cutoff);
+            if (terminalJobs.Count < query.Take || unseen.Count == 0)
             {
                 return;
             }
@@ -393,215 +409,6 @@ public class JobsManager(
     {
         await CleanupDeadJobs();
         await CleanupUnresolvableJobs(options.Value);
-    }
-
-    async Task CleanupUnresolvableJobs(JobsOptions cleanupOptions)
-    {
-        var timeout = cleanupOptions.UnresolvableJobTimeout;
-        var window = cleanupOptions.UnresolvableJobWindow;
-        var preparingJobCleanupEnabled = timeout > TimeSpan.Zero;
-        if (!preparingJobCleanupEnabled && window <= TimeSpan.Zero)
-        {
-            return;
-        }
-        if (_jobTypeCoverage is not { } coverage)
-        {
-            return;
-        }
-
-        using var scope = logger.BeginJobsManagerScope(_key);
-        var pageSize = Math.Max(1, cleanupOptions.MaxTerminalJobsPerCleanup);
-        if (preparingJobCleanupEnabled)
-        {
-            var (_, limitReached) = await ScanUnresolvableJobs(
-                _failUnresolvableStatuses,
-                pageSize,
-                MaxUnresolvableFailurePages,
-                null,
-                summary => InspectUnresolvablePreparingJob(summary, timeout, coverage));
-            if (limitReached)
-            {
-                logger.UnresolvableJobFailureScanLimitReached(MaxUnresolvableFailurePages);
-            }
-        }
-
-        await ScanUnresolvableResumableJobs(window, preparingJobCleanupEnabled, pageSize, coverage);
-    }
-
-    async Task ScanUnresolvableResumableJobs(TimeSpan window, bool warn, int pageSize, IJobTypeCoverage coverage)
-    {
-        window = await GetSupportedUnresolvableWindow(window);
-        var runningCleanupEnabled = window > TimeSpan.Zero;
-        if (!warn && !runningCleanupEnabled)
-        {
-            return;
-        }
-
-        HashSet<JobId>? warned = warn ? [] : null;
-        var (next, _) = await ScanUnresolvableJobs(
-            warn ? _warnUnresolvableStatuses : _failUnresolvableRunningStatuses,
-            pageSize,
-            MaxUnresolvableWarningPages,
-            runningCleanupEnabled ? _unresolvableRunningCursor : null,
-            summary => InspectUnresolvableResumableJob(summary, window, coverage, warned));
-        _unresolvableRunningCursor = runningCleanupEnabled ? next : null;
-    }
-
-    async Task<TimeSpan> GetSupportedUnresolvableWindow(TimeSpan window)
-    {
-        if (window <= TimeSpan.Zero || await GetFencedTerminalRemovalSupport() is true)
-        {
-            return window;
-        }
-        if (_supportsFencedTerminalRemoval is false && !_warnedAboutUnsupportedWindow)
-        {
-            logger.UnresolvableJobWindowRequiresFencedTerminalRemoval();
-            _warnedAboutUnsupportedWindow = true;
-        }
-        return TimeSpan.Zero;
-    }
-
-    async Task<bool?> GetFencedTerminalRemovalSupport()
-    {
-        if (_supportsFencedTerminalRemoval.HasValue)
-        {
-            return _supportsFencedTerminalRemoval;
-        }
-
-        // A negative history count never matches. This distinguishes a supported conditional miss from the default member.
-        var probe = await _jobStorage!.RemoveTerminal(JobId.NotSet, null, null, -1);
-        if (probe.TryGetResult(out var removed))
-        {
-            _supportsFencedTerminalRemoval = !removed;
-        }
-        else if (probe.TryGetException(out var exception))
-        {
-            if (exception is NotSupportedException)
-            {
-                _supportsFencedTerminalRemoval = false;
-            }
-            else
-            {
-                logger.FailedToProbeFencedTerminalRemoval(exception);
-            }
-        }
-        return _supportsFencedTerminalRemoval;
-    }
-
-    async Task<((DateTimeOffset Created, JobId Id)? Next, bool LimitReached)> ScanUnresolvableJobs(
-        JobStatus[] statuses, int pageSize, int pageLimit, (DateTimeOffset Created, JobId Id)? cursor, Func<JobSummary, Task> inspect)
-    {
-        for (var page = 0; page < pageLimit; page++)
-        {
-            var result = await _jobStorage!.GetJobSummaries(new JobQuery { Statuses = statuses, After = cursor, Take = pageSize });
-            if (!result.TryGetResult(out var summaries))
-            {
-                if (result.TryGetException(out var exception) && exception is not NotSupportedException)
-                {
-                    logger.FailedToGetJobsForCleanup(exception);
-                }
-                return (cursor, false);
-            }
-
-            foreach (var summary in summaries)
-            {
-                await inspect(summary);
-            }
-
-            if (summaries.Count < pageSize)
-            {
-                return (null, false);
-            }
-            var last = summaries[^1];
-            cursor = (last.Created, last.Id);
-        }
-        return (cursor, true);
-    }
-
-    async Task InspectUnresolvablePreparingJob(JobSummary summary, TimeSpan timeout, IJobTypeCoverage coverage)
-    {
-        if (summary.Status != JobStatus.PreparingJob)
-        {
-            return;
-        }
-
-        var age = GetJobAge(summary);
-        if (age >= timeout && !jobTypes.GetClrTypeFor(summary.Type).IsSuccess)
-        {
-            await TryFailUnresolvableJob(summary, age, coverage, _failUnresolvableStatuses);
-        }
-    }
-
-    async Task InspectUnresolvableResumableJob(JobSummary summary, TimeSpan window, IJobTypeCoverage coverage, HashSet<JobId>? warned)
-    {
-        if (warned?.Contains(summary.Id) is true || jobTypes.GetClrTypeFor(summary.Type).IsSuccess)
-        {
-            return;
-        }
-
-        if (await TryFailUnresolvableRunningJob(summary, window, coverage))
-        {
-            return;
-        }
-
-        if (warned is not null && await coverage.IsAdvertised(summary.Type) is not true)
-        {
-            warned.Add(summary.Id);
-            logger.WaitingForHostThatKnowsJobType(summary.Id, summary.Type, summary.Status);
-        }
-    }
-
-    async Task<bool> TryFailUnresolvableRunningJob(JobSummary summary, TimeSpan window, IJobTypeCoverage coverage)
-    {
-        if (summary.Status is not JobStatus.Running || window <= TimeSpan.Zero)
-        {
-            return false;
-        }
-
-        // ResumeFailed requires a stamped execution and completed dispatch initialization.
-        if (summary.ExecutionId is null || !summary.HasRunningCheckpoint)
-        {
-            return false;
-        }
-
-        var age = GetJobAge(summary);
-        return age >= window && await TryFailUnresolvableJob(summary, age, coverage, _failUnresolvableRunningStatuses);
-    }
-
-    TimeSpan GetJobAge(JobSummary summary) => _timeProvider.GetUtcNow() - (summary.LastStatusChangeOccurred ?? summary.Created);
-
-    async Task<bool> TryFailUnresolvableJob(JobSummary summary, TimeSpan age, IJobTypeCoverage coverage, JobStatus[] expectedStatuses)
-    {
-        if (await coverage.IsAdvertised(summary.Type) is not false)
-        {
-            return false;
-        }
-
-        var change = new JobStatusChanged
-        {
-            Status = JobStatus.Failed,
-            Occurred = _timeProvider.GetUtcNow(),
-            ExceptionMessages = [UnresolvableJobFailureMessage(summary.Type)]
-        };
-
-        // Recheck just before the conditional write. Orleans membership and storage cannot share a transaction.
-        if (await coverage.IsAdvertised(summary.Type) is not false)
-        {
-            return false;
-        }
-
-        var failed = await _jobStorage!.TryFailJob(summary.Id, summary.ExecutionId, expectedStatuses, summary.StatusChanges, change);
-        if (failed.TryGetException(out var exception))
-        {
-            logger.UnknownError(exception, summary.Id);
-        }
-        if (!failed.TryGetResult(out var applied) || !applied)
-        {
-            return false;
-        }
-
-        logger.FailingUnresolvableJob(summary.Id, summary.Type, age);
-        return true;
     }
 
     void SubscribeToDeactivation()
@@ -878,7 +685,7 @@ public class JobsManager(
         }
     }
 
-    async Task<int> CleanupTerminalJobs(ImmutableList<JobState> terminalJobs, DateTimeOffset cutoff)
+    async Task<int> CleanupTerminalJobs(IImmutableList<JobSummary> terminalJobs, DateTimeOffset cutoff)
     {
         if (terminalJobs.Count == 0)
         {
@@ -897,19 +704,15 @@ public class JobsManager(
         return removed;
     }
 
-    async Task<bool> RemoveTerminalJob(JobState job, DateTimeOffset cutoff)
+    async Task<bool> RemoveTerminalJob(JobSummary job, DateTimeOffset cutoff)
     {
-        if (IsWithinWindowFailureRetention(job, cutoff) && await GetFencedTerminalRemovalSupport() is not false)
+        var withinFailureRetention = job.WasFailedByUnresolvableJobWindow && job.LastStatusChangeOccurred >= cutoff;
+        if (withinFailureRetention && await GetFencedTerminalRemovalSupport() is not false)
         {
             return false;
         }
 
-        // A job can resume and fail again without changing its execution ID. Fence the delete by the observed history as well.
-        var removeJob = await _jobStorage!.RemoveTerminal(job.Id, job.ExecutionId, cutoff, job.StatusChanges.Count);
-        if (removeJob.TryGetException(out var unsupported) && unsupported is NotSupportedException)
-        {
-            removeJob = await _jobStorage!.RemoveTerminal(job.Id, job.ExecutionId, cutoff);
-        }
+        var removeJob = await RemoveObservedTerminal(job, cutoff);
         var removed = await removeJob.Match(
             removed =>
             {
@@ -937,6 +740,44 @@ public class JobsManager(
             await RemoveExecutionSteps(job.Id, executionId);
         }
         return true;
+    }
+
+    async Task<bool?> GetFencedTerminalRemovalSupport()
+    {
+        if (_supportsFencedTerminalRemoval.HasValue)
+        {
+            return _supportsFencedTerminalRemoval;
+        }
+
+        // A negative history count never matches. This distinguishes a supported conditional miss from the default member.
+        var probe = await _jobStorage!.RemoveTerminal(JobId.NotSet, null, null, -1);
+        if (probe.TryGetResult(out var removed))
+        {
+            _supportsFencedTerminalRemoval = !removed;
+        }
+        else if (probe.TryGetException(out var exception))
+        {
+            if (exception is NotSupportedException)
+            {
+                _supportsFencedTerminalRemoval = false;
+            }
+            else
+            {
+                logger.FailedToProbeFencedTerminalRemoval(exception);
+            }
+        }
+        return _supportsFencedTerminalRemoval;
+    }
+
+    async Task<Catch<bool>> RemoveObservedTerminal(JobSummary job, DateTimeOffset cutoff)
+    {
+        // A job can resume and fail again without changing its execution ID. Fence the delete by the observed history as well.
+        var removeJob = await _jobStorage!.RemoveTerminal(job.Id, job.ExecutionId, cutoff, job.StatusChanges);
+        if (removeJob.TryGetException(out var unsupported) && unsupported is NotSupportedException)
+        {
+            removeJob = await _jobStorage!.RemoveTerminal(job.Id, job.ExecutionId, cutoff);
+        }
+        return removeJob;
     }
 
     async Task RemoveExecutionSteps(JobId jobId, Guid? executionId)

@@ -23,6 +23,46 @@ public sealed record JobSummary(JobId Id, JobType Type, JobStatus Status, DateTi
     public bool HasRunningCheckpoint { get; init; }
 
     /// <summary>
+    /// Gets whether the last status change is a failure recorded by the unresolvable running job window.
+    /// </summary>
+    public bool WasFailedByUnresolvableJobWindow { get; init; }
+
+    /// <summary>
+    /// Creates a request-free summary from job state.
+    /// </summary>
+    /// <param name="job">The job state.</param>
+    /// <returns>The summary.</returns>
+    public static JobSummary FromState(JobState job)
+    {
+        var count = job.StatusChanges.Count;
+        var latest = job.StatusChanges.LastOrDefault();
+        return new(job.Id, job.Type, job.Status, job.Created, count, latest?.Occurred, job.ExecutionId)
+        {
+            HasRunningCheckpoint = job.Status is JobStatus.Running && HasRunningCheckpointIn(job.StatusChanges.Select(change => change.Status)),
+            WasFailedByUnresolvableJobWindow = job.Status is JobStatus.Failed && count > 1 &&
+                IsUnresolvableRunningFailure(job.Type, job.StatusChanges[^2].Status, latest)
+        };
+    }
+
+    /// <summary>
+    /// Gets the persisted reason used when no host resolves a job's type.
+    /// </summary>
+    /// <param name="type">The job type.</param>
+    /// <returns>The failure reason.</returns>
+    public static string UnresolvableJobFailureMessage(JobType type) => $"Job type '{type}' is not registered on any host";
+
+    /// <summary>
+    /// Checks whether a status change records an unresolvable job window failure.
+    /// </summary>
+    /// <param name="type">The job type.</param>
+    /// <param name="previous">The status before failure.</param>
+    /// <param name="latest">The latest change.</param>
+    /// <returns>Whether the running job failed because its type was unresolvable.</returns>
+    public static bool IsUnresolvableRunningFailure(JobType type, JobStatus previous, JobStatusChanged? latest) =>
+        previous is JobStatus.Running && latest is { Status: JobStatus.Failed } &&
+        latest.ExceptionMessages.Contains(UnresolvableJobFailureMessage(type), StringComparer.Ordinal);
+
+    /// <summary>
     /// Checks whether startup was recorded before the job reached its current running status.
     /// </summary>
     /// <param name="statusHistory">The stored statuses in order.</param>

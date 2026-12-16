@@ -70,21 +70,7 @@ public class the_manager : Specification
                 .ToImmutableList();
             return Task.FromResult(Catch.Success<IImmutableList<JobState>>(jobs));
         });
-        _jobStorage.GetJobSummaries(Arg.Any<JobQuery>()).Returns(callInfo =>
-        {
-            var query = callInfo.Arg<JobQuery>();
-            var summaries = _storedJobs.Where(job => query.Statuses.Contains(job.Status) &&
-                    (query.After is not { } after || job.Created > after.Created || (job.Created == after.Created && job.Id.Value.CompareTo(after.Id.Value) > 0)))
-                .OrderBy(job => job.Created)
-                .ThenBy(job => job.Id)
-                .Take(query.Take)
-                .Select(job => new JobSummary(job.Id, job.Type, job.Status, job.Created, job.StatusChanges.Count, job.StatusChanges.LastOrDefault()?.Occurred, job.ExecutionId)
-                {
-                    HasRunningCheckpoint = JobSummary.HasRunningCheckpointIn(job.StatusChanges.Select(change => change.Status))
-                })
-                .ToImmutableList();
-            return Task.FromResult(Catch.Success<IImmutableList<JobSummary>>(summaries));
-        });
+        _jobStorage.GetJobSummaries(Arg.Any<JobQuery>()).Returns(call => ReadSummaries(call.Arg<JobQuery>()));
         _jobStorage.GetJob(Arg.Any<JobId>()).Returns(callInfo => Task.FromResult(
             _storedJobs.SingleOrDefault(job => job.Id == callInfo.Arg<JobId>()) ?? Catch.Failed<JobState, Storage.Jobs.JobError>(Storage.Jobs.JobError.NotFound)));
         _jobStorage.Remove(Arg.Any<JobId>()).Returns(Task.FromResult(Catch.Success()));
@@ -124,6 +110,25 @@ public class the_manager : Specification
             await _manager.OnDeactivateAsync(new DeactivationReason(DeactivationReasonCode.None, string.Empty), CancellationToken.None);
         }
         _applicationStopping.Dispose();
+    }
+
+    Task<Catch<IImmutableList<JobSummary>>> ReadSummaries(JobQuery query)
+    {
+        var matching = _storedJobs.Where(job => query.Statuses.Contains(job.Status) &&
+            (query.CreatedBefore is null || job.Created < query.CreatedBefore));
+        if (query.After is { } after)
+        {
+            matching = matching.Where(job => (job.Created, job.Id.Value).CompareTo((after.Created, after.Id.Value)) > 0);
+        }
+        if (query.Through is { } through)
+        {
+            matching = matching.Where(job => (job.Created, job.Id.Value).CompareTo((through.Created, through.Id.Value)) <= 0);
+        }
+        var ordered = query.NewestFirst
+            ? matching.OrderByDescending(job => job.Created).ThenByDescending(job => job.Id)
+            : matching.OrderBy(job => job.Created).ThenBy(job => job.Id);
+        var summaries = ordered.Take(query.Take).Select(JobSummary.FromState).ToImmutableList();
+        return Task.FromResult(Catch.Success<IImmutableList<JobSummary>>(summaries));
     }
 
     /// <summary>

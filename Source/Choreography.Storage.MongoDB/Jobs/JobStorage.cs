@@ -540,10 +540,13 @@ public class JobStorage(IMongoDatabase database, IJobTypes jobTypes) : IJobStora
                     QueryFilter<JobState>(query) & SummaryCursorFilter(query),
                     new FindOptions<JobState, BsonDocument>
                     {
-                        Sort = Builders<JobState>.Sort.Ascending(CreatedElementName).Ascending("_id"),
+                        Sort = query.NewestFirst
+                            ? Builders<JobState>.Sort.Descending(CreatedElementName).Descending("_id")
+                            : Builders<JobState>.Sort.Ascending(CreatedElementName).Ascending("_id"),
                         Limit = query.Take > 0 ? query.Take : null,
                         Projection = Builders<JobState>.Projection.Include("_id").Include(TypeElementName).Include(StatusElementName)
                             .Include(CreatedElementName).Include(ExecutionIdElementName).Include("statusChanges.occurred").Include("statusChanges.status")
+                            .Include("statusChanges.exceptionMessages")
                     }).ConfigureAwait(false);
                 var summaries = ImmutableList.CreateBuilder<JobSummary>();
                 while (await cursor.MoveNextAsync().ConfigureAwait(false))
@@ -551,11 +554,7 @@ public class JobStorage(IMongoDatabase database, IJobTypes jobTypes) : IJobStora
                     foreach (var document in cursor.Current)
                     {
                         // The projection omits the request, so the state serializer does not resolve its CLR type.
-                        var job = BsonSerializer.Deserialize<JobState>(document);
-                        summaries.Add(new(job.Id, job.Type, job.Status, job.Created, job.StatusChanges.Count, job.StatusChanges.LastOrDefault()?.Occurred, job.ExecutionId)
-                        {
-                            HasRunningCheckpoint = job.Status is JobStatus.Running && JobSummary.HasRunningCheckpointIn(job.StatusChanges.Select(change => change.Status))
-                        });
+                        summaries.Add(JobSummary.FromState(BsonSerializer.Deserialize<JobState>(document)));
                     }
                 }
                 return summaries.ToImmutable();
@@ -602,13 +601,17 @@ public class JobStorage(IMongoDatabase database, IJobTypes jobTypes) : IJobStora
     static FilterDefinition<JobState> SummaryCursorFilter(JobQuery query)
     {
         var filters = Builders<JobState>.Filter;
-        if (query.After is not { } after)
-        {
-            return filters.Empty;
-        }
-
         var created = new StringFieldDefinition<JobState, DateTimeOffset>(CreatedElementName);
         var id = new StringFieldDefinition<JobState, Guid>("_id");
-        return filters.Gt(created, after.Created) | (filters.Eq(created, after.Created) & filters.Gt(id, after.Id.Value));
+        var bounds = filters.Empty;
+        if (query.After is { } after)
+        {
+            bounds &= filters.Gt(created, after.Created) | (filters.Eq(created, after.Created) & filters.Gt(id, after.Id.Value));
+        }
+        if (query.Through is { } through)
+        {
+            bounds &= filters.Lt(created, through.Created) | (filters.Eq(created, through.Created) & filters.Lte(id, through.Id.Value));
+        }
+        return bounds;
     }
 }

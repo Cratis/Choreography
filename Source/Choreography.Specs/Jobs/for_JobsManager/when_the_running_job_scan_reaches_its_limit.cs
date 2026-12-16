@@ -59,6 +59,24 @@ public class when_the_running_job_scan_reaches_its_limit : given.the_manager
         await _jobStorage.Received(1).TryFailJob(_first.Id, _first.ExecutionId, Arg.Any<JobStatus[]>(), 2, Arg.Any<JobStatusChanged>());
     }
 
+    [Fact]
+    async Task should_revisit_earlier_jobs_when_inserts_continue_beyond_the_initial_end()
+    {
+        await _silo.TimerRegistry.FireAllAsync();
+        _first.Type = _unresolvableType;
+        _storedJobs.Remove(_fifth);
+        for (var tick = 0; tick < 2; tick++)
+        {
+            for (var insert = 0; insert < 4; insert++)
+            {
+                Add(_registeredType, 5 + (tick * 4) + insert);
+            }
+            await _silo.TimerRegistry.FireAllAsync();
+        }
+
+        await _jobStorage.Received(1).TryFailJob(_first.Id, _first.ExecutionId, Arg.Any<JobStatus[]>(), 2, Arg.Any<JobStatusChanged>());
+    }
+
     JobState Add(JobType type, int creationOffset)
     {
         var job = new JobState
