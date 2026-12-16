@@ -21,6 +21,7 @@ namespace Cratis.Choreography.Jobs;
 [StorageProvider(ProviderName = WellKnownGrainStorageProviders.Jobs)]
 [ResourceOptimizedPlacement]
 [JobStepPlanStorageSupport]
+[JobStepSuccessEvidenceSupport]
 public abstract partial class Job<TRequest, TJobState> : Grain<TJobState>, IJob<TRequest>, IJobDrain
     where TRequest : class, IJobRequest
     where TJobState : JobState

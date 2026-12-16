@@ -249,8 +249,29 @@ public abstract partial class Job<TRequest, TJobState>
         }
     }
 
-    void RestoreProgressFromStorage(IReadOnlyList<PlannedJobStep> plan, IReadOnlyCollection<JobStepState> steps, Dictionary<JobStepId, JobStepState> byId)
+    void RestoreProgressFromStorage(
+        IReadOnlyList<PlannedJobStep> plan,
+        IReadOnlyCollection<JobStepState> steps,
+        Dictionary<JobStepId, JobStepState> byId,
+        IReadOnlyList<JobStepEvidenceCount>? evidence)
     {
+        if (evidence is not null)
+        {
+            // A step with no row and no marker is unaccounted for, not a success.
+            ApplySuccessEvidence(
+                evidence,
+                steps.Count(step => step.Status is not JobStepStatus.CompletedSuccessfully),
+                steps.Count(step => step.Status is JobStepStatus.Failed or JobStepStatus.CompletedWithFailure),
+                steps.Count(step => step.Status is JobStepStatus.Unreachable));
+            ForgetCountedStops();
+            State.Progress.Stages = JobStages.Reconcile(steps, JobStages.Plan(plan.Select(step => step.Stage)), evidence);
+            foreach (var step in plan)
+            {
+                _jobStepStages[step.Id] = step.Stage;
+            }
+            return;
+        }
+
         State.Progress.TotalSteps = plan.Count;
         State.Progress.SuccessfulSteps = plan.Count(step => !byId.TryGetValue(step.Id, out var state) || state.Status is JobStepStatus.CompletedSuccessfully);
         State.Progress.FailedSteps = steps.Count(step => step.Status is JobStepStatus.Failed or JobStepStatus.CompletedWithFailure);
@@ -272,7 +293,10 @@ public abstract partial class Job<TRequest, TJobState>
         stored.RethrowError();
         var steps = stored.AsT0;
         var byId = steps.ToDictionary(step => step.Id.JobStepId);
-        RestoreProgressFromStorage(plan, steps, byId);
+        var evidence = HasSuccessEvidence
+            ? await ReadSuccessEvidence() ?? throw new InvalidOperationException("The success evidence of the job could not be read")
+            : null;
+        RestoreProgressFromStorage(plan, steps, byId, evidence);
         _jobStepGrains = steps.Where(step => !IsDone(step.Status)).ToDictionary(step => step.Id.JobStepId, GetJobStepGrain);
 
         // Reconstructed terminal outcomes are already in the counters. Delayed reports must not count them again.

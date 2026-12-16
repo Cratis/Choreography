@@ -12,6 +12,7 @@ public class a_job_step_storage_provider : Specification
 {
     protected JobStepGrainStorageProvider _provider;
     protected IJobStepStorage _jobStepStorage;
+    protected IJobStepEvidenceStorage _evidence;
     protected JobId _jobId;
     protected JobStepId _jobStepId;
     protected GrainId _grainId;
@@ -38,8 +39,10 @@ public class a_job_step_storage_provider : Specification
             .Returns(Task.FromResult<Catch<None, Storage.Jobs.JobStepError>>(default(None)));
         _jobStepStorage.MoveToFailed(Arg.Any<JobId>(), Arg.Any<JobStepId>(), Arg.Any<JobStepState>())
             .Returns(Task.FromResult<Catch<None, Storage.Jobs.JobStepError>>(default(None)));
+        _evidence = Substitute.For<IJobStepEvidenceStorage>();
+        _evidence.RecordSuccess(Arg.Any<JobId>(), Arg.Any<Guid>(), Arg.Any<JobStepId>()).Returns(Task.FromResult(Monads.Catch.Success()));
         var jobsStorage = Substitute.For<IJobsStorage>();
-        jobsStorage.GetFor(key.Scope, key.Namespace).Returns(new JobsStorage(Substitute.For<IJobStorage>(), _jobStepStorage));
+        jobsStorage.GetFor(key.Scope, key.Namespace).Returns(new JobsStorage(Substitute.For<IJobStorage>(), _jobStepStorage) { StepEvidence = _evidence });
         _provider = new(jobsStorage);
     }
 }

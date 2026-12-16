@@ -691,6 +691,15 @@ public class JobsManager(
         {
             logger.FailedToRemoveTerminalJobSteps(jobId, exception);
         }
+
+        if (executionId is { } evidenceExecution && _jobsStorageForScope?.StepEvidence is { } evidence)
+        {
+            var evidenceRemoved = await evidence.RemoveForExecution(jobId, evidenceExecution);
+            if (evidenceRemoved.TryGetException(out var evidenceException))
+            {
+                logger.FailedToRemoveTerminalJobStepEvidence(jobId, evidenceException);
+            }
+        }
     }
 
     async Task RunBounded<T>(IReadOnlyCollection<T> jobs, int maxConcurrency, Func<T, Task> action, CancellationToken cancellationToken = default)

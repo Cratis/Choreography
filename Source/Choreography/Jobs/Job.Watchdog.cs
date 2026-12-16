@@ -210,7 +210,10 @@ public abstract partial class Job<TRequest, TJobState>
                 return;
             }
 
-            ReconcileProgressFromCounts(counts);
+            if (!await ReconcileProgressFromCounts(counts))
+            {
+                return;
+            }
             _countsFromStorage = true;
         }
         catch (Exception ex)
@@ -219,8 +222,28 @@ public abstract partial class Job<TRequest, TJobState>
         }
     }
 
-    void ReconcileProgressFromCounts(IReadOnlyDictionary<JobStepStatus, int> counts)
+    /// <summary>
+    /// Recounts the progress from the number of steps per status in storage.
+    /// </summary>
+    /// <param name="counts">The step counts per status.</param>
+    /// <returns>False when the execution carries success evidence and it could not be read, true otherwise.</returns>
+    async Task<bool> ReconcileProgressFromCounts(IReadOnlyDictionary<JobStepStatus, int> counts)
     {
+        if (HasSuccessEvidence)
+        {
+            var evidence = await ReadSuccessEvidence();
+            if (evidence is null)
+            {
+                return false;
+            }
+            ApplySuccessEvidence(
+                evidence,
+                counts.Where(_ => _.Key is not JobStepStatus.CompletedSuccessfully).Sum(_ => _.Value),
+                counts.GetValueOrDefault(JobStepStatus.Failed) + counts.GetValueOrDefault(JobStepStatus.CompletedWithFailure),
+                counts.GetValueOrDefault(JobStepStatus.Unreachable));
+            return true;
+        }
+
         // A step that succeeded is normally removed from storage, so what is not in storage and not accounted for as
         // anything else succeeded.
         var failed = counts.GetValueOrDefault(JobStepStatus.Failed) + counts.GetValueOrDefault(JobStepStatus.CompletedWithFailure);
@@ -229,11 +252,18 @@ public abstract partial class Job<TRequest, TJobState>
         State.Progress.FailedSteps = failed;
         State.Progress.UnreachableSteps = unreachable;
         State.Progress.SuccessfulSteps = Math.Max(0, State.Progress.TotalSteps - notSucceeded);
+        return true;
     }
 
     async Task FinalizeJobWhoseStepsAreAllDone(IReadOnlyDictionary<JobStepStatus, int> counts)
     {
-        _logger.FinalizingJobLeftRunningAfterAllStepsCompleted();
+        var legacy = !HasSuccessEvidence;
+        if (legacy)
+        {
+            _logger.FinalizingJobLeftRunningAfterAllStepsCompleted();
+            _logger.FinalizingFromAbsenceOfStepRows();
+        }
+
         if (IsStaged)
         {
             if (await ReconcileProgressFromJobSteps() is null)
@@ -241,9 +271,25 @@ public abstract partial class Job<TRequest, TJobState>
                 return;
             }
         }
-        else
+        else if (!await ReconcileProgressFromCounts(counts))
         {
-            ReconcileProgressFromCounts(counts);
+            return;
+        }
+
+        // Only an execution that recorded its plan fails closed. Without a marker for every planned step the job stays
+        // running with its watchdog, so a retry that moved a row during the read cannot finish it early.
+        if (!legacy && !State.Progress.IsCompleted)
+        {
+            _logger.DeferringFinalizationWithoutSuccessEvidence(
+                State.PlannedSteps!.Value,
+                State.Progress.SuccessfulSteps,
+                State.Progress.FailedSteps + State.Progress.UnreachableSteps);
+            return;
+        }
+
+        if (!legacy)
+        {
+            _logger.FinalizingJobLeftRunningAfterAllStepsCompleted();
         }
 
         foreach (var stepId in (_jobStepGrains ?? []).Keys.ToList())

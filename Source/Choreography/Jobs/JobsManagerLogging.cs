@@ -125,6 +125,9 @@ public static partial class JobsManagerLogMessages
     [LoggerMessage(LogLevel.Warning, "Failed to remove steps for terminal job {JobId}")]
     public static partial void FailedToRemoveTerminalJobSteps(this ILogger<JobsManager> logger, JobId jobId, Exception exception);
 
+    [LoggerMessage(LogLevel.Warning, "Failed to remove the step success evidence of terminal job {JobId}")]
+    public static partial void FailedToRemoveTerminalJobStepEvidence(this ILogger<JobsManager> logger, JobId jobId, Exception exception);
+
     [LoggerMessage(LogLevel.Warning, "Failed to remove the stored step plan of job {JobId}")]
     public static partial void FailedToRemoveStoredStepPlan(this ILogger<JobsManager> logger, JobId jobId, Exception exception);
 
