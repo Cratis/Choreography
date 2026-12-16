@@ -35,6 +35,10 @@ public class JobsManager(
     IOptions<JobsOptions> options,
     ILogger<JobsManager> logger) : Grain, IJobsManager
 {
+    const int MaxUnresolvableFailurePages = 50;
+    const int MaxUnresolvableWarningPages = 4;
+    static readonly JobStatus[] _failUnresolvableStatuses = [JobStatus.PreparingJob];
+    static readonly JobStatus[] _warnUnresolvableStatuses = [JobStatus.PreparingSteps, JobStatus.Running, JobStatus.StartingSteps];
     static readonly JobStatus[] _interruptedStatuses = [JobStatus.Running, JobStatus.PreparingJob, JobStatus.PreparingSteps, JobStatus.StartingSteps];
     static readonly JobStatus[] _stoppingStatuses = [JobStatus.Stopped, JobStatus.Removing];
     static readonly JobStatus[] _rehydratedStatuses = [.. _interruptedStatuses, .. _stoppingStatuses];
@@ -45,6 +49,9 @@ public class JobsManager(
     /// alone keeps every historical stopped job out of memory.
     /// </summary>
     static readonly Func<JobState, bool> _needsRehydration = state => !(state.Status is JobStatus.Stopped && state.StopFinalized);
+
+    IJobTypeCoverage? _jobTypeCoverage;
+    TimeProvider _timeProvider = TimeProvider.System;
 
     CancellationTokenSource _rehydrationCancellation = null!;
     IDisposable? _deactivationSubscription;
@@ -65,6 +72,8 @@ public class JobsManager(
         this.GetPrimaryKeyLong(out var key);
         _key = key!;
         ServiceProvider.GetService<JobsManagerKeys>()?.Remember(_key);
+        _jobTypeCoverage = ServiceProvider.GetService<IJobTypeCoverage>();
+        _timeProvider = ServiceProvider.GetService<TimeProvider>() ?? TimeProvider.System;
         var applicationLifetime = ServiceProvider.GetRequiredService<IHostApplicationLifetime>();
         _rehydrationCancellation = CancellationTokenSource.CreateLinkedTokenSource(applicationLifetime.ApplicationStopping);
 
@@ -73,14 +82,7 @@ public class JobsManager(
         _jobStepStorage = _jobsStorageForScope.JobSteps;
 
         var cleanupCadence = options.Value.CleanupCadence;
-        _cleanupTimer = this.RegisterGrainTimer(
-            async _ => await CleanupDeadJobs(),
-            new GrainTimerCreationOptions
-            {
-                DueTime = cleanupCadence,
-                Period = cleanupCadence
-            });
-
+        _cleanupTimer = this.RegisterGrainTimer(_ => RunScheduledCleanup(), new GrainTimerCreationOptions(cleanupCadence, cleanupCadence));
         return Task.CompletedTask;
     }
 
@@ -362,6 +364,130 @@ public class JobsManager(
             {
                 return;
             }
+        }
+    }
+
+    async Task RunScheduledCleanup()
+    {
+        await CleanupDeadJobs();
+        await CleanupUnresolvableJobs(options.Value);
+    }
+
+    async Task CleanupUnresolvableJobs(JobsOptions cleanupOptions)
+    {
+        var timeout = cleanupOptions.UnresolvableJobTimeout;
+        if (timeout <= TimeSpan.Zero || _jobTypeCoverage is not { } coverage)
+        {
+            return;
+        }
+
+        using var scope = logger.BeginJobsManagerScope(_key);
+        var pageSize = Math.Max(1, cleanupOptions.MaxTerminalJobsPerCleanup);
+        var limitReached = await ScanUnresolvableJobs(
+            _failUnresolvableStatuses,
+            pageSize,
+            MaxUnresolvableFailurePages,
+            summary => InspectUnresolvablePreparingJob(summary, timeout, coverage));
+        if (limitReached)
+        {
+            logger.UnresolvableJobFailureScanLimitReached(MaxUnresolvableFailurePages);
+        }
+
+        HashSet<JobId> warned = [];
+        await ScanUnresolvableJobs(
+            _warnUnresolvableStatuses,
+            pageSize,
+            MaxUnresolvableWarningPages,
+            summary => WarnAboutUnresolvableResumableJob(summary, coverage, warned));
+    }
+
+    async Task<bool> ScanUnresolvableJobs(JobStatus[] statuses, int pageSize, int pageLimit, Func<JobSummary, Task> inspect)
+    {
+        (DateTimeOffset Created, JobId Id)? cursor = null;
+        for (var page = 0; page < pageLimit; page++)
+        {
+            var result = await _jobStorage!.GetJobSummaries(new JobQuery { Statuses = statuses, After = cursor, Take = pageSize });
+            if (!result.TryGetResult(out var summaries))
+            {
+                if (result.TryGetException(out var exception) && exception is not NotSupportedException)
+                {
+                    logger.FailedToGetJobsForCleanup(exception);
+                }
+                return false;
+            }
+
+            foreach (var summary in summaries)
+            {
+                await inspect(summary);
+            }
+
+            if (summaries.Count < pageSize)
+            {
+                return false;
+            }
+            var last = summaries[^1];
+            cursor = (last.Created, last.Id);
+        }
+        return true;
+    }
+
+    async Task InspectUnresolvablePreparingJob(JobSummary summary, TimeSpan timeout, IJobTypeCoverage coverage)
+    {
+        // PreparingSteps can already have persisted steps, which prevents restarting a failed job.
+        if (summary.Status != JobStatus.PreparingJob)
+        {
+            return;
+        }
+
+        var age = _timeProvider.GetUtcNow() - (summary.LastStatusChangeOccurred ?? summary.Created);
+        if (age >= timeout && !jobTypes.GetClrTypeFor(summary.Type).IsSuccess)
+        {
+            await TryFailUnresolvableJob(summary, age, coverage);
+        }
+    }
+
+    async Task WarnAboutUnresolvableResumableJob(JobSummary summary, IJobTypeCoverage coverage, HashSet<JobId> warned)
+    {
+        if (warned.Contains(summary.Id) || jobTypes.GetClrTypeFor(summary.Type).IsSuccess)
+        {
+            return;
+        }
+
+        if (await coverage.IsAdvertised(summary.Type) is not true)
+        {
+            warned.Add(summary.Id);
+            logger.WaitingForHostThatKnowsJobType(summary.Id, summary.Type, summary.Status);
+        }
+    }
+
+    async Task TryFailUnresolvableJob(JobSummary summary, TimeSpan age, IJobTypeCoverage coverage)
+    {
+        if (await coverage.IsAdvertised(summary.Type) is not false)
+        {
+            return;
+        }
+
+        var change = new JobStatusChanged
+        {
+            Status = JobStatus.Failed,
+            Occurred = _timeProvider.GetUtcNow(),
+            ExceptionMessages = [$"Job type '{summary.Type}' is not registered on any host"]
+        };
+
+        // Recheck just before the conditional write. Orleans membership and storage cannot share a transaction.
+        if (await coverage.IsAdvertised(summary.Type) is not false)
+        {
+            return;
+        }
+
+        var failed = await _jobStorage!.TryFailJob(summary.Id, summary.ExecutionId, _failUnresolvableStatuses, summary.StatusChanges, change);
+        if (failed.TryGetException(out var exception))
+        {
+            logger.UnknownError(exception, summary.Id);
+        }
+        if (failed.TryGetResult(out var applied) && applied)
+        {
+            logger.FailingUnresolvableJob(summary.Id, summary.Type, age);
         }
     }
 

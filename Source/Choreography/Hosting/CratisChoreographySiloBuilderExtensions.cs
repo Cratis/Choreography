@@ -12,6 +12,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Orleans.Configuration;
+using Orleans.Metadata;
 using Orleans.Providers.MongoDB.Configuration;
 using Orleans.Runtime.Hosting;
 using Orleans.Serialization.Configuration;
@@ -77,6 +78,9 @@ public static class CratisChoreographySiloBuilderExtensions
     public static ISiloBuilder AddCratisChoreographyJobsRecovery(this ISiloBuilder silo)
     {
         silo.Services.TryAddSingleton<ITypes>(_ => new Cratis.Types.Types());
+        silo.Services.TryAddSingleton<IJobTypes, JobTypes>();
+        silo.Services.TryAddSingleton<IJobTypeCoverage, ClusterJobTypeCoverage>();
+        silo.Services.TryAddEnumerable(ServiceDescriptor.Singleton<IGrainPropertiesProvider, JobTypeManifestProperties>());
         silo.Services.TryAddSingleton<JobsManagerKeys>();
         silo.Services.TryAddTransient<IInstancesOf<IJobsManagerKeys>>(services => new JobsManagerKeyProviders(
             services.GetRequiredService<ITypes>().FindMultiple<IJobsManagerKeys>()
@@ -128,10 +132,7 @@ public static class CratisChoreographySiloBuilderExtensions
         // like. Registering them here means a host never has to know about them.
         silo.Services.AddCratisChoreographySerializers();
 
-        // The job system's own collaborators: type discovery, the job type registry, the step throttle and
-        // the options both read. TryAdd keeps host registrations in charge where they exist.
-        silo.Services.TryAddSingleton<ITypes>(_ => new Cratis.Types.Types());
-        silo.Services.TryAddSingleton<IJobTypes, JobTypes>();
+        // TryAdd keeps host registrations in charge where they exist.
         silo.Services.TryAddSingleton<IJobs, Jobs.Jobs>();
         silo.Services.TryAddSingleton<IJobStepThrottle, JobStepThrottle>();
         silo.Services.TryAddSingleton<IOptions<JobsOptions>>(_ => Options.Create(new JobsOptions()));

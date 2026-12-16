@@ -84,12 +84,15 @@ public abstract partial class Job<TRequest, TJobState>
         _jobStepGrains = resumable;
         if (_jobStepGrains.Count == 0)
         {
-            var stopped = await GetIdAndGrainReferenceJobSteps(JobStepStatus.Stopped);
-            if (stopped.Count > 0)
+            // One read of every step answers both questions: is anything stopped, and what is the progress.
+            var all = await Storage.JobSteps.GetForJob(JobId);
+            all.RethrowError();
+            var steps = all.AsT0;
+            if (steps.Any(step => step.Status is JobStepStatus.Stopped))
             {
                 return Result.Failed<ResumeJobSuccess, ResumeJobError>(CannotResumeJobError.JobCannotBeResumed);
             }
-            await ReconcileProgressFromJobSteps();
+            await ReconcileProgressFromJobSteps(preloaded: steps);
             return await FinalizeInsteadOfResuming();
         }
         if (await PrepareStagesForResume())
