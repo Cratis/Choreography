@@ -325,8 +325,8 @@ public class JobStorage(IMongoDatabase database, IJobTypes jobTypes) : IJobStora
         try
         {
             var members = BsonClassMap.LookupClassMap(state.GetType());
-            var counted = members.GetMemberMap(nameof(JobState.CompletedStepsCounted)).ElementName;
-            var progress = members.GetMemberMap(nameof(JobState.Progress)).ElementName;
+            var counted = members.AllMemberMaps.Single(map => map.MemberName == nameof(JobState.CompletedStepsCounted)).ElementName;
+            var progress = members.AllMemberMaps.Single(map => map.MemberName == nameof(JobState.Progress)).ElementName;
             var update = Builders<JobState>.Update.AddToSet(counted, stepId).Set(progress, state.Progress);
             var updated = await _retry.Execute(
                 $"recording a counted outcome for job {jobId}",

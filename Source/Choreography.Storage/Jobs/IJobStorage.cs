@@ -142,7 +142,15 @@ public interface IJobStorage
     {
         try
         {
-            (await Save(jobId, state)).RethrowError();
+            var saved = await Save(jobId, state);
+            if (saved.TryGetException(out var saveException))
+            {
+                return saveException;
+            }
+            if (saved.TryGetError(out var error))
+            {
+                return new InvalidOperationException($"The counted outcome for job {jobId} was not saved: {error}.");
+            }
             return true;
         }
         catch (Exception exception)
