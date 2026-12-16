@@ -27,6 +27,7 @@ public class the_manager : Specification
     protected IJobStorage _jobStorage;
     protected IJobStepStorage _jobStepStorage;
     protected IJobTypes _jobTypes;
+    protected IJobTypeCoverage _jobTypeCoverage;
     protected IOptions<JobsOptions> _options;
     protected CancellationTokenSource _applicationStopping;
     protected Task Rehydration => (Task)typeof(JobsManager).GetField("_rehydration", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(_manager)!;
@@ -46,6 +47,8 @@ public class the_manager : Specification
         _jobStorage = Substitute.For<job_storage>();
         _jobStepStorage = Substitute.For<step_storage>();
         _jobTypes = Substitute.For<IJobTypes>();
+        _jobTypeCoverage = Substitute.For<IJobTypeCoverage>();
+        _jobTypeCoverage.IsAdvertised(Arg.Any<JobType>()).Returns((bool?)null);
         _jobsStorage.GetFor(Arg.Any<string>(), Arg.Any<string>()).Returns(new JobsStorage(_jobStorage, _jobStepStorage) { StepPlans = CreatePlanStore() });
         _jobTypes.GetClrTypeFor(Arg.Any<JobType>()).Returns(Result.Failed<Type, IJobTypes.GetClrTypeForError>(IJobTypes.GetClrTypeForError.CouldNotFindType));
 
@@ -67,6 +70,18 @@ public class the_manager : Specification
                 .ToImmutableList();
             return Task.FromResult(Catch.Success<IImmutableList<JobState>>(jobs));
         });
+        _jobStorage.GetJobSummaries(Arg.Any<JobQuery>()).Returns(callInfo =>
+        {
+            var query = callInfo.Arg<JobQuery>();
+            var summaries = _storedJobs.Where(job => query.Statuses.Contains(job.Status) &&
+                    (query.After is not { } after || job.Created > after.Created || (job.Created == after.Created && job.Id.Value.CompareTo(after.Id.Value) > 0)))
+                .OrderBy(job => job.Created)
+                .ThenBy(job => job.Id)
+                .Take(query.Take)
+                .Select(job => new JobSummary(job.Id, job.Type, job.Status, job.Created, job.StatusChanges.Count, job.StatusChanges.LastOrDefault()?.Occurred, job.ExecutionId))
+                .ToImmutableList();
+            return Task.FromResult(Catch.Success<IImmutableList<JobSummary>>(summaries));
+        });
         _jobStorage.GetJob(Arg.Any<JobId>()).Returns(callInfo => Task.FromResult(
             _storedJobs.SingleOrDefault(job => job.Id == callInfo.Arg<JobId>()) ?? Catch.Failed<JobState, Storage.Jobs.JobError>(Storage.Jobs.JobError.NotFound)));
         _jobStorage.Remove(Arg.Any<JobId>()).Returns(Task.FromResult(Catch.Success()));
@@ -85,6 +100,8 @@ public class the_manager : Specification
         _silo.AddService(_jobsStorage);
         _silo.AddService(CreateLogger());
         _silo.AddService(_jobTypes);
+        _silo.AddService(_jobTypeCoverage);
+        _silo.AddService(CreateTimeProvider());
         _silo.AddService(_options);
         var loggerFactory = Substitute.For<ILoggerFactory>();
         _silo.AddService(loggerFactory);
@@ -132,6 +149,8 @@ public class the_manager : Specification
         public abstract Task<Catch<IImmutableList<JobState>>> GetJobs(params JobStatus[] statuses);
         public abstract Task<Catch<IImmutableList<JobState>>> GetJobsExcludingFinalizedStops(params JobStatus[] statuses);
         public abstract Task<Catch<IImmutableList<JobState>>> GetJobs(JobQuery query);
+        public abstract Task<Catch<IImmutableList<JobSummary>>> GetJobSummaries(JobQuery query);
+        public abstract Task<Catch<bool>> TryFailJob(JobId jobId, Guid? expectedExecutionId, JobStatus[] expectedStatuses, int expectedStatusChanges, JobStatusChanged change);
         public abstract Catch<ISubject<IEnumerable<JobState>>> ObserveJobs(params JobStatus[] statuses);
         public abstract Task<Catch> Remove(JobId jobId);
         public abstract Task<Catch<bool>> RemoveTerminal(JobId jobId);
@@ -144,6 +163,8 @@ public class the_manager : Specification
     }
 
     protected virtual JobsOptions CreateOptions() => new();
+
+    protected virtual TimeProvider CreateTimeProvider() => TimeProvider.System;
 
     protected virtual IJobStepPlanStorage? CreatePlanStore() => null;
 

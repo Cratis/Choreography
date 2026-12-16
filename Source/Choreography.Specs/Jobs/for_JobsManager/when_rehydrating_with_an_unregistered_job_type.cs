@@ -12,6 +12,8 @@ public class when_rehydrating_with_an_unregistered_job_type : given.the_manager
     Mock<INullJobWithSomeRequest> _firstJob;
     Mock<INullJobWithSomeRequest> _secondJob;
 
+    protected override JobsOptions CreateOptions() => new() { CleanupCadence = Timeout.InfiniteTimeSpan };
+
     void Establish()
     {
         _firstJob = AddJob<INullJobWithSomeRequest>(JobId.New());

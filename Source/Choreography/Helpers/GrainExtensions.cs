@@ -21,7 +21,7 @@ public static class GrainExtensions
         if (grain is IGrainType grainType) return grainType.GrainType;
 
         var type = grain.GetType();
-        return type.AllBaseAndImplementingTypes().SingleOrDefault(_ => _.Name == $"I{type.Name}") ?? throw new InvalidGrainName(type);
+        return type.GetConventionalGrainInterfaces().SingleOrDefault() ?? throw new InvalidGrainName(type);
     }
 
     /// <summary>
@@ -43,4 +43,12 @@ public static class GrainExtensions
         }
         return grainResult.AsReference<TGrainInterface>();
     }
+
+    /// <summary>
+    /// Gets the interfaces matching the grain class's activation naming convention.
+    /// </summary>
+    /// <param name="grainClass">The grain class.</param>
+    /// <returns>The matching types.</returns>
+    internal static IEnumerable<Type> GetConventionalGrainInterfaces(this Type grainClass) =>
+        grainClass.AllBaseAndImplementingTypes().Where(type => type.Name == $"I{grainClass.Name}");
 }

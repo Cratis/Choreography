@@ -34,4 +34,10 @@ public sealed record JobQuery
     /// Gets the maximum number of matching jobs to return.
     /// </summary>
     public int Take { get; init; } = 100;
+
+    /// <summary>
+    /// Gets the exclusive creation time and identity cursor for <see cref="IJobStorage.GetJobSummaries"/>.
+    /// Summary pages use this cursor instead of <see cref="Skip"/>.
+    /// </summary>
+    public (DateTimeOffset Created, JobId Id)? After { get; init; }
 }
