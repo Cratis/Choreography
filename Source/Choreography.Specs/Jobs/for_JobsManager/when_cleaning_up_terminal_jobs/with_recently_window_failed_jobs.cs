@@ -17,6 +17,15 @@ public class with_recently_window_failed_jobs : given.the_manager
     {
         _freshFailure = AddFailure(_now, _now.AddDays(-3));
         AddFailure(_now.AddHours(-2), _now.AddDays(-2));
+        var pagesRead = 0;
+        _jobStorage.When(storage => storage.GetJobs(Arg.Is<JobQuery>(query => query.Statuses.Contains(JobStatus.Failed))))
+            .Do(_ =>
+            {
+                if (++pagesRead > 3)
+                {
+                    throw new InvalidOperationException("Retention did not advance past the retained job");
+                }
+            });
         _jobStorage.RemoveTerminal(Arg.Any<JobId>(), Arg.Any<Guid?>(), Arg.Any<DateTimeOffset?>(), Arg.Any<int>())
             .Returns(call => Catch.Success(_storedJobs.RemoveAll(job => job.Id == call.Arg<JobId>()) > 0));
         _jobStorage.RemoveTerminal(Arg.Any<JobId>(), Arg.Any<Guid?>(), Arg.Any<DateTimeOffset?>())

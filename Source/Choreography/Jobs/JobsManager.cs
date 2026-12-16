@@ -358,7 +358,8 @@ public class JobsManager(
 
         var terminalJobCutoff = now - cleanupOptions.TerminalJobRetention;
         var pageSize = Math.Max(1, cleanupOptions.MaxTerminalJobsPerCleanup);
-        (DateTimeOffset Created, JobId Id)? cursor = null;
+        var seen = new HashSet<JobId>();
+        var skip = 0;
         do
         {
             var getTerminalJobs = await _jobStorage!.GetJobs(new JobQuery
@@ -366,7 +367,7 @@ public class JobsManager(
                 Statuses = _terminalStatuses,
                 CreatedBefore = terminalJobCutoff,
                 Take = pageSize,
-                After = cursor
+                Skip = skip
             });
             if (getTerminalJobs.TryGetException(out var exception))
             {
@@ -375,12 +376,17 @@ public class JobsManager(
             }
 
             var terminalJobs = getTerminalJobs.AsT0;
-            await CleanupTerminalJobs(terminalJobs, terminalJobCutoff);
+            var unseen = terminalJobs.Where(job => seen.Add(job.Id)).ToImmutableList();
+            var removed = await CleanupTerminalJobs(unseen, terminalJobCutoff);
+            if (terminalJobs.Count < pageSize || unseen.Count == 0)
+            {
+                return;
+            }
 
-            // Retained failures must not block later pages of expired jobs.
-            cursor = terminalJobs.Count == pageSize ? (terminalJobs[^1].Created, terminalJobs[^1].Id) : null;
+            // GetJobs supports offsets, not the GetJobSummaries cursor. Only surviving rows still occupy a slot.
+            skip += terminalJobs.Count - removed;
         }
-        while (drainTerminalBacklog && cursor is not null);
+        while (drainTerminalBacklog);
     }
 
     async Task RunScheduledCleanup()
@@ -872,22 +878,30 @@ public class JobsManager(
         }
     }
 
-    async Task CleanupTerminalJobs(IImmutableList<JobState> terminalJobs, DateTimeOffset cutoff)
+    async Task<int> CleanupTerminalJobs(ImmutableList<JobState> terminalJobs, DateTimeOffset cutoff)
     {
         if (terminalJobs.Count == 0)
         {
-            return;
+            return 0;
         }
 
         logger.FoundTerminalJobs(terminalJobs.Count);
-        await RunBounded(terminalJobs, options.Value.MaxConcurrentCleanup, job => RemoveTerminalJob(job, cutoff));
+        var removed = 0;
+        await RunBounded(terminalJobs, options.Value.MaxConcurrentCleanup, async job =>
+        {
+            if (await RemoveTerminalJob(job, cutoff))
+            {
+                removed++;
+            }
+        });
+        return removed;
     }
 
-    async Task RemoveTerminalJob(JobState job, DateTimeOffset cutoff)
+    async Task<bool> RemoveTerminalJob(JobState job, DateTimeOffset cutoff)
     {
         if (IsWithinWindowFailureRetention(job, cutoff) && await GetFencedTerminalRemovalSupport() is not false)
         {
-            return;
+            return false;
         }
 
         // A job can resume and fail again without changing its execution ID. Fence the delete by the observed history as well.
@@ -913,7 +927,7 @@ public class JobsManager(
 
         if (!removed)
         {
-            return;
+            return false;
         }
 
         // Clear legacy leftovers only after winning the row delete. New executions stamp their steps.
@@ -922,6 +936,7 @@ public class JobsManager(
         {
             await RemoveExecutionSteps(job.Id, executionId);
         }
+        return true;
     }
 
     async Task RemoveExecutionSteps(JobId jobId, Guid? executionId)

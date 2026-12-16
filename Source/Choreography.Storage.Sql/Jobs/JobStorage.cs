@@ -481,7 +481,7 @@ public class JobStorage(
         try
         {
             await using var dbContext = contextFactory();
-            IQueryable<Job>? query = dbContext.Jobs.Where(job => job.Id == jobId.Value && _terminalStatuses.Contains(job.Status)).Where(executionFilter);
+            var query = dbContext.Jobs.Where(job => job.Id == jobId.Value && _terminalStatuses.Contains(job.Status)).Where(executionFilter);
             if (createdBefore is { } cutoff)
             {
                 query = await ApplyCreationCutoff(dbContext, query, cutoff);
