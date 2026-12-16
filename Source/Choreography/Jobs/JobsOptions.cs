@@ -100,7 +100,7 @@ public class JobsOptions
     /// The bounded scan continues across timer ticks. Failure requires confirmation that no active silo advertises the type.
     /// A host that later knows the type can continue the job via <see cref="IJob.ResumeFailed"/>. Jobs in
     /// <see cref="JobStatus.PreparingSteps"/> and <see cref="JobStatus.StartingSteps"/> remain warn-only because they cannot continue after failure.
-    /// The window is ignored if storage does not support terminal removal fenced by status history.
+    /// The window is ignored if storage does not declare ordered summaries, conditional failure, and fenced terminal removal.
     /// Enable it only after every silo supports both fenced removal and continuing failed jobs from checkpoints.
     /// Defaults to <see cref="TimeSpan.Zero"/>. Zero or less, including <see cref="Timeout.InfiniteTimeSpan"/>, disables this window.
     /// </remarks>
@@ -112,7 +112,7 @@ public class JobsOptions
     /// <remarks>
     /// Completed-with-failures and failed jobs are retained for diagnostics, then removed with their regular and
     /// failed job steps. Jobs failed by <see cref="UnresolvableJobWindow"/> are retained from the time of failure
-    /// when storage supports terminal removal fenced by status history. Preparing, running, stopped, and removing jobs
+    /// and can only be removed with a history fence. Preparing, running, stopped, and removing jobs
     /// are never retention candidates. Defaults to 7 days; set to <see cref="Timeout.InfiniteTimeSpan"/> to retain terminal jobs indefinitely.
     /// </remarks>
     public TimeSpan TerminalJobRetention { get; init; } = TimeSpan.FromDays(7);

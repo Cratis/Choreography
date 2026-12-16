@@ -33,7 +33,7 @@ namespace Cratis.Choreography.Storage.Sql.Jobs;
 public class JobStorage(
     Func<JobsDbContext> contextFactory,
     IJobTypes jobTypes,
-    JsonSerializerOptions hostJsonSerializerOptions) : IJobStorage
+    JsonSerializerOptions hostJsonSerializerOptions) : IJobStorage, IJobWindowStorage
 {
     static readonly JobStatus[] _terminalStatuses = [JobStatus.CompletedSuccessfully, JobStatus.CompletedWithFailures, JobStatus.Failed];
     readonly JsonSerializerOptions _jsonSerializerOptions = WithJobStateConverter(hostJsonSerializerOptions, jobTypes);
@@ -52,6 +52,10 @@ public class JobStorage(
         JsonSerializerOptions hostJsonSerializerOptions,
         ILogger<JobStorage> logger)
         : this(contextFactory, jobTypes, hostJsonSerializerOptions) => _logger = logger;
+
+    /// <inheritdoc/>
+    public JobWindowCapabilities Capabilities => JobWindowCapabilities.OrderedSummaries | JobWindowCapabilities.ConditionalFail |
+        JobWindowCapabilities.FencedRemoval | JobWindowCapabilities.ReasonCode;
 
     /// <inheritdoc/>
     public async Task<Catch<JobState, JobError>> GetJob(JobId jobId)
@@ -513,6 +517,19 @@ public class JobStorage(
     }
 
 #pragma warning disable SA1202 // Keep these additions at the end to avoid conflicts with concurrent changes.
+    /// <inheritdoc/>
+    public Task<Catch<IImmutableList<JobSummary>>> GetSummaries(JobQuery query) => query.Take > 0
+        ? GetJobSummaries(query)
+        : Task.FromResult(Catch.Success<IImmutableList<JobSummary>>([]));
+
+    /// <inheritdoc/>
+    public Task<Catch<bool>> TryFail(JobId jobId, Guid? expectedExecutionId, JobStatus[] expectedStatuses, int expectedStatusChanges, JobStatusChanged change) =>
+        TryFailJob(jobId, expectedExecutionId, expectedStatuses, expectedStatusChanges, change);
+
+    /// <inheritdoc/>
+    public Task<Catch<bool>> TryRemoveTerminal(JobId jobId, Guid? expectedExecutionId, DateTimeOffset? createdBefore, int expectedStatusChanges) =>
+        RemoveTerminal(jobId, expectedExecutionId, createdBefore, expectedStatusChanges);
+
     /// <inheritdoc/>
     public async Task<Catch<IImmutableList<JobSummary>>> GetJobSummaries(JobQuery query)
     {

@@ -42,11 +42,13 @@ public class SqlJobsStorage(
         Jobs.JobsDbContext ContextFactory() => new(contextOptions);
         EnsureSchema(ContextFactory);
         var jsonSerializerOptions = serviceProvider.GetService<JsonSerializerOptions>() ?? new JsonSerializerOptions();
+        var jobs = new Jobs.JobStorage(ContextFactory, jobTypes, jsonSerializerOptions, serviceProvider.GetService<ILogger<Jobs.JobStorage>>() ?? NullLogger<Jobs.JobStorage>.Instance);
         storage = new JobsStorage(
-            new Jobs.JobStorage(ContextFactory, jobTypes, jsonSerializerOptions, serviceProvider.GetService<ILogger<Jobs.JobStorage>>() ?? NullLogger<Jobs.JobStorage>.Instance),
+            jobs,
             new Jobs.JobStepStorage(ContextFactory, jsonSerializerOptions))
         {
-            StepEvidence = new Jobs.JobStepEvidenceStorage(ContextFactory)
+            StepEvidence = new Jobs.JobStepEvidenceStorage(ContextFactory),
+            JobWindow = jobs
         };
         _storageByScopeAndNamespace.TryAdd(key, storage);
         return storage;

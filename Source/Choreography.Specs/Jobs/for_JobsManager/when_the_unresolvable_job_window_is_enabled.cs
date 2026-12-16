@@ -17,6 +17,8 @@ public class when_the_unresolvable_job_window_is_enabled : given.the_manager
     JobId[] _coverageChanged;
     JobId[] _legacy;
 
+    protected override bool HasWindowStorage => true;
+
     protected override JobsOptions CreateOptions() => new() { UnresolvableJobWindow = _window };
 
     protected override TimeProvider CreateTimeProvider() => _clock;
@@ -51,8 +53,8 @@ public class when_the_unresolvable_job_window_is_enabled : given.the_manager
             Add("JoiningHostJob", JobStatus.Running, (false, true)).Id,
             Add("LostCoverageJob", JobStatus.Running, (false, null)).Id
         ];
-        _jobStorage.RemoveTerminal(Arg.Any<JobId>(), Arg.Any<Guid?>(), Arg.Any<DateTimeOffset?>(), Arg.Any<int>()).Returns(Catch.Success(false));
-        _jobStorage.TryFailJob(Arg.Any<JobId>(), Arg.Any<Guid?>(), Arg.Any<JobStatus[]>(), Arg.Any<int>(), Arg.Any<JobStatusChanged>()).Returns(Catch.Success(true));
+        _windowStorage.TryRemoveTerminal(Arg.Any<JobId>(), Arg.Any<Guid?>(), Arg.Any<DateTimeOffset?>(), Arg.Any<int>()).Returns(Catch.Success(false));
+        _windowStorage.TryFail(Arg.Any<JobId>(), Arg.Any<Guid?>(), Arg.Any<JobStatus[]>(), Arg.Any<int>(), Arg.Any<JobStatusChanged>()).Returns(Catch.Success(true));
     }
 
     Task Because() => _silo.TimerRegistry.FireAllAsync();
@@ -62,29 +64,30 @@ public class when_the_unresolvable_job_window_is_enabled : given.the_manager
     {
         foreach (var job in _eligible)
         {
-            await _jobStorage.Received(1).TryFailJob(
+            await _windowStorage.Received(1).TryFail(
                 job.Id,
                 job.ExecutionId,
                 Arg.Is<JobStatus[]>(statuses => statuses.Length == 1 && statuses[0] == JobStatus.Running),
                 job.StatusChanges.Count,
-                Arg.Is<JobStatusChanged>(change => change.Status == JobStatus.Failed && change.Occurred == _clock.GetUtcNow()));
+                Arg.Is<JobStatusChanged>(change => change.Status == JobStatus.Failed && change.Occurred == _clock.GetUtcNow() &&
+                    change.ReasonCode == JobFailureReason.UnresolvableJobWindow));
         }
     }
 
     [Fact]
-    async Task should_not_fail_old_jobs_that_are_still_starting() => await _jobStorage.DidNotReceive().TryFailJob(
+    async Task should_not_fail_old_jobs_that_are_still_starting() => await _windowStorage.DidNotReceive().TryFail(
         Arg.Is<JobId>(id => _stillStarting.Contains(id)), Arg.Any<Guid?>(), Arg.Any<JobStatus[]>(), Arg.Any<int>(), Arg.Any<JobStatusChanged>());
 
     [Fact]
-    async Task should_not_fail_young_resolvable_advertised_or_unconfirmed_jobs() => await _jobStorage.DidNotReceive().TryFailJob(
+    async Task should_not_fail_young_resolvable_advertised_or_unconfirmed_jobs() => await _windowStorage.DidNotReceive().TryFail(
         Arg.Is<JobId>(id => _vetoed.Contains(id)), Arg.Any<Guid?>(), Arg.Any<JobStatus[]>(), Arg.Any<int>(), Arg.Any<JobStatusChanged>());
 
     [Fact]
-    async Task should_not_fail_jobs_if_coverage_changes_before_the_conditional_write() => await _jobStorage.DidNotReceive().TryFailJob(
+    async Task should_not_fail_jobs_if_coverage_changes_before_the_conditional_write() => await _windowStorage.DidNotReceive().TryFail(
         Arg.Is<JobId>(id => _coverageChanged.Contains(id)), Arg.Any<Guid?>(), Arg.Any<JobStatus[]>(), Arg.Any<int>(), Arg.Any<JobStatusChanged>());
 
     [Fact]
-    async Task should_not_fail_jobs_without_a_recoverable_checkpoint() => await _jobStorage.DidNotReceive().TryFailJob(
+    async Task should_not_fail_jobs_without_a_recoverable_checkpoint() => await _windowStorage.DidNotReceive().TryFail(
         Arg.Is<JobId>(id => _legacy.Contains(id)), Arg.Any<Guid?>(), Arg.Any<JobStatus[]>(), Arg.Any<int>(), Arg.Any<JobStatusChanged>());
 
     JobState Add(string name, JobStatus status, (bool? Initial, bool? Recheck) coverage, DateTimeOffset? lastStatusChange = null)

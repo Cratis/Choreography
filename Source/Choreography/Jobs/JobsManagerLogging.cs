@@ -1,6 +1,7 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
+using Cratis.Choreography.Storage.Jobs;
 using Microsoft.Extensions.Logging;
 
 namespace Cratis.Choreography.Jobs;
@@ -88,6 +89,9 @@ public static partial class JobsManagerLogMessages
 
     [LoggerMessage(LogLevel.Warning, "Unable to check whether job storage supports terminal removal fenced by status history")]
     public static partial void FailedToProbeFencedTerminalRemoval(this ILogger<JobsManager> logger, Exception exception);
+
+    [LoggerMessage(LogLevel.Warning, "UnresolvableJobWindow is ignored because job storage lacks capabilities: {MissingCapabilities}")]
+    public static partial void UnresolvableJobWindowRequiresCapabilities(this ILogger<JobsManager> logger, JobWindowCapabilities missingCapabilities);
 
     [LoggerMessage(LogLevel.Warning, "Job {JobId} of type {JobType} in status {Status} is waiting for an active host known to advertise its type")]
     public static partial void WaitingForHostThatKnowsJobType(this ILogger<JobsManager> logger, JobId jobId, JobType jobType, JobStatus status);

@@ -16,6 +16,8 @@ public class when_the_running_job_scan_reaches_its_limit : given.the_manager
     JobState _first;
     JobState _fifth;
 
+    protected override bool HasWindowStorage => true;
+
     protected override JobsOptions CreateOptions() => new()
     {
         UnresolvableJobWindow = TimeSpan.FromMinutes(30),
@@ -27,8 +29,8 @@ public class when_the_running_job_scan_reaches_its_limit : given.the_manager
     {
         _jobTypes.GetClrTypeFor(_registeredType).Returns(Result.Success<Type, IJobTypes.GetClrTypeForError>(typeof(NullJobWithSomeRequest)));
         _jobTypeCoverage.IsAdvertised(_unresolvableType).Returns(false);
-        _jobStorage.RemoveTerminal(Arg.Any<JobId>(), Arg.Any<Guid?>(), Arg.Any<DateTimeOffset?>(), Arg.Any<int>()).Returns(Catch.Success(false));
-        _jobStorage.TryFailJob(Arg.Any<JobId>(), Arg.Any<Guid?>(), Arg.Any<JobStatus[]>(), Arg.Any<int>(), Arg.Any<JobStatusChanged>()).Returns(Catch.Success(true));
+        _windowStorage.TryRemoveTerminal(Arg.Any<JobId>(), Arg.Any<Guid?>(), Arg.Any<DateTimeOffset?>(), Arg.Any<int>()).Returns(Catch.Success(false));
+        _windowStorage.TryFail(Arg.Any<JobId>(), Arg.Any<Guid?>(), Arg.Any<JobStatus[]>(), Arg.Any<int>(), Arg.Any<JobStatusChanged>()).Returns(Catch.Success(true));
         _first = Add(_registeredType, 0);
         for (var i = 1; i < 4; i++)
         {
@@ -41,10 +43,10 @@ public class when_the_running_job_scan_reaches_its_limit : given.the_manager
     async Task should_reach_the_fifth_job_on_the_second_tick_even_with_the_preparing_job_timeout_off()
     {
         await _silo.TimerRegistry.FireAllAsync();
-        await _jobStorage.DidNotReceive().TryFailJob(_fifth.Id, _fifth.ExecutionId, Arg.Any<JobStatus[]>(), 2, Arg.Any<JobStatusChanged>());
+        await _windowStorage.DidNotReceive().TryFail(_fifth.Id, _fifth.ExecutionId, Arg.Any<JobStatus[]>(), 2, Arg.Any<JobStatusChanged>());
 
         await _silo.TimerRegistry.FireAllAsync();
-        await _jobStorage.Received(1).TryFailJob(_fifth.Id, _fifth.ExecutionId, Arg.Any<JobStatus[]>(), 2, Arg.Any<JobStatusChanged>());
+        await _windowStorage.Received(1).TryFail(_fifth.Id, _fifth.ExecutionId, Arg.Any<JobStatus[]>(), 2, Arg.Any<JobStatusChanged>());
     }
 
     [Fact]
@@ -53,10 +55,10 @@ public class when_the_running_job_scan_reaches_its_limit : given.the_manager
         await _silo.TimerRegistry.FireAllAsync();
         _first.Type = _unresolvableType;
         await _silo.TimerRegistry.FireAllAsync();
-        await _jobStorage.DidNotReceive().TryFailJob(_first.Id, _first.ExecutionId, Arg.Any<JobStatus[]>(), 2, Arg.Any<JobStatusChanged>());
+        await _windowStorage.DidNotReceive().TryFail(_first.Id, _first.ExecutionId, Arg.Any<JobStatus[]>(), 2, Arg.Any<JobStatusChanged>());
 
         await _silo.TimerRegistry.FireAllAsync();
-        await _jobStorage.Received(1).TryFailJob(_first.Id, _first.ExecutionId, Arg.Any<JobStatus[]>(), 2, Arg.Any<JobStatusChanged>());
+        await _windowStorage.Received(1).TryFail(_first.Id, _first.ExecutionId, Arg.Any<JobStatus[]>(), 2, Arg.Any<JobStatusChanged>());
     }
 
     [Fact]
@@ -74,7 +76,7 @@ public class when_the_running_job_scan_reaches_its_limit : given.the_manager
             await _silo.TimerRegistry.FireAllAsync();
         }
 
-        await _jobStorage.Received(1).TryFailJob(_first.Id, _first.ExecutionId, Arg.Any<JobStatus[]>(), 2, Arg.Any<JobStatusChanged>());
+        await _windowStorage.Received(1).TryFail(_first.Id, _first.ExecutionId, Arg.Any<JobStatus[]>(), 2, Arg.Any<JobStatusChanged>());
     }
 
     JobState Add(JobType type, int creationOffset)

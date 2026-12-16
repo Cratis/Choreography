@@ -70,12 +70,14 @@ public class MongoDBJobsStorage(
             options.Value.TransientRetryBaseDelay,
             TimeProvider.System,
             _loggerFactory.CreateLogger<TransientRetry>());
+        var jobs = new Jobs.JobStorage(database, jobTypes, _loggerFactory.CreateLogger<Jobs.JobStorage>(), retry);
         storage = new JobsStorage(
-            new Jobs.JobStorage(database, jobTypes, _loggerFactory.CreateLogger<Jobs.JobStorage>(), retry),
+            jobs,
             new Jobs.JobStepStorage(database, retry))
         {
             StepPlans = new Jobs.JobStepPlanStorage(database, retry),
-            StepEvidence = new Jobs.JobStepEvidenceStorage(database, retry)
+            StepEvidence = new Jobs.JobStepEvidenceStorage(database, retry),
+            JobWindow = jobs
         };
         return _storageByScopeAndNamespace.GetOrAdd(key, storage);
     }

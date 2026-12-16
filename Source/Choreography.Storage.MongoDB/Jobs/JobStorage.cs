@@ -27,7 +27,7 @@ namespace Cratis.Choreography.Storage.MongoDB.Jobs;
 /// </remarks>
 /// <param name="database"><see cref="IMongoDatabase"/> for persistence.</param>
 /// <param name="jobTypes"><see cref="IJobTypes"/> that knows about <see cref="JobType"/>.</param>
-public class JobStorage(IMongoDatabase database, IJobTypes jobTypes) : IJobStorage
+public class JobStorage(IMongoDatabase database, IJobTypes jobTypes) : IJobStorage, IJobWindowStorage
 {
     const string StatusElementName = "status";
     const string TypeElementName = "type";
@@ -57,6 +57,10 @@ public class JobStorage(IMongoDatabase database, IJobTypes jobTypes) : IJobStora
     /// <param name="retry">The <see cref="TransientRetry"/> applied to storage operations.</param>
     public JobStorage(IMongoDatabase database, IJobTypes jobTypes, ILogger<JobStorage> logger, TransientRetry retry)
         : this(database, jobTypes, logger) => _retry = retry;
+
+    /// <inheritdoc/>
+    public JobWindowCapabilities Capabilities => JobWindowCapabilities.OrderedSummaries | JobWindowCapabilities.ConditionalFail |
+        JobWindowCapabilities.FencedRemoval | JobWindowCapabilities.ReasonCode;
 
     /// <summary>
     /// Gets the indexes maintained on the jobs collection.
@@ -529,6 +533,19 @@ public class JobStorage(IMongoDatabase database, IJobTypes jobTypes) : IJobStora
 
 #pragma warning disable SA1202 // Keep these additions at the end to avoid conflicts with concurrent changes.
     /// <inheritdoc/>
+    public Task<Catch<IImmutableList<JobSummary>>> GetSummaries(JobQuery query) => query.Take > 0
+        ? GetJobSummaries(query)
+        : Task.FromResult(Catch.Success<IImmutableList<JobSummary>>([]));
+
+    /// <inheritdoc/>
+    public Task<Catch<bool>> TryFail(JobId jobId, Guid? expectedExecutionId, JobStatus[] expectedStatuses, int expectedStatusChanges, JobStatusChanged change) =>
+        TryFailJob(jobId, expectedExecutionId, expectedStatuses, expectedStatusChanges, change);
+
+    /// <inheritdoc/>
+    public Task<Catch<bool>> TryRemoveTerminal(JobId jobId, Guid? expectedExecutionId, DateTimeOffset? createdBefore, int expectedStatusChanges) =>
+        RemoveTerminal(jobId, expectedExecutionId, createdBefore, expectedStatusChanges);
+
+    /// <inheritdoc/>
     public async Task<Catch<IImmutableList<JobSummary>>> GetJobSummaries(JobQuery query)
     {
         try
@@ -546,7 +563,7 @@ public class JobStorage(IMongoDatabase database, IJobTypes jobTypes) : IJobStora
                         Limit = query.Take > 0 ? query.Take : null,
                         Projection = Builders<JobState>.Projection.Include("_id").Include(TypeElementName).Include(StatusElementName)
                             .Include(CreatedElementName).Include(ExecutionIdElementName).Include("statusChanges.occurred").Include("statusChanges.status")
-                            .Include("statusChanges.exceptionMessages")
+                            .Include("statusChanges.exceptionMessages").Include("statusChanges.reasonCode")
                     }).ConfigureAwait(false);
                 var summaries = ImmutableList.CreateBuilder<JobSummary>();
                 while (await cursor.MoveNextAsync().ConfigureAwait(false))

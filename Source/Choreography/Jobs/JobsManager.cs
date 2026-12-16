@@ -48,7 +48,6 @@ public partial class JobsManager(
 
     IJobTypeCoverage? _jobTypeCoverage;
     TimeProvider _timeProvider = TimeProvider.System;
-    bool? _supportsFencedTerminalRemoval;
 
     CancellationTokenSource _rehydrationCancellation = null!;
     IDisposable? _deactivationSubscription;
@@ -347,9 +346,10 @@ public partial class JobsManager(
 
     async Task<bool> CleanupTerminalSummaries(JobQuery query, DateTimeOffset cutoff, bool drainTerminalBacklog)
     {
+        var windowStore = GetWindowSupport();
         do
         {
-            var result = await _jobStorage!.GetJobSummaries(query);
+            var result = windowStore is not null ? await windowStore.GetSummaries(query) : await _jobStorage!.GetJobSummaries(query);
             if (result.TryGetException(out var exception))
             {
                 if (exception is NotSupportedException && query.After is null)
@@ -710,7 +710,7 @@ public partial class JobsManager(
         // Window failures are stamped with the injected clock, not the creation clock used by the cutoff.
         var withinFailureRetention = job.WasFailedByUnresolvableJobWindow &&
             job.LastStatusChangeOccurred >= _timeProvider.GetUtcNow() - options.Value.TerminalJobRetention;
-        if (withinFailureRetention && await GetFencedTerminalRemovalSupport() is not false)
+        if (withinFailureRetention)
         {
             return false;
         }
@@ -745,42 +745,23 @@ public partial class JobsManager(
         return true;
     }
 
-    async Task<bool?> GetFencedTerminalRemovalSupport()
-    {
-        if (_supportsFencedTerminalRemoval.HasValue)
-        {
-            return _supportsFencedTerminalRemoval;
-        }
-
-        // A negative history count never matches. This distinguishes a supported conditional miss from the default member.
-        var probe = await _jobStorage!.RemoveTerminal(JobId.NotSet, null, null, -1);
-        if (probe.TryGetResult(out var removed))
-        {
-            _supportsFencedTerminalRemoval = !removed;
-        }
-        else if (probe.TryGetException(out var exception))
-        {
-            if (exception is NotSupportedException)
-            {
-                _supportsFencedTerminalRemoval = false;
-            }
-            else
-            {
-                logger.FailedToProbeFencedTerminalRemoval(exception);
-            }
-        }
-        return _supportsFencedTerminalRemoval;
-    }
-
     async Task<Catch<bool>> RemoveObservedTerminal(JobSummary job, DateTimeOffset cutoff)
     {
         // A job can resume and fail again without changing its execution ID. Fence the delete by the observed history as well.
-        var removeJob = await _jobStorage!.RemoveTerminal(job.Id, job.ExecutionId, cutoff, job.StatusChanges);
-        if (removeJob.TryGetException(out var unsupported) && unsupported is NotSupportedException)
+        var store = GetWindowSupport();
+        if (store is not null)
         {
-            removeJob = await _jobStorage!.RemoveTerminal(job.Id, job.ExecutionId, cutoff);
+            return await store.TryRemoveTerminal(job.Id, job.ExecutionId, cutoff, job.StatusChanges);
         }
-        return removeJob;
+
+        var removeJob = await _jobStorage!.RemoveTerminal(job.Id, job.ExecutionId, cutoff, job.StatusChanges);
+        if (job.WasFailedByUnresolvableJobWindow)
+        {
+            return removeJob;
+        }
+        return removeJob.TryGetException(out var unsupported) && unsupported is NotSupportedException
+            ? await _jobStorage!.RemoveTerminal(job.Id, job.ExecutionId, cutoff)
+            : removeJob;
     }
 
     async Task RemoveExecutionSteps(JobId jobId, Guid? executionId)

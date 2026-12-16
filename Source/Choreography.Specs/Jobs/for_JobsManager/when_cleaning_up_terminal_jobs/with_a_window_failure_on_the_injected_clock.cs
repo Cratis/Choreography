@@ -12,6 +12,8 @@ public class with_a_window_failure_on_the_injected_clock : given.the_manager
     readonly AdjustableClock _clock = new();
     JobState _job;
 
+    protected override bool HasWindowStorage => true;
+
     protected override JobsOptions CreateOptions() => new()
     {
         TerminalJobRetention = TimeSpan.FromHours(1),
@@ -39,13 +41,13 @@ public class with_a_window_failure_on_the_injected_clock : given.the_manager
         };
         _storedJobs.Add(_job);
         _jobTypeCoverage.IsAdvertised(_job.Type).Returns(false);
-        _jobStorage.TryFailJob(_job.Id, _job.ExecutionId, Arg.Any<JobStatus[]>(), 2, Arg.Any<JobStatusChanged>()).Returns(call =>
+        _windowStorage.TryFail(_job.Id, _job.ExecutionId, Arg.Any<JobStatus[]>(), 2, Arg.Any<JobStatusChanged>()).Returns(call =>
         {
             _job.Status = JobStatus.Failed;
             _job.StatusChanges.Add(call.Arg<JobStatusChanged>());
             return Catch.Success(true);
         });
-        _jobStorage.RemoveTerminal(Arg.Any<JobId>(), Arg.Any<Guid?>(), Arg.Any<DateTimeOffset?>(), Arg.Any<int>())
+        _windowStorage.TryRemoveTerminal(Arg.Any<JobId>(), Arg.Any<Guid?>(), Arg.Any<DateTimeOffset?>(), Arg.Any<int>())
             .Returns(call => Catch.Success(_storedJobs.RemoveAll(job => job.Id == call.Arg<JobId>()) > 0));
     }
 

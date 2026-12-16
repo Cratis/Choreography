@@ -25,6 +25,7 @@ public class the_manager : Specification
     protected JobsManagerKey _managerKey;
     protected IJobsStorage _jobsStorage;
     protected IJobStorage _jobStorage;
+    protected IJobWindowStorage _windowStorage;
     protected IJobStepStorage _jobStepStorage;
     protected IJobTypes _jobTypes;
     protected IJobTypeCoverage _jobTypeCoverage;
@@ -45,11 +46,18 @@ public class the_manager : Specification
         _storedJobs = [];
         _jobsStorage = Substitute.For<IJobsStorage>();
         _jobStorage = Substitute.For<job_storage>();
+        _windowStorage = Substitute.For<IJobWindowStorage>();
+        _windowStorage.Capabilities.Returns(WindowCapabilities);
+        _windowStorage.GetSummaries(Arg.Any<JobQuery>()).Returns(call => ReadSummaries(call.Arg<JobQuery>()));
         _jobStepStorage = Substitute.For<step_storage>();
         _jobTypes = Substitute.For<IJobTypes>();
         _jobTypeCoverage = Substitute.For<IJobTypeCoverage>();
         _jobTypeCoverage.IsAdvertised(Arg.Any<JobType>()).Returns((bool?)null);
-        _jobsStorage.GetFor(Arg.Any<string>(), Arg.Any<string>()).Returns(new JobsStorage(_jobStorage, _jobStepStorage) { StepPlans = CreatePlanStore() });
+        _jobsStorage.GetFor(Arg.Any<string>(), Arg.Any<string>()).Returns(new JobsStorage(_jobStorage, _jobStepStorage)
+        {
+            StepPlans = CreatePlanStore(),
+            JobWindow = HasWindowStorage ? _windowStorage : null
+        });
         _jobTypes.GetClrTypeFor(Arg.Any<JobType>()).Returns(Result.Failed<Type, IJobTypes.GetClrTypeForError>(IJobTypes.GetClrTypeForError.CouldNotFindType));
 
         _jobStorage.GetJobs(Arg.Any<JobStatus[]>()).Returns(_ => Task.FromResult(Catch.Success<IImmutableList<JobState>>([.. _storedJobs])));
@@ -174,6 +182,11 @@ public class the_manager : Specification
     }
 
     protected virtual JobsOptions CreateOptions() => new();
+
+    protected virtual bool HasWindowStorage => false;
+
+    protected virtual JobWindowCapabilities WindowCapabilities =>
+        JobWindowCapabilities.OrderedSummaries | JobWindowCapabilities.ConditionalFail | JobWindowCapabilities.FencedRemoval;
 
     protected virtual TimeProvider CreateTimeProvider() => TimeProvider.System;
 

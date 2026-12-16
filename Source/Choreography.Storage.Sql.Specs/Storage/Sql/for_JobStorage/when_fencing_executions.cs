@@ -29,9 +29,19 @@ public class when_fencing_executions : execution_fencing
     [Fact] void should_find_step_owners_for_orphan_cleanup() => FindStepOwnersForOrphanCleanup();
     [Fact] Task should_remove_only_the_observed_terminal_checkpoint() => RemoveOnlyTheObservedTerminalCheckpoint();
     [Fact] Task should_page_over_terminal_metadata_for_unknown_types() => ReadTerminalMetadataWithinTheSweep();
+    [Fact] Task should_fence_window_failure_and_removal_across_resume() => FenceWindowFailureAndRemovalAcrossResume();
+    [Fact] Task should_read_legacy_failure_without_reason_code() => ReadLegacyFailureWithoutReasonCode(RemoveReasonCodeField);
     [Fact] Task should_remove_only_unstamped_steps_for_the_job() => RemoveOnlyUnstampedStepsForTheJob();
 
     void Destroy() => _connection.Dispose();
+
+    async Task RemoveReasonCodeField(JobId id)
+    {
+        await using var command = _connection.CreateCommand();
+        command.CommandText = "UPDATE Jobs SET StateJson = json_remove(StateJson, '$.statusChanges[1].reasonCode') WHERE Id = $id COLLATE NOCASE";
+        command.Parameters.AddWithValue("$id", id.Value.ToString());
+        (await command.ExecuteNonQueryAsync()).ShouldEqual(1);
+    }
 
     JobsStorage CreateStorage()
     {
@@ -42,6 +52,7 @@ public class when_fencing_executions : execution_fencing
         context.Database.Migrate();
         var serializerOptions = new JsonSerializerOptions();
         serializerOptions.Converters.Add(new ConceptAsJsonConverterFactory());
-        return new(new JobStorage(CreateContext, Substitute.For<IJobTypes>(), serializerOptions), new JobStepStorage(CreateContext));
+        var jobs = new JobStorage(CreateContext, Substitute.For<IJobTypes>(), serializerOptions);
+        return new(jobs, new JobStepStorage(CreateContext)) { JobWindow = jobs };
     }
 }

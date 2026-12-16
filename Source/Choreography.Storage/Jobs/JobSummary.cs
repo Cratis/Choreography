@@ -39,8 +39,8 @@ public sealed record JobSummary(JobId Id, JobType Type, JobStatus Status, DateTi
         return new(job.Id, job.Type, job.Status, job.Created, count, latest?.Occurred, job.ExecutionId)
         {
             HasRunningCheckpoint = job.Status is JobStatus.Running && HasRunningCheckpointIn(job.StatusChanges.Select(change => change.Status)),
-            WasFailedByUnresolvableJobWindow = job.Status is JobStatus.Failed && count > 1 &&
-                IsUnresolvableRunningFailure(job.Type, job.StatusChanges[^2].Status, latest)
+            WasFailedByUnresolvableJobWindow = job.Status is JobStatus.Failed &&
+                IsUnresolvableRunningFailure(job.Type, count > 1 ? job.StatusChanges[^2].Status : JobStatus.None, latest)
         };
     }
 
@@ -59,8 +59,9 @@ public sealed record JobSummary(JobId Id, JobType Type, JobStatus Status, DateTi
     /// <param name="latest">The latest change.</param>
     /// <returns>Whether the running job failed because its type was unresolvable.</returns>
     public static bool IsUnresolvableRunningFailure(JobType type, JobStatus previous, JobStatusChanged? latest) =>
-        previous is JobStatus.Running && latest is { Status: JobStatus.Failed } &&
-        latest.ExceptionMessages.Contains(UnresolvableJobFailureMessage(type), StringComparer.Ordinal);
+        latest is { Status: JobStatus.Failed } && (latest.ReasonCode is { } reason
+            ? reason == JobFailureReason.UnresolvableJobWindow
+            : previous is JobStatus.Running && latest.ExceptionMessages.Contains(UnresolvableJobFailureMessage(type), StringComparer.Ordinal));
 
     /// <summary>
     /// Checks whether startup was recorded before the job reached its current running status.
