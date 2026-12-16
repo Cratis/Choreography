@@ -9,11 +9,19 @@ namespace Cratis.Choreography.Jobs.for_JobGrainStorageProvider;
 
 public class when_automatically_clearing_a_completed_job : Specification
 {
-    [Theory]
-    [InlineData(JobStatus.CompletedSuccessfully, true)]
-    [InlineData(JobStatus.CompletedWithFailures, true)]
-    [InlineData(JobStatus.CompletedSuccessfully, false)]
-    public async Task should_remove_only_steps_owned_by_the_completed_execution(JobStatus status, bool has_execution_stamp)
+    [Fact]
+    public Task should_remove_only_steps_owned_by_the_completed_execution_when_it_completed_successfully() =>
+        RemoveOnlyStepsOwnedByTheCompletedExecution(JobStatus.CompletedSuccessfully, true);
+
+    [Fact]
+    public Task should_remove_only_steps_owned_by_the_completed_execution_when_it_completed_with_failures() =>
+        RemoveOnlyStepsOwnedByTheCompletedExecution(JobStatus.CompletedWithFailures, true);
+
+    [Fact]
+    public Task should_remove_every_step_of_a_completed_job_without_an_execution_stamp() =>
+        RemoveOnlyStepsOwnedByTheCompletedExecution(JobStatus.CompletedSuccessfully, false);
+
+    static async Task RemoveOnlyStepsOwnedByTheCompletedExecution(JobStatus status, bool has_execution_stamp)
     {
         var key = new JobKey("scope", "namespace");
         var jobId = JobId.New();

@@ -10,15 +10,19 @@ using JobStorageError = Cratis.Choreography.Storage.Jobs.JobError;
 
 namespace Cratis.Choreography.Jobs.for_Job.when_restarting;
 
+[PerFactSpecificationLifecycle]
 public class and_the_replacement_acknowledgement_is_lost : given.the_job
 {
     readonly Guid _failedExecution = Guid.NewGuid();
     Guid? _durableExecution;
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task should_start_the_durable_execution(bool write_reports_an_exception)
+    [Fact]
+    public Task should_start_the_durable_execution_when_the_write_reports_failure() => StartTheDurableExecution(false);
+
+    [Fact]
+    public Task should_start_the_durable_execution_when_the_write_reports_an_exception() => StartTheDurableExecution(true);
+
+    async Task StartTheDurableExecution(bool write_reports_an_exception)
     {
         var step = AddJobStep(JobStepId.New());
         step.Setup(_ => _.Start(It.IsAny<GrainId>())).ReturnsAsync(Result<StartJobStepError>.Failed(StartJobStepError.Completed));
