@@ -240,11 +240,15 @@ public class JobStorage(IMongoDatabase database, IJobTypes jobTypes) : IJobStora
         RemoveTerminal(jobId, TerminalFilter(createdBefore) & ExecutionFilter<JobState>(expectedExecutionId));
 
     /// <inheritdoc/>
-    public async Task<Catch<bool>> TryReopenFailed<TJobState>(JobId jobId, Guid? expectedExecutionId, TJobState reopened)
+    public Task<Catch<bool>> TryReopenFailed<TJobState>(JobId jobId, Guid? expectedExecutionId, TJobState reopened) =>
+        TryReopen(jobId, expectedExecutionId, JobStatus.Failed, reopened);
+
+    /// <inheritdoc/>
+    public async Task<Catch<bool>> TryReopen<TJobState>(JobId jobId, Guid? expectedExecutionId, JobStatus expectedStatus, TJobState reopened)
     {
         try
         {
-            var filter = GetIdFilter<TJobState>(jobId) & StatusFilter<TJobState>([JobStatus.Failed]) & ExecutionFilter<TJobState>(expectedExecutionId);
+            var filter = GetIdFilter<TJobState>(jobId) & StatusFilter<TJobState>([expectedStatus]) & ExecutionFilter<TJobState>(expectedExecutionId);
 
             // Use the driver's retryable write, not an application retry which could report a miss after an acknowledged-lost hit.
             var replaced = await GetTypedCollection<TJobState>().ReplaceOneAsync(filter, reopened, new ReplaceOptions { IsUpsert = false }).ConfigureAwait(false);

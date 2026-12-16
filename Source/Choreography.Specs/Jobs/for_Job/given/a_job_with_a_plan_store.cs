@@ -15,6 +15,7 @@ public class a_job_with_a_plan_store : a_job_with_a_durable_plan
 {
     protected JobStepPlanStorage _planStore = new();
     protected Guid _incarnation;
+    protected bool _planReadFails;
     protected bool _planRemovalFails;
     protected bool _planRemovalThrows;
     protected bool _stateWasDurableBeforePlanSave;
@@ -45,7 +46,9 @@ public class a_job_with_a_plan_store : a_job_with_a_durable_plan
             return owner._planStore.Save(jobId, incarnation, plan);
         }
 
-        public Task<Catch<IReadOnlyList<PlannedJobStep>>> GetForJob(JobId jobId, Guid incarnation) => owner._planStore.GetForJob(jobId, incarnation);
+        public Task<Catch<IReadOnlyList<PlannedJobStep>>> GetForJob(JobId jobId, Guid incarnation) => owner._planReadFails
+            ? Task.FromException<Catch<IReadOnlyList<PlannedJobStep>>>(new TimeoutException())
+            : owner._planStore.GetForJob(jobId, incarnation);
 
         public Task<Catch<IReadOnlyList<JobStepPlanKey>>> GetJobsWithPlans() => owner._planStore.GetJobsWithPlans();
 

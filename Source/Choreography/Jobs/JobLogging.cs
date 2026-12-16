@@ -281,6 +281,18 @@ public static partial class JobLogMessages
     [LoggerMessage(LogLevel.Warning, "Could not remove the stored step plan of the job; it is left for the cleanup of orphaned step plans")]
     internal static partial void FailedRemovingStoredStepPlan(this ILogger<IJob> logger, Exception exception);
 
+    [LoggerMessage(LogLevel.Warning, "Could not read the step success evidence of the job; finalization is deferred")]
+    internal static partial void FailedReadingSuccessEvidence(this ILogger<IJob> logger, Exception exception);
+
+    [LoggerMessage(LogLevel.Warning, "The step success evidence of the job is inconsistent with its recorded plan of {Planned} steps; finalization is deferred")]
+    internal static partial void InconsistentSuccessEvidence(this ILogger<IJob> logger, int planned);
+
+    [LoggerMessage(LogLevel.Warning, "Deferring finalization of the job: {Planned} steps are planned, {Succeeded} have success evidence and {Unsuccessful} failed or never started")]
+    internal static partial void DeferringFinalizationWithoutSuccessEvidence(this ILogger<IJob> logger, int planned, int succeeded, int unsuccessful);
+
+    [LoggerMessage(LogLevel.Warning, "The execution has no success evidence (it began before it was recorded); inferring success from the absence of step rows")]
+    internal static partial void FinalizingFromAbsenceOfStepRows(this ILogger<IJob> logger);
+
     [LoggerMessage(LogLevel.Warning, "Job could not finish its removal; it will try again in {Delay}")]
     internal static partial void SchedulingRemovalFinalizationRetry(this ILogger<IJob> logger, TimeSpan delay);
 }

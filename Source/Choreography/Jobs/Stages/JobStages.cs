@@ -93,6 +93,40 @@ public static class JobStages
         return reconciled.Count > 1 ? reconciled : [];
     }
 
+    /// <summary>
+    /// Rebuild the progress of each stage from the persisted steps and the durable success evidence of the execution.
+    /// </summary>
+    /// <param name="steps">The persisted <see cref="JobStepState"/> of every step still in storage.</param>
+    /// <param name="planned">The <see cref="JobStageProgress"/> the job had before it was rebuilt.</param>
+    /// <param name="evidence">The planned and succeeded counts per stage.</param>
+    /// <returns>The <see cref="JobStageProgress"/> for each stage, in the order they run - empty when every step is in the same stage.</returns>
+    /// <remarks>
+    /// A stage with no rows left is completed only when its success markers cover every step planned in it.
+    /// </remarks>
+    internal static IList<JobStageProgress> Reconcile(IEnumerable<JobStepState> steps, IEnumerable<JobStageProgress> planned, IReadOnlyList<JobStepEvidenceCount> evidence)
+    {
+        var rows = steps.ToList();
+        var previous = planned.ToList();
+        var reconciled = evidence
+            .OrderBy(_ => _.Stage.Value)
+            .Select(counts =>
+            {
+                var stageRows = rows.Where(step => step.Stage == counts.Stage).ToList();
+                var notSucceeded = stageRows.Count(step => !step.Status.IsSuccessful());
+                return new JobStageProgress
+                {
+                    Stage = counts.Stage,
+                    IsStarted = stageRows.Exists(step => step.Status is not JobStepStatus.Unknown) || counts.Succeeded > 0 || previous.Exists(stage => stage.Stage == counts.Stage && stage.IsStarted),
+                    TotalSteps = counts.Planned,
+                    SuccessfulSteps = Math.Max(0, Math.Min(counts.Succeeded, counts.Planned - notSucceeded)),
+                    FailedSteps = stageRows.Count(step => step.Status.IsFailed()),
+                    UnreachableSteps = stageRows.Count(step => step.Status is JobStepStatus.Unreachable)
+                };
+            })
+            .ToList();
+        return reconciled.Count > 1 ? reconciled : [];
+    }
+
     static bool IsSuccessful(this JobStepStatus status) => status is JobStepStatus.CompletedSuccessfully;
 
     static bool IsFailed(this JobStepStatus status) => status is JobStepStatus.CompletedWithFailure or JobStepStatus.Failed;

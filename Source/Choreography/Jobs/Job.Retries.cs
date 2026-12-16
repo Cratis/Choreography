@@ -53,11 +53,13 @@ public abstract partial class Job<TRequest, TJobState>
             }
 
             var counted = (Progress: State.Progress with { }, Outcomes: State.CompletedStepsCounted.ToList());
-            var written = await WriteOrUndo(() =>
-            {
-                UncountFailures(failed);
-                StatusChanged(JobStatus.Running);
-            });
+            var written = await WriteOrUndo(
+                () =>
+                {
+                    UncountFailures(failed);
+                    StatusChanged(JobStatus.Running);
+                },
+                JobStatus.CompletedWithFailures);
             if (written.TryGetException(out _))
             {
                 (State.Progress, State.CompletedStepsCounted) = counted;

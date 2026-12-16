@@ -116,6 +116,24 @@ public class JobState
     public Guid? StoredStepPlanIncarnation { get; set; }
 
     /// <summary>
+    /// Gets or sets the execution whose step plan was recorded as success evidence, or null when none was.
+    /// </summary>
+    /// <remarks>
+    /// Null reads as no evidence, and the execution then uses the legacy completion inference. Custom storage
+    /// providers must persist this member.
+    /// </remarks>
+    public Guid? SuccessEvidenceExecutionId { get; set; }
+
+    /// <summary>
+    /// Gets or sets the number of steps in the plan recorded as success evidence, or null when none was.
+    /// </summary>
+    /// <remarks>
+    /// Written once per execution and never rewritten by recovery. Null reads as no evidence. Custom storage
+    /// providers must persist this member.
+    /// </remarks>
+    public int? PlannedSteps { get; set; }
+
+    /// <summary>
     /// Gets or sets the request associated with the job.
     /// </summary>
     public IJobRequest Request { get; set; } = default!;

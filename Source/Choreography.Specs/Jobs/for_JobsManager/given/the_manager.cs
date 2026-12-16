@@ -156,6 +156,7 @@ public class the_manager : Specification
         public abstract Task<Catch<bool>> RemoveTerminal(JobId jobId);
         public abstract Task<Catch<bool>> RemoveTerminal(JobId jobId, Guid? expectedExecutionId, DateTimeOffset? createdBefore);
         public abstract Task<Catch<bool>> TryReopenFailed<TJobState>(JobId jobId, Guid? expectedExecutionId, TJobState reopened);
+        public abstract Task<Catch<bool>> TryReopen<TJobState>(JobId jobId, Guid? expectedExecutionId, JobStatus expectedStatus, TJobState reopened);
         public abstract Task<Catch<TJobState, Storage.Jobs.JobError>> Read<TJobState>(JobId jobId);
         public abstract Task<Catch<None, Storage.Jobs.JobError>> Save<TJobState>(JobId jobId, TJobState state);
         public abstract Task<Catch<IImmutableList<TJobState>, Storage.Jobs.JobError>> GetJobs<TJobType, TJobState>(params JobStatus[] statuses);

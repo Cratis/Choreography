@@ -35,8 +35,7 @@ public abstract partial class Job<TRequest, TJobState>
         if (State.Status is JobStatus.StartingSteps && State.Progress is { TotalSteps: > 0, IsCompleted: true })
         {
             _logger.FinalizingJobLeftStartingStepsAfterAllStepsCompleted();
-            _ = await HandleCompletionResult(await HandleCompletion());
-            return ResumeJobSuccess.JobIsCompleted;
+            return await FinalizeOnResume();
         }
 
         return null;
@@ -79,8 +78,7 @@ public abstract partial class Job<TRequest, TJobState>
         if (State.Status is JobStatus.Running && State.Progress.IsCompleted)
         {
             _logger.FinalizingJobLeftRunningAfterAllStepsCompleted();
-            _ = await HandleCompletionResult(await HandleCompletion());
-            return ResumeJobSuccess.JobIsCompleted;
+            return await FinalizeOnResume();
         }
 
         if (State.Status is JobStatus.Running && await ResumeStagesLeftBetween() is { } resumedStages)
@@ -89,6 +87,15 @@ public abstract partial class Job<TRequest, TJobState>
         }
 
         return await RecoverFromStatus();
+    }
+
+    async Task<Result<ResumeJobSuccess, ResumeJobError>> FinalizeOnResume()
+    {
+        var completion = await HandleCompletion();
+        _ = await HandleCompletionResult(completion);
+        return completion.TryGetResult(out var status) && status is HandleCompletionSuccess.AllStepsNotCompletedYet
+            ? Result.Failed<ResumeJobSuccess, ResumeJobError>(CannotResumeJobError.JobCannotBeResumed)
+            : ResumeJobSuccess.JobIsCompleted;
     }
 
     async Task<Result<ResumeJobSuccess, ResumeJobError>?> RecoverFromStatus() =>

@@ -9,7 +9,8 @@ public class and_recorded_outcomes_cannot_be_reopened : given.a_job_that_complet
     {
         _job.RetryFailedStepsAllowed = true;
         _job.CurrentState.CompletedStepsCounted = [_succeededId, _failedId];
-        _job.FailWrites = true;
+        _jobStorage.TryReopen(_jobId, Arg.Any<Guid?>(), JobStatus.CompletedWithFailures, Arg.Any<for_Job.given.SomeJobState>())
+            .Returns(Task.FromResult<Cratis.Monads.Catch<bool>>(false));
     }
 
     async Task Because() => await _job.RetryFailed();

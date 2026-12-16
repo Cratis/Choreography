@@ -23,6 +23,11 @@ public static class WellKnownTableNames
     public const string JobSteps = "JobSteps";
 
     /// <summary>
+    /// The table holding the durable per-execution step success evidence.
+    /// </summary>
+    public const string JobStepEvidence = "JobStepEvidence";
+
+    /// <summary>
     /// The table holding the records of applied patches.
     /// </summary>
     public const string Patches = "Patches";

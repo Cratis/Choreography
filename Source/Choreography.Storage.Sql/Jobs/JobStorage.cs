@@ -243,7 +243,11 @@ public class JobStorage(
         RemoveTerminalCore(jobId, true, expectedExecutionId, createdBefore);
 
     /// <inheritdoc/>
-    public async Task<Catch<bool>> TryReopenFailed<TJobState>(JobId jobId, Guid? expectedExecutionId, TJobState reopened)
+    public Task<Catch<bool>> TryReopenFailed<TJobState>(JobId jobId, Guid? expectedExecutionId, TJobState reopened) =>
+        TryReopen(jobId, expectedExecutionId, JobStatus.Failed, reopened);
+
+    /// <inheritdoc/>
+    public async Task<Catch<bool>> TryReopen<TJobState>(JobId jobId, Guid? expectedExecutionId, JobStatus expectedStatus, TJobState reopened)
     {
         try
         {
@@ -251,7 +255,7 @@ public class JobStorage(
             var json = JsonSerializer.Serialize(reopened, _jsonSerializerOptions);
             await using var dbContext = contextFactory();
             var updated = await dbContext.Jobs
-                .Where(job => job.Id == jobId.Value && job.Status == JobStatus.Failed && job.ExecutionId == expectedExecutionId)
+                .Where(job => job.Id == jobId.Value && job.Status == expectedStatus && job.ExecutionId == expectedExecutionId)
                 .ExecuteUpdateAsync(update => update
                     .SetProperty(job => job.Type, state.Type.Value)
                     .SetProperty(job => job.Status, state.Status)

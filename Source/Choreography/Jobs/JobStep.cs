@@ -32,6 +32,7 @@ namespace Cratis.Choreography.Jobs;
 /// <param name="throttle">The <see cref="IJobStepThrottle"/> for limiting parallel execution.</param>
 /// <param name="logger">The logger.</param>
 [KeepAlive]
+[JobStepSuccessEvidenceSupport]
 public abstract partial class JobStep<TRequest, TResult, TState>(
     [PersistentState(nameof(JobStepState), WellKnownGrainStorageProviders.JobSteps)]
     IPersistentState<TState> state,

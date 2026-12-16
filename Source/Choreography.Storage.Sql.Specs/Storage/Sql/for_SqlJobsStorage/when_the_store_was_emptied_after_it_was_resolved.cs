@@ -33,6 +33,7 @@ public class when_the_store_was_emptied_after_it_was_resolved : given.a_sqlite_j
         using var context = CreateContext();
         context.Database.ExecuteSqlRaw($"DROP TABLE \"{WellKnownTableNames.Jobs}\"");
         context.Database.ExecuteSqlRaw($"DROP TABLE \"{WellKnownTableNames.JobSteps}\"");
+        context.Database.ExecuteSqlRaw($"DROP TABLE \"{WellKnownTableNames.JobStepEvidence}\"");
         context.Database.ExecuteSqlRaw("DROP TABLE IF EXISTS \"__EFMigrationsHistory\"");
     }
 

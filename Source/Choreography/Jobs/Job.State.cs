@@ -29,15 +29,7 @@ public abstract partial class Job<TRequest, TJobState>
             {
                 await RemoveStoredStepPlan();
             }
-            if (State.Status is not (JobStatus.Stopped or JobStatus.Removing))
-            {
-                ClearStepNotificationRetries();
-            }
-            if (State.Status is JobStatus.Running)
-            {
-                // Only a durable reopening may cancel recovery of the previous completion.
-                ResetCompletionFinalization();
-            }
+            OnStateWritten();
             return Catch.Success();
         }
         catch (Exception e)
@@ -45,6 +37,20 @@ public abstract partial class Job<TRequest, TJobState>
             _stateMayBeUnsaved = true;
             _logger.FailedWritingState(e);
             return e;
+        }
+    }
+
+    void OnStateWritten()
+    {
+        _stateMayBeUnsaved = false;
+        if (State.Status is not (JobStatus.Stopped or JobStatus.Removing))
+        {
+            ClearStepNotificationRetries();
+        }
+        if (State.Status is JobStatus.Running)
+        {
+            // Only a durable reopening may cancel recovery of the previous completion.
+            ResetCompletionFinalization();
         }
     }
 
@@ -100,15 +106,17 @@ public abstract partial class Job<TRequest, TJobState>
     /// write fails.
     /// </summary>
     /// <param name="change">The change to apply.</param>
+    /// <param name="reopensTerminal">The terminal status the write reopens, when it is a conditional reopen of that status.</param>
     /// <returns>The outcome of the write.</returns>
-    async Task<Catch> WriteOrUndo(Action change)
+    async Task<Catch> WriteOrUndo(Action change, JobStatus? reopensTerminal = null)
     {
         var status = State.Status;
         var statusChanges = State.StatusChanges.Count;
         var drainPending = State.DrainPending;
         var stopFinalized = State.StopFinalized;
+        var executionId = State.ExecutionId;
         change();
-        var written = await WriteState();
+        var written = reopensTerminal is { } terminal ? await ReopenTerminal(executionId, terminal) : await WriteState();
         if (written.TryGetException(out _))
         {
             while (State.StatusChanges.Count > statusChanges)
@@ -120,6 +128,44 @@ public abstract partial class Job<TRequest, TJobState>
             State.StopFinalized = stopFinalized;
         }
         return written;
+    }
+
+    /// <summary>
+    /// Reopens a terminal job with one conditional write when the store supports it.
+    /// </summary>
+    /// <param name="executionId">The execution the terminal job has to be of.</param>
+    /// <param name="terminal">The terminal status the job has to be in.</param>
+    /// <returns>The outcome of the write.</returns>
+    /// <remarks>
+    /// Retention removes a terminal job conditionally, so it and this reopening cannot both win: a reopening that loses
+    /// writes nothing, and a removal that loses keeps the job. A storage that cannot reopen conditionally writes as before.
+    /// </remarks>
+    async Task<Catch> ReopenTerminal(Guid? executionId, JobStatus terminal)
+    {
+        try
+        {
+            var reopened = await Storage.Jobs.TryReopen(JobId, executionId, terminal, State);
+            if (reopened.TryGetResult(out var updated))
+            {
+                if (!updated)
+                {
+                    return new InvalidOperationException("The terminal job was removed or replaced before it could be reopened");
+                }
+
+                OnStateWritten();
+                return Catch.Success();
+            }
+            if (reopened.TryGetException(out var failure) && failure is not NotSupportedException)
+            {
+                return failure;
+            }
+        }
+        catch (Exception exception)
+        {
+            return exception;
+        }
+
+        return await WriteState();
     }
 
     bool JobIsRunning() => State.Status is JobStatus.Running or JobStatus.PreparingJob or JobStatus.PreparingSteps or JobStatus.StartingSteps;
