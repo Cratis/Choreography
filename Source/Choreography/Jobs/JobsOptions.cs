@@ -78,6 +78,22 @@ public class JobsOptions
     public int MaxConcurrentCleanup { get; init; } = 4;
 
     /// <summary>
+    /// Gets the minimum time since the last stored status change (or creation) before cleanup can fail a job of an unregistered type.
+    /// </summary>
+    /// <remarks>
+    /// Cleanup moves only <see cref="JobStatus.PreparingJob"/> jobs to <see cref="JobStatus.Failed"/> rather than deleting them.
+    /// A host that knows the type but joins after the window may find such a job already failed; it can be restarted.
+    /// Jobs in <see cref="JobStatus.PreparingSteps"/>, <see cref="JobStatus.Running"/>, or <see cref="JobStatus.StartingSteps"/>
+    /// may have persisted steps and stay resumable until a host that knows their type joins. Warnings cover only the first few
+    /// pages of those jobs per scan. A fail-safe terminal state and checkpoint-preserving restart remain follow-up work.
+    /// Rechecking the active roster and manifest immediately before the write narrows, but cannot close, the race with a joining host.
+    /// Cleanup runs on a timer while the jobs manager is active. After idle collection, the next scan needs reactivation
+    /// (for example, by rehydration or a job call) and a timer tick.
+    /// Defaults to 1 hour. Zero or less, including <see cref="Timeout.InfiniteTimeSpan"/>, disables these scans.
+    /// </remarks>
+    public TimeSpan UnresolvableJobTimeout { get; init; } = TimeSpan.FromHours(1);
+
+    /// <summary>
     /// Gets how long immutable terminal jobs are retained before cleanup.
     /// </summary>
     /// <remarks>

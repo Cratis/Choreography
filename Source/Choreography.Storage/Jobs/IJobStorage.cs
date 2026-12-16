@@ -145,4 +145,24 @@ public interface IJobStorage
     /// If no job statuses are specified, all jobs of the given type will be returned.
     /// </remarks>
     Task<Catch<IImmutableList<TJobState>, JobError>> GetJobs<TJobType, TJobState>(params JobStatus[] statuses);
+
+    /// <summary>
+    /// Gets a keyset page of job metadata, including job types that are not registered locally.
+    /// </summary>
+    /// <param name="query">The type, status, age, and cursor selection. Skip is ignored.</param>
+    /// <returns>A page ordered by creation time and identity, without job requests.</returns>
+    Task<Catch<IImmutableList<JobSummary>>> GetJobSummaries(JobQuery query) =>
+        Task.FromResult<Catch<IImmutableList<JobSummary>>>(new NotSupportedException());
+
+    /// <summary>
+    /// Fails an existing job and appends a status change if its execution, status, and history still match the expected values.
+    /// </summary>
+    /// <param name="jobId">The job identity.</param>
+    /// <param name="expectedExecutionId">The observed execution ID. Null matches only a legacy job with no ID.</param>
+    /// <param name="expectedStatuses">The statuses the job may still have.</param>
+    /// <param name="expectedStatusChanges">The expected number of stored status changes.</param>
+    /// <param name="change">The failure status change to append.</param>
+    /// <returns>Whether the update was applied. A missing job or changed execution, status, or history count returns false.</returns>
+    Task<Catch<bool>> TryFailJob(JobId jobId, Guid? expectedExecutionId, JobStatus[] expectedStatuses, int expectedStatusChanges, JobStatusChanged change) =>
+        Task.FromResult<Catch<bool>>(new NotSupportedException());
 }

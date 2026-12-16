@@ -495,4 +495,84 @@ public class JobStorage(IMongoDatabase database, IJobTypes jobTypes) : IJobStora
         }
         return jobs;
     }
+
+#pragma warning disable SA1202 // Keep these additions at the end to avoid conflicts with concurrent changes.
+    /// <inheritdoc/>
+    public async Task<Catch<IImmutableList<JobSummary>>> GetJobSummaries(JobQuery query)
+    {
+        try
+        {
+            var page = await _retry.Execute<IImmutableList<JobSummary>>("getting a page of job summaries", async () =>
+            {
+                await EnsureIndexes().ConfigureAwait(false);
+                using var cursor = await Collection.FindAsync(
+                    QueryFilter<JobState>(query) & SummaryCursorFilter(query),
+                    new FindOptions<JobState, BsonDocument>
+                    {
+                        Sort = Builders<JobState>.Sort.Ascending(CreatedElementName).Ascending("_id"),
+                        Limit = query.Take > 0 ? query.Take : null,
+                        Projection = Builders<JobState>.Projection.Include("_id").Include(TypeElementName).Include(StatusElementName)
+                            .Include(CreatedElementName).Include(ExecutionIdElementName).Include("statusChanges.occurred")
+                    }).ConfigureAwait(false);
+                var summaries = ImmutableList.CreateBuilder<JobSummary>();
+                while (await cursor.MoveNextAsync().ConfigureAwait(false))
+                {
+                    foreach (var document in cursor.Current)
+                    {
+                        // The projection omits the request, so the state serializer does not resolve its CLR type.
+                        var job = BsonSerializer.Deserialize<JobState>(document);
+                        summaries.Add(new(job.Id, job.Type, job.Status, job.Created, job.StatusChanges.Count, job.StatusChanges.LastOrDefault()?.Occurred, job.ExecutionId));
+                    }
+                }
+                return summaries.ToImmutable();
+            }).ConfigureAwait(false);
+            return Catch.Success(page);
+        }
+        catch (Exception ex)
+        {
+            return ex;
+        }
+    }
+
+    /// <inheritdoc/>
+    public async Task<Catch<bool>> TryFailJob(JobId jobId, Guid? expectedExecutionId, JobStatus[] expectedStatuses, int expectedStatusChanges, JobStatusChanged change)
+    {
+        try
+        {
+            if (expectedStatuses.Length == 0)
+            {
+                return false;
+            }
+
+            var filters = Builders<JobState>.Filter;
+            var history = filters.Size("statusChanges", expectedStatusChanges);
+            if (expectedStatusChanges == 0)
+            {
+                history |= filters.Exists("statusChanges", false);
+            }
+            var filter = GetIdFilter<JobState>(jobId) & ExecutionFilter<JobState>(expectedExecutionId) &
+                         filters.In(new StringFieldDefinition<JobState, JobStatus>(StatusElementName), expectedStatuses) & history;
+            var patch = Builders<JobState>.Update.Set(StatusElementName, JobStatus.Failed).Push("statusChanges", change);
+            var updated = await Collection.UpdateOneAsync(filter, patch, new UpdateOptions { IsUpsert = false }).ConfigureAwait(false);
+            return updated.MatchedCount == 1;
+        }
+        catch (Exception ex)
+        {
+            return ex;
+        }
+    }
+#pragma warning restore SA1202
+
+    static FilterDefinition<JobState> SummaryCursorFilter(JobQuery query)
+    {
+        var filters = Builders<JobState>.Filter;
+        if (query.After is not { } after)
+        {
+            return filters.Empty;
+        }
+
+        var created = new StringFieldDefinition<JobState, DateTimeOffset>(CreatedElementName);
+        var id = new StringFieldDefinition<JobState, Guid>("_id");
+        return filters.Gt(created, after.Created) | (filters.Eq(created, after.Created) & filters.Gt(id, after.Id.Value));
+    }
 }
