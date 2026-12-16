@@ -78,7 +78,10 @@ public class the_manager : Specification
                 .OrderBy(job => job.Created)
                 .ThenBy(job => job.Id)
                 .Take(query.Take)
-                .Select(job => new JobSummary(job.Id, job.Type, job.Status, job.Created, job.StatusChanges.Count, job.StatusChanges.LastOrDefault()?.Occurred, job.ExecutionId))
+                .Select(job => new JobSummary(job.Id, job.Type, job.Status, job.Created, job.StatusChanges.Count, job.StatusChanges.LastOrDefault()?.Occurred, job.ExecutionId)
+                {
+                    HasRunningCheckpoint = JobSummary.HasRunningCheckpointIn(job.StatusChanges.Select(change => change.Status))
+                })
                 .ToImmutableList();
             return Task.FromResult(Catch.Success<IImmutableList<JobSummary>>(summaries));
         });
@@ -86,6 +89,8 @@ public class the_manager : Specification
             _storedJobs.SingleOrDefault(job => job.Id == callInfo.Arg<JobId>()) ?? Catch.Failed<JobState, Storage.Jobs.JobError>(Storage.Jobs.JobError.NotFound)));
         _jobStorage.Remove(Arg.Any<JobId>()).Returns(Task.FromResult(Catch.Success()));
         _jobStorage.RemoveTerminal(Arg.Any<JobId>(), Arg.Any<Guid?>(), Arg.Any<DateTimeOffset?>()).Returns(Task.FromResult(Catch.Success(false)));
+        _jobStorage.RemoveTerminal(Arg.Any<JobId>(), Arg.Any<Guid?>(), Arg.Any<DateTimeOffset?>(), Arg.Any<int>())
+            .Returns(Task.FromResult<Catch<bool>>(new NotSupportedException()));
 
         _jobStepStorage.RemoveAllForJob(Arg.Any<JobId>(), Arg.Any<Guid>()).Returns(Task.FromResult(Catch.Success()));
         _jobStepStorage.RemoveUnstampedForJob(Arg.Any<JobId>()).Returns(Task.FromResult(Catch.Success()));
@@ -155,6 +160,7 @@ public class the_manager : Specification
         public abstract Task<Catch> Remove(JobId jobId);
         public abstract Task<Catch<bool>> RemoveTerminal(JobId jobId);
         public abstract Task<Catch<bool>> RemoveTerminal(JobId jobId, Guid? expectedExecutionId, DateTimeOffset? createdBefore);
+        public abstract Task<Catch<bool>> RemoveTerminal(JobId jobId, Guid? expectedExecutionId, DateTimeOffset? createdBefore, int expectedStatusChanges);
         public abstract Task<Catch<bool>> TryReopenFailed<TJobState>(JobId jobId, Guid? expectedExecutionId, TJobState reopened);
         public abstract Task<Catch<bool>> TryReopen<TJobState>(JobId jobId, Guid? expectedExecutionId, JobStatus expectedStatus, TJobState reopened);
         public abstract Task<Catch<TJobState, Storage.Jobs.JobError>> Read<TJobState>(JobId jobId);

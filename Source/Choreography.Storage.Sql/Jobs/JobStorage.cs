@@ -3,6 +3,7 @@
 
 using System.Collections.Immutable;
 using System.Data;
+using System.Linq.Expressions;
 using System.Reactive.Subjects;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -236,11 +237,17 @@ public class JobStorage(
     }
 
     /// <inheritdoc/>
-    public Task<Catch<bool>> RemoveTerminal(JobId jobId) => RemoveTerminalCore(jobId, false, null, null);
+    public Task<Catch<bool>> RemoveTerminal(JobId jobId) => RemoveTerminalCore(jobId, job => true, null, null);
 
     /// <inheritdoc/>
     public Task<Catch<bool>> RemoveTerminal(JobId jobId, Guid? expectedExecutionId, DateTimeOffset? createdBefore) =>
-        RemoveTerminalCore(jobId, true, expectedExecutionId, createdBefore);
+        RemoveTerminalCore(jobId, job => job.ExecutionId == expectedExecutionId, createdBefore, null);
+
+    /// <inheritdoc/>
+    public Task<Catch<bool>> RemoveTerminal(JobId jobId, Guid? expectedExecutionId, DateTimeOffset? createdBefore, int expectedStatusChanges) =>
+        expectedStatusChanges < 0
+            ? Task.FromResult(Catch.Success(false))
+            : RemoveTerminalCore(jobId, job => job.ExecutionId == expectedExecutionId, createdBefore, expectedStatusChanges);
 
     /// <inheritdoc/>
     public Task<Catch<bool>> TryReopenFailed<TJobState>(JobId jobId, Guid? expectedExecutionId, TJobState reopened) =>
@@ -431,38 +438,61 @@ public class JobStorage(
         return derived;
     }
 
-    async Task<Catch<bool>> RemoveTerminalCore(JobId jobId, bool matchExecution, Guid? expectedExecutionId, DateTimeOffset? createdBefore)
+    static Task<bool> DeleteWithMatchingHistory(JobsDbContext dbContext, IQueryable<Job> query, int expectedStatusChanges) =>
+        dbContext.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
+        {
+            // Keep the history check and delete in the same transaction: ResumeFailed preserves the execution ID.
+            await using var transaction = await dbContext.Database.BeginTransactionAsync(IsolationLevel.Serializable);
+            var json = await query.Select(job => job.StateJson).SingleOrDefaultAsync();
+            if (json is null)
+            {
+                return false;
+            }
+
+            using var state = JsonDocument.Parse(json);
+            var count = state.RootElement.TryGetProperty("statusChanges", out var changes) && changes.ValueKind == JsonValueKind.Array
+                ? changes.GetArrayLength()
+                : 0;
+            if (count != expectedStatusChanges)
+            {
+                return false;
+            }
+
+            var deleted = await query.ExecuteDeleteAsync();
+            await transaction.CommitAsync();
+            return deleted == 1;
+        });
+
+    static async Task<IQueryable<Job>?> ApplyCreationCutoff(JobsDbContext dbContext, IQueryable<Job> query, DateTimeOffset cutoff)
+    {
+        if (!dbContext.Database.IsSqlite())
+        {
+            return query.Where(job => job.Created < cutoff);
+        }
+
+        // SQLite stores offsets as text. Compare instants on read and include that exact value in the delete.
+        var created = await query.Select(job => (DateTimeOffset?)job.Created).SingleOrDefaultAsync();
+        return created is { } occurred && occurred < cutoff ? query.Where(job => job.Created == occurred) : null;
+    }
+
+    async Task<Catch<bool>> RemoveTerminalCore(
+        JobId jobId, Expression<Func<Job, bool>> executionFilter, DateTimeOffset? createdBefore, int? expectedStatusChanges)
     {
         try
         {
             await using var dbContext = contextFactory();
-            var query = dbContext.Jobs.Where(job => job.Id == jobId.Value && _terminalStatuses.Contains(job.Status));
-            if (matchExecution)
-            {
-                query = query.Where(job => job.ExecutionId == expectedExecutionId);
-            }
-
+            IQueryable<Job>? query = dbContext.Jobs.Where(job => job.Id == jobId.Value && _terminalStatuses.Contains(job.Status)).Where(executionFilter);
             if (createdBefore is { } cutoff)
             {
-                if (dbContext.Database.IsSqlite())
-                {
-                    // SQLite stores offsets as text. Compare instants on read and include that exact value in the delete.
-                    var created = await query.Select(job => (DateTimeOffset?)job.Created).SingleOrDefaultAsync();
-                    if (created is null || created >= cutoff)
-                    {
-                        return false;
-                    }
-
-                    query = query.Where(job => job.Created == created);
-                }
-                else
-                {
-                    query = query.Where(job => job.Created < cutoff);
-                }
+                query = await ApplyCreationCutoff(dbContext, query, cutoff);
             }
-
-            var deleted = await query.ExecuteDeleteAsync();
-            return deleted == 1;
+            if (query is null)
+            {
+                return false;
+            }
+            return expectedStatusChanges is { } expected
+                ? await DeleteWithMatchingHistory(dbContext, query, expected)
+                : await query.ExecuteDeleteAsync() == 1;
         }
         catch (Exception ex)
         {
@@ -631,6 +661,10 @@ public class JobStorage(
         var changes = history.RootElement;
         var count = changes.ValueKind == JsonValueKind.Array ? changes.GetArrayLength() : 0;
         var last = count > 0 ? changes[count - 1].Deserialize<JobStatusChanged>(_jsonSerializerOptions)?.Occurred : null;
-        return new(job.Id, new JobType(job.Type), job.Status, job.Created, count, last, job.ExecutionId);
+        return new(job.Id, new JobType(job.Type), job.Status, job.Created, count, last, job.ExecutionId)
+        {
+            HasRunningCheckpoint = job.Status is JobStatus.Running && count > 0 && JobSummary.HasRunningCheckpointIn(
+                changes.EnumerateArray().Select(change => change.Deserialize<JobStatusChanged>(_jsonSerializerOptions)?.Status ?? JobStatus.None))
+        };
     }
 }

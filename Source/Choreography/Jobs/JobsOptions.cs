@@ -96,11 +96,12 @@ public class JobsOptions
     /// Gets the minimum time since the last stored status change (or creation) before cleanup can fail a running job of an unregistered type.
     /// </summary>
     /// <remarks>
-    /// This window applies only to <see cref="JobStatus.Running"/> jobs in the bounded warning scan, and failure requires
-    /// confirmation that no active silo advertises the type. A host that later knows the type can continue the job from its checkpoint
-    /// via <see cref="IJob.ResumeFailed"/>. <see cref="JobStatus.PreparingSteps"/> and <see cref="JobStatus.StartingSteps"/> remain
-    /// warn-only because <see cref="IJob.ResumeFailed"/> cannot continue jobs failed at those stages.
-    /// Enable this only once every silo runs a version that supports continuing failed jobs from their checkpoints.
+    /// This window applies only to <see cref="JobStatus.Running"/> jobs with a stamped execution and a stored running checkpoint.
+    /// The bounded scan continues across timer ticks. Failure requires confirmation that no active silo advertises the type.
+    /// A host that later knows the type can continue the job via <see cref="IJob.ResumeFailed"/>. Jobs in
+    /// <see cref="JobStatus.PreparingSteps"/> and <see cref="JobStatus.StartingSteps"/> remain warn-only because they cannot continue after failure.
+    /// The window is ignored if storage does not support terminal removal fenced by status history.
+    /// Enable it only after every silo supports both fenced removal and continuing failed jobs from checkpoints.
     /// Defaults to <see cref="TimeSpan.Zero"/>. Zero or less, including <see cref="Timeout.InfiniteTimeSpan"/>, disables this window.
     /// </remarks>
     public TimeSpan UnresolvableJobWindow { get; init; } = TimeSpan.Zero;
@@ -110,8 +111,9 @@ public class JobsOptions
     /// </summary>
     /// <remarks>
     /// Completed-with-failures and failed jobs are retained for diagnostics, then removed with their regular and
-    /// failed job steps. Preparing, running, stopped, and removing jobs are never retention candidates. Defaults
-    /// to 7 days; set to <see cref="Timeout.InfiniteTimeSpan"/> to retain terminal jobs indefinitely.
+    /// failed job steps. Jobs failed by <see cref="UnresolvableJobWindow"/> are retained from the time of failure
+    /// when storage supports terminal removal fenced by status history. Preparing, running, stopped, and removing jobs
+    /// are never retention candidates. Defaults to 7 days; set to <see cref="Timeout.InfiniteTimeSpan"/> to retain terminal jobs indefinitely.
     /// </remarks>
     public TimeSpan TerminalJobRetention { get; init; } = TimeSpan.FromDays(7);
 

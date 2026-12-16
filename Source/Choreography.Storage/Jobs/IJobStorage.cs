@@ -107,6 +107,18 @@ public interface IJobStorage
         Task.FromResult(Catch.Success(false));
 
     /// <summary>
+    /// Conditionally removes the selected terminal execution if its age and status history still match.
+    /// </summary>
+    /// <param name="jobId">The job to remove.</param>
+    /// <param name="expectedExecutionId">The selected job's execution ID, or null for a pre-upgrade job.</param>
+    /// <param name="createdBefore">An exclusive creation cutoff, or null to omit the cutoff.</param>
+    /// <param name="expectedStatusChanges">The observed number of status changes in the selected execution.
+    /// A negative count never matches and can be used to check support without deleting anything.</param>
+    /// <returns>Whether the execution was removed, or an exception if the operation failed or is unsupported.</returns>
+    Task<Catch<bool>> RemoveTerminal(JobId jobId, Guid? expectedExecutionId, DateTimeOffset? createdBefore, int expectedStatusChanges) =>
+        Task.FromResult<Catch<bool>>(new NotSupportedException());
+
+    /// <summary>
     /// Replaces an existing failed execution. Never inserts a job.
     /// </summary>
     /// <param name="jobId">The job to reopen.</param>

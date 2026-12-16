@@ -240,6 +240,12 @@ public class JobStorage(IMongoDatabase database, IJobTypes jobTypes) : IJobStora
         RemoveTerminal(jobId, TerminalFilter(createdBefore) & ExecutionFilter<JobState>(expectedExecutionId));
 
     /// <inheritdoc/>
+    public Task<Catch<bool>> RemoveTerminal(JobId jobId, Guid? expectedExecutionId, DateTimeOffset? createdBefore, int expectedStatusChanges) =>
+        expectedStatusChanges < 0
+            ? Task.FromResult(Catch.Success(false))
+            : RemoveTerminal(jobId, TerminalFilter(createdBefore) & ExecutionFilter<JobState>(expectedExecutionId) & StatusHistorySizeFilter(expectedStatusChanges));
+
+    /// <inheritdoc/>
     public Task<Catch<bool>> TryReopenFailed<TJobState>(JobId jobId, Guid? expectedExecutionId, TJobState reopened) =>
         TryReopen(jobId, expectedExecutionId, JobStatus.Failed, reopened);
 
@@ -537,7 +543,7 @@ public class JobStorage(IMongoDatabase database, IJobTypes jobTypes) : IJobStora
                         Sort = Builders<JobState>.Sort.Ascending(CreatedElementName).Ascending("_id"),
                         Limit = query.Take > 0 ? query.Take : null,
                         Projection = Builders<JobState>.Projection.Include("_id").Include(TypeElementName).Include(StatusElementName)
-                            .Include(CreatedElementName).Include(ExecutionIdElementName).Include("statusChanges.occurred")
+                            .Include(CreatedElementName).Include(ExecutionIdElementName).Include("statusChanges.occurred").Include("statusChanges.status")
                     }).ConfigureAwait(false);
                 var summaries = ImmutableList.CreateBuilder<JobSummary>();
                 while (await cursor.MoveNextAsync().ConfigureAwait(false))
@@ -546,7 +552,10 @@ public class JobStorage(IMongoDatabase database, IJobTypes jobTypes) : IJobStora
                     {
                         // The projection omits the request, so the state serializer does not resolve its CLR type.
                         var job = BsonSerializer.Deserialize<JobState>(document);
-                        summaries.Add(new(job.Id, job.Type, job.Status, job.Created, job.StatusChanges.Count, job.StatusChanges.LastOrDefault()?.Occurred, job.ExecutionId));
+                        summaries.Add(new(job.Id, job.Type, job.Status, job.Created, job.StatusChanges.Count, job.StatusChanges.LastOrDefault()?.Occurred, job.ExecutionId)
+                        {
+                            HasRunningCheckpoint = job.Status is JobStatus.Running && JobSummary.HasRunningCheckpointIn(job.StatusChanges.Select(change => change.Status))
+                        });
                     }
                 }
                 return summaries.ToImmutable();
@@ -570,13 +579,8 @@ public class JobStorage(IMongoDatabase database, IJobTypes jobTypes) : IJobStora
             }
 
             var filters = Builders<JobState>.Filter;
-            var history = filters.Size("statusChanges", expectedStatusChanges);
-            if (expectedStatusChanges == 0)
-            {
-                history |= filters.Exists("statusChanges", false);
-            }
             var filter = GetIdFilter<JobState>(jobId) & ExecutionFilter<JobState>(expectedExecutionId) &
-                         filters.In(new StringFieldDefinition<JobState, JobStatus>(StatusElementName), expectedStatuses) & history;
+                         filters.In(new StringFieldDefinition<JobState, JobStatus>(StatusElementName), expectedStatuses) & StatusHistorySizeFilter(expectedStatusChanges);
             var patch = Builders<JobState>.Update.Set(StatusElementName, JobStatus.Failed).Push("statusChanges", change);
             var updated = await Collection.UpdateOneAsync(filter, patch, new UpdateOptions { IsUpsert = false }).ConfigureAwait(false);
             return updated.MatchedCount == 1;
@@ -587,6 +591,13 @@ public class JobStorage(IMongoDatabase database, IJobTypes jobTypes) : IJobStora
         }
     }
 #pragma warning restore SA1202
+
+    static FilterDefinition<JobState> StatusHistorySizeFilter(int expectedStatusChanges)
+    {
+        var filters = Builders<JobState>.Filter;
+        var history = filters.Size("statusChanges", expectedStatusChanges);
+        return expectedStatusChanges == 0 ? history | filters.Exists("statusChanges", false) : history;
+    }
 
     static FilterDefinition<JobState> SummaryCursorFilter(JobQuery query)
     {

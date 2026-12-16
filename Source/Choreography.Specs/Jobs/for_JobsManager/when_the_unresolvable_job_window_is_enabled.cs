@@ -15,6 +15,7 @@ public class when_the_unresolvable_job_window_is_enabled : given.the_manager
     JobId[] _stillStarting;
     JobId[] _vetoed;
     JobId[] _coverageChanged;
+    JobId[] _legacy;
 
     protected override JobsOptions CreateOptions() => new() { UnresolvableJobWindow = _window };
 
@@ -23,11 +24,14 @@ public class when_the_unresolvable_job_window_is_enabled : given.the_manager
     void Establish()
     {
         var boundary = _clock.GetUtcNow() - _window;
-        _eligible =
-        [
-            Add("OldRunningJobWithoutStatusHistory", JobStatus.Running, (false, false)),
-            Add("RunningJobAtTheWindow", JobStatus.Running, (false, false), boundary)
-        ];
+        _eligible = [Add("RunningJobAtTheWindow", JobStatus.Running, (false, false), boundary)];
+        var unstamped = Add("UnstampedJob", JobStatus.Running, (false, false), boundary);
+        unstamped.ExecutionId = null;
+        var noCheckpoint = Add("NoCheckpointJob", JobStatus.Running, (false, false), boundary);
+        noCheckpoint.StatusChanges.RemoveAt(0);
+        var incompleteDispatch = Add("IncompleteDispatchJob", JobStatus.Running, (false, false), boundary);
+        incompleteDispatch.StatusChanges.RemoveAt(1);
+        _legacy = [unstamped.Id, noCheckpoint.Id, incompleteDispatch.Id];
         _stillStarting =
         [
             Add("OldStartingJob", JobStatus.StartingSteps, (false, false), boundary).Id,
@@ -47,6 +51,7 @@ public class when_the_unresolvable_job_window_is_enabled : given.the_manager
             Add("JoiningHostJob", JobStatus.Running, (false, true)).Id,
             Add("LostCoverageJob", JobStatus.Running, (false, null)).Id
         ];
+        _jobStorage.RemoveTerminal(Arg.Any<JobId>(), Arg.Any<Guid?>(), Arg.Any<DateTimeOffset?>(), Arg.Any<int>()).Returns(Catch.Success(false));
         _jobStorage.TryFailJob(Arg.Any<JobId>(), Arg.Any<Guid?>(), Arg.Any<JobStatus[]>(), Arg.Any<int>(), Arg.Any<JobStatusChanged>()).Returns(Catch.Success(true));
     }
 
@@ -78,10 +83,15 @@ public class when_the_unresolvable_job_window_is_enabled : given.the_manager
     async Task should_not_fail_jobs_if_coverage_changes_before_the_conditional_write() => await _jobStorage.DidNotReceive().TryFailJob(
         Arg.Is<JobId>(id => _coverageChanged.Contains(id)), Arg.Any<Guid?>(), Arg.Any<JobStatus[]>(), Arg.Any<int>(), Arg.Any<JobStatusChanged>());
 
+    [Fact]
+    async Task should_not_fail_jobs_without_a_recoverable_checkpoint() => await _jobStorage.DidNotReceive().TryFailJob(
+        Arg.Is<JobId>(id => _legacy.Contains(id)), Arg.Any<Guid?>(), Arg.Any<JobStatus[]>(), Arg.Any<int>(), Arg.Any<JobStatusChanged>());
+
     JobState Add(string name, JobStatus status, (bool? Initial, bool? Recheck) coverage, DateTimeOffset? lastStatusChange = null)
     {
         var type = new JobType(name);
         _jobTypeCoverage.IsAdvertised(type).Returns(coverage.Initial, coverage.Recheck);
+        var occurred = lastStatusChange ?? _clock.GetUtcNow().AddHours(-1);
         var job = new JobState
         {
             Id = JobId.New(),
@@ -90,7 +100,9 @@ public class when_the_unresolvable_job_window_is_enabled : given.the_manager
             ExecutionId = Guid.NewGuid(),
             Created = _clock.GetUtcNow().AddHours(-2),
             HasStoredStepPlan = status == JobStatus.PreparingSteps,
-            StatusChanges = lastStatusChange is { } occurred ? [new() { Status = status, Occurred = occurred }] : []
+            StatusChanges = status is JobStatus.Running
+                ? [new() { Status = JobStatus.StartingSteps, Occurred = occurred.AddMinutes(-1) }, new() { Status = status, Occurred = occurred }]
+                : [new() { Status = status, Occurred = occurred }]
         };
         _storedJobs.Add(job);
         return job;

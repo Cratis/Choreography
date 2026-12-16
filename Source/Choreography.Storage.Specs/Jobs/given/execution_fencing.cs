@@ -59,6 +59,30 @@ public abstract class execution_fencing : Specification
     protected void LeaveTheReplacementAndUnstampedSteps() => _remainingStamps.ToHashSet().SetEquals([_replacement, null]).ShouldBeTrue();
     protected void FindStepOwnersForOrphanCleanup() => _owners.ToHashSet().SetEquals([_owner, _otherOwner]).ShouldBeTrue();
 
+    protected async Task RemoveOnlyTheObservedTerminalCheckpoint()
+    {
+        var job = Job(JobId.New(), JobStatus.Failed, _oldExecution);
+        job.StatusChanges = [new() { Status = JobStatus.Failed, Occurred = _created.AddHours(1) }];
+        (await Storage.Jobs.Save(job.Id, job)).IsSuccess.ShouldBeTrue();
+        var count = (await Storage.Jobs.GetJob(job.Id)).AsT0.StatusChanges.Count;
+
+        job.Status = JobStatus.Running;
+        job.StatusChanges.Add(new() { Status = JobStatus.Running, Occurred = _created.AddHours(2) });
+        (await Storage.Jobs.TryReopen(job.Id, _oldExecution, JobStatus.Failed, job)).AsT0.ShouldBeTrue();
+        var cutoff = _created.AddDays(1);
+        (await Storage.Jobs.RemoveTerminal(job.Id, _oldExecution, cutoff, 2)).AsT0.ShouldBeFalse();
+
+        job.Status = JobStatus.Failed;
+        job.StatusChanges.Add(new() { Status = JobStatus.Failed, Occurred = _created.AddHours(3) });
+        (await Storage.Jobs.Save(job.Id, job)).IsSuccess.ShouldBeTrue();
+        (await Storage.Jobs.RemoveTerminal(job.Id, _oldExecution, cutoff, count)).AsT0.ShouldBeFalse();
+        (await Storage.Jobs.RemoveTerminal(job.Id, _oldExecution, cutoff, -1)).AsT0.ShouldBeFalse();
+        (await Storage.Jobs.RemoveTerminal(job.Id, _replacement, cutoff, 3)).AsT0.ShouldBeFalse();
+        (await Storage.Jobs.RemoveTerminal(job.Id, _oldExecution, _created, 3)).AsT0.ShouldBeFalse();
+        (await Storage.Jobs.RemoveTerminal(job.Id, _oldExecution, cutoff, 3)).AsT0.ShouldBeTrue();
+        (await Storage.Jobs.GetJob(job.Id)).AsT1.ShouldEqual(JobError.NotFound);
+    }
+
     protected async Task RemoveOnlyUnstampedStepsForTheJob()
     {
         // Exercise both the active and failed stores, with steps both with and without a stamp in each.
