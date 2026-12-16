@@ -3,6 +3,7 @@
 
 using System.Collections.Immutable;
 using System.Collections.ObjectModel;
+using System.Reflection;
 using Cratis.Choreography.Jobs.Stages;
 using Cratis.Choreography.Storage.Jobs;
 using Cratis.Monads;
@@ -14,6 +15,8 @@ namespace Cratis.Choreography.Jobs;
 
 public abstract partial class Job<TRequest, TJobState>
 {
+    bool? _hasCustomOutcomeStateHooks;
+
     int MaxConcurrentJobStepStartups =>
         Math.Max(1, ServiceProvider.GetService<IOptions<JobsOptions>>()?.Value?.MaxConcurrentStepStarts ?? new JobsOptions().MaxConcurrentStepStarts);
 
@@ -32,12 +35,12 @@ public abstract partial class Job<TRequest, TJobState>
         }
         _logger.StepSuccessfullyCompleted(stepId);
         UncountStopDuringRemoval(stepId);
-        OutcomeCounted(stepId);
+        var countedIdAdded = OutcomeCounted(stepId);
         _acceptedOutcomes.Add((stepId, attempt));
         _attemptsToRun.Remove(stepId);
         State.Progress.SuccessfulSteps++;
         CountStepOutcomeInStage(stepId, succeeded: true);
-        return await PerformStepEventHandling(stepId, result);
+        return await PerformStepEventHandling(stepId, result, countedIdAdded: countedIdAdded);
     }
 
     /// <inheritdoc/>
@@ -92,11 +95,11 @@ public abstract partial class Job<TRequest, TJobState>
 
         _logger.StepFailed(stepId);
         UncountStopDuringRemoval(stepId);
-        OutcomeCounted(stepId);
+        var countedIdAdded = OutcomeCounted(stepId);
         _attemptsToRun.Remove(stepId);
         State.Progress.FailedSteps++;
         CountStepOutcomeInStage(stepId, succeeded: false);
-        return await PerformStepEventHandling(stepId, jobStepResult);
+        return await PerformStepEventHandling(stepId, jobStepResult, countedIdAdded: countedIdAdded);
     }
 
     /// <summary>
@@ -146,13 +149,18 @@ public abstract partial class Job<TRequest, TJobState>
             ? StartJobError.AllJobStepsFailedStarting
             : StartJobError.FailedStartingSomeJobSteps;
 
-    async Task<Result<JobError>> PerformStepEventHandling(JobStepId stepId, JobStepResult jobStepResult, bool stopDuringRemoval = false)
+    async Task<Result<JobError>> PerformStepEventHandling(
+        JobStepId stepId,
+        JobStepResult jobStepResult,
+        bool stopDuringRemoval = false,
+        bool countedIdAdded = false)
     {
         _hasLiveStepTracking = true;
         try
         {
-            var written = await WriteState();
-            var handleCompletedStepResult = await HandleJobStepCompletedOrStopped(stepId, jobStepResult);
+            var ordinary = IsOrdinaryStepOutcome();
+            var written = await WriteState(ordinary && countedIdAdded && !_stateMayBeUnsaved ? () => SaveCountedOutcome(stepId) : null);
+            var handleCompletedStepResult = await HandleJobStepCompletedOrStopped(stepId, jobStepResult, ordinary && written.IsSuccess);
             if (handleCompletedStepResult.TryGetError(out var error))
             {
                 _logger.FailedHandlingCompletedJobStep(stepId, error);
@@ -178,7 +186,41 @@ public abstract partial class Job<TRequest, TJobState>
     bool StopMustBeSavedBeforeRemoval(bool stopDuringRemoval, Catch written) =>
         stopDuringRemoval && written.TryGetException(out _) && State.Status is JobStatus.Removing && JobIsPrepared();
 
-    async Task<Result<JobError>> HandleJobStepCompletedOrStopped(JobStepId stepId, JobStepResult result)
+    bool IsOrdinaryStepOutcome() =>
+        State.Status is JobStatus.Running && !State.DrainPending &&
+        State.Progress is { Stages.Count: 0, IsCompleted: false, IsStopped: false } &&
+        !(_hasCustomOutcomeStateHooks ??= HasCustomOutcomeStateHooks());
+
+    /// <summary>
+    /// Detects overrides that can mutate application-owned state in ways that inspecting the framework fields would miss.
+    /// </summary>
+    /// <returns>Whether to retain full saves for this job type.</returns>
+    bool HasCustomOutcomeStateHooks() => GetType().GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
+        .Any(method => method.DeclaringType != typeof(Job<TRequest, TJobState>) &&
+            (method.Name.Equals(nameof(OnStepCompletedOrStopped), StringComparison.Ordinal) ||
+             method.Name.Equals(nameof(ShouldRetryStep), StringComparison.Ordinal) ||
+             method.Name.Equals(nameof(OnBeforeResumingJobSteps), StringComparison.Ordinal) ||
+             method.Name.Equals(nameof(OnBeforeDispatchingJobSteps), StringComparison.Ordinal) ||
+             method.Name.Equals(nameof(OnActivateAsync), StringComparison.Ordinal) ||
+             method.Name.Equals($"get_{nameof(MaxActiveSteps)}", StringComparison.Ordinal) ||
+             (method.Name.Equals(nameof(WriteStateAsync), StringComparison.Ordinal) && method.DeclaringType != method.GetBaseDefinition().DeclaringType)));
+
+    async Task SaveCountedOutcome(JobStepId stepId)
+    {
+        // Keep the updated state in memory even on failure: the full-write recovery must include the ID and counters.
+        State.Id = JobId;
+        var saved = await Storage.Jobs.RecordCountedOutcome(JobId, stepId, State);
+        if (saved.TryGetException(out var exception))
+        {
+            throw exception;
+        }
+        if (!saved.AsT0)
+        {
+            throw new InvalidOperationException("The job to update no longer exists.");
+        }
+    }
+
+    async Task<Result<JobError>> HandleJobStepCompletedOrStopped(JobStepId stepId, JobStepResult result, bool stateAlreadySaved)
     {
         try
         {
@@ -192,7 +234,7 @@ public abstract partial class Job<TRequest, TJobState>
             }
             await AdvanceStagesAfter(stepId);
             var handleCompletionResult = await HandleCompletion();
-            return await HandleCompletionResult(handleCompletionResult);
+            return await HandleCompletionResult(handleCompletionResult, stateAlreadySaved);
         }
         catch (Exception ex)
         {
@@ -223,7 +265,7 @@ public abstract partial class Job<TRequest, TJobState>
         }
     }
 
-    async Task<Result<JobError>> HandleCompletionResult(Result<HandleCompletionSuccess, JobError> completionResult)
+    async Task<Result<JobError>> HandleCompletionResult(Result<HandleCompletionSuccess, JobError> completionResult, bool stateAlreadySaved = false)
     {
         if (completionResult.TryGetError(out var handleCompletionError))
         {
@@ -234,7 +276,7 @@ public abstract partial class Job<TRequest, TJobState>
             HandleCompletionSuccess.ClearedState or HandleCompletionSuccess.NotClearedState => false,
             _ => true
         };
-        if (!needsToWriteState)
+        if (stateAlreadySaved || !needsToWriteState)
         {
             return Result<JobError>.Success();
         }

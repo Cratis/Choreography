@@ -165,4 +165,38 @@ public interface IJobStorage
     /// <returns>Whether the update was applied. A missing job or changed execution, status, or history count returns false.</returns>
     Task<Catch<bool>> TryFailJob(JobId jobId, Guid? expectedExecutionId, JobStatus[] expectedStatuses, int expectedStatusChanges, JobStatusChanged change) =>
         Task.FromResult<Catch<bool>>(new NotSupportedException());
+
+    /// <summary>
+    /// Persists one counted outcome and the corresponding progress together.
+    /// </summary>
+    /// <param name="jobId">The job that counted the outcome.</param>
+    /// <param name="stepId">The newly counted step, already included in <paramref name="state"/>.</param>
+    /// <param name="state">Updated state, used for progress and for providers that require a full save.</param>
+    /// <typeparam name="TJobState">The type of job state.</typeparam>
+    /// <returns>Whether the outcome was saved.</returns>
+    /// <remarks>
+    /// An incremental implementation must treat counted IDs as a set and must not create a job. Providers without
+    /// a partial update use a full save; this is also the fallback for SQL, which has no portable JSON patch.
+    /// </remarks>
+    async Task<Catch<bool>> RecordCountedOutcome<TJobState>(JobId jobId, JobStepId stepId, TJobState state)
+        where TJobState : JobState
+    {
+        try
+        {
+            var saved = await Save(jobId, state);
+            if (saved.TryGetException(out var saveException))
+            {
+                return saveException;
+            }
+            if (saved.TryGetError(out var error))
+            {
+                return new InvalidOperationException($"The counted outcome for job {jobId} was not saved: {error}.");
+            }
+            return true;
+        }
+        catch (Exception exception)
+        {
+            return exception;
+        }
+    }
 }
