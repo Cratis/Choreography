@@ -139,7 +139,7 @@ public class the_job : Specification
     {
         _storedJobStepStates = [];
         _jobsStorage = Substitute.For<IJobsStorage>();
-        _jobStorage = Substitute.For<IJobStorage>();
+        _jobStorage = Substitute.For<for_JobsManager.given.the_manager.job_storage>();
         _jobStepStorage = Substitute.For<IJobStepStorage>();
         _jobTypes = Substitute.For<IJobTypes>();
         _countingStepStorage = new(_jobStepStorage);

@@ -36,6 +36,11 @@ public class JobState
     public DateTimeOffset Created { get; set; } = DateTimeOffset.MinValue;
 
     /// <summary>
+    /// Gets or sets the identity of this Start or Restart execution, or null for a pre-upgrade job.
+    /// </summary>
+    public Guid? ExecutionId { get; set; }
+
+    /// <summary>
     /// Gets or sets collection of status changes that happened to the job.
     /// </summary>
     public IList<JobStatusChanged> StatusChanges { get; set; } = [];
@@ -119,4 +124,10 @@ public class JobState
     /// Whether the job is preparing to be started or is in a running state.
     /// </summary>
     public bool IsPreparingOrRunning => Status is JobStatus.Running or JobStatus.PreparingJob or JobStatus.PreparingSteps or JobStatus.StartingSteps;
+
+    /// <summary>
+    /// Copies the scalar fields so the in-memory provider can fence a conditional write or delete against a stable value.
+    /// </summary>
+    /// <returns>A shallow copy that retains the runtime type.</returns>
+    internal JobState CopyForStorage() => (JobState)MemberwiseClone();
 }

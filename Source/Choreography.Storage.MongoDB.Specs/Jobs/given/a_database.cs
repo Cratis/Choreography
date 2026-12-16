@@ -22,6 +22,11 @@ public class a_database : Specification
 
     protected const string DatabaseName = "jobs";
 
+    protected static void EnsureConventions()
+    {
+        // Calling this method runs the shared BSON setup, including for specs that use a real database.
+    }
+
     void Establish()
     {
         _database = Substitute.For<IMongoDatabase>();

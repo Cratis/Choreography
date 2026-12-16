@@ -236,7 +236,10 @@ public abstract partial class Job<TRequest, TJobState>
         _logger.FinalizingJobLeftRunningAfterAllStepsCompleted();
         if (IsStaged)
         {
-            _ = await ReconcileProgressFromJobSteps();
+            if (await ReconcileProgressFromJobSteps() is null)
+            {
+                return;
+            }
         }
         else
         {
@@ -247,7 +250,7 @@ public abstract partial class Job<TRequest, TJobState>
         {
             await UnsubscribeJobStep(stepId);
         }
-        _jobStepGrains?.Clear();
+        ClearTrackedSteps();
         _started.Clear();
         _inFlight.Clear();
         DisposeWatchdog();

@@ -214,7 +214,7 @@ public abstract partial class Job<TRequest, TJobState>
             finally
             {
                 // An unsubscribe failure must not hand an accounted-for step back to recovery.
-                _jobStepGrains?.Remove(stepId);
+                RemoveTrackedStep(stepId);
                 LeaveWindow(stepId);
             }
 
@@ -408,6 +408,7 @@ public abstract partial class Job<TRequest, TJobState>
     {
         foreach (var chunk in jobStepRequests.Chunk(MaxConcurrentJobStepStartups))
         {
+            using var executionStamp = JobExecutionStamp.Carry(State.ExecutionId);
             var prepareResults = await Task.WhenAll(chunk.Select(async idAndGrainAndRequest =>
             {
                 var stage = _jobStepStages.GetValueOrDefault(idAndGrainAndRequest.Key, JobStepStage.First);
@@ -492,7 +493,7 @@ public abstract partial class Job<TRequest, TJobState>
             {
                 // A step that never started leaves its place in the window to the next one.
                 LeaveWindow(failedJobStepId);
-                _jobStepGrains?.Remove(failedJobStepId);
+                RemoveTrackedStep(failedJobStepId);
             }
         }
     }
@@ -571,7 +572,7 @@ public abstract partial class Job<TRequest, TJobState>
 
     async Task ForgetCountedStep(JobStepId stepId)
     {
-        _jobStepGrains?.Remove(stepId);
+        RemoveTrackedStep(stepId);
         LeaveWindow(stepId);
         await UnsubscribeJobStep(stepId);
     }

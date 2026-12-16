@@ -1,0 +1,45 @@
+// Copyright (c) Cratis. All rights reserved.
+// Licensed under the MIT license. See LICENSE file in the project root for full license information.
+
+using Cratis.Choreography.Storage.MongoDB.Jobs.for_JobStorage.given;
+using Cratis.Choreography.Storage.Specs.Jobs.given;
+using MongoDB.Driver;
+
+namespace Cratis.Choreography.Storage.MongoDB.Jobs.for_JobStorage;
+
+public class when_fencing_executions : execution_fencing
+{
+    readonly string _databaseName = $"choreography-fencing-specs-{Guid.NewGuid():N}";
+    MongoClient? _client;
+    JobsStorage? _storage;
+
+    protected override JobsStorage Storage => _storage ??= CreateStorage();
+
+    Task Because() => ExerciseFences();
+
+    [Fact] void should_reload_and_replace_only_the_matching_failed_execution() => ReloadAndReplaceOnlyTheMatchingFailedExecution();
+    [Fact] void should_persist_the_replacement_execution() => PersistTheReplacementExecution();
+    [Fact] void should_not_create_a_missing_job() => NotCreateAMissingJob();
+    [Fact] void should_remove_only_the_matching_terminal_execution_older_than_the_cutoff() => RemoveOnlyTheMatchingTerminalExecutionOlderThanTheCutoff();
+    [Fact] void should_count_steps_that_may_belong_to_the_execution_being_restarted() => CountStepsThatMayBelongToTheExecutionBeingRestarted();
+    [Fact] void should_leave_the_replacement_and_unstamped_steps() => LeaveTheReplacementAndUnstampedSteps();
+    [Fact] void should_find_step_owners_for_orphan_cleanup() => FindStepOwnersForOrphanCleanup();
+    [Fact] Task should_remove_only_unstamped_steps_for_the_job() => RemoveOnlyUnstampedStepsForTheJob();
+
+    async Task Destroy()
+    {
+        if (_client is not null)
+        {
+            await _client.DropDatabaseAsync(_databaseName);
+            _client.Dispose();
+        }
+    }
+
+    JobsStorage CreateStorage()
+    {
+        var port = int.TryParse(Environment.GetEnvironmentVariable("CRATIS_CHOREOGRAPHY_SPECS_MONGO_PORT"), out var localPort) ? localPort : 27017;
+        _client = new(new MongoClientSettings { Server = new("127.0.0.1", port), ServerSelectionTimeout = TimeSpan.FromSeconds(5) });
+        var database = _client.GetDatabase(_databaseName);
+        return new(new JobStorage(database, a_job_storage.JobTypes), new JobStepStorage(database));
+    }
+}

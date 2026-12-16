@@ -325,6 +325,7 @@ public class JobsManager(
 
         await FinalizeStartingJobsWithAllStepsCompleted(deadJobCutoff);
         await CleanupOrphanedStepPlans();
+        await CleanupOrphanedSteps();
 
         if (cleanupOptions.TerminalJobRetention == Timeout.InfiniteTimeSpan)
         {
@@ -348,7 +349,7 @@ public class JobsManager(
                 {
                     // A job that survived removal comes back on the next page; seeing only those means no progress.
                     var unseen = terminalJobs.Where(job => seen.Add(job.Id)).ToImmutableList();
-                    await CleanupTerminalJobs(unseen);
+                    await CleanupTerminalJobs(unseen, terminalJobCutoff);
                     return unseen.Count == pageSize;
                 },
                 exception =>
@@ -607,7 +608,38 @@ public class JobsManager(
             _ => false);
     }
 
-    async Task CleanupTerminalJobs(ImmutableList<JobState> terminalJobs)
+    async Task CleanupOrphanedSteps()
+    {
+        try
+        {
+            var owners = await _jobStepStorage!.GetJobIdsWithSteps();
+            owners.RethrowError();
+            await RunBounded(owners.AsT0, options.Value.MaxConcurrentCleanup, CleanupOrphanedStepsForJob);
+        }
+        catch (Exception exception)
+        {
+            logger.FailedToCleanUpOrphanedSteps(exception);
+        }
+    }
+
+    async Task CleanupOrphanedStepsForJob(JobId jobId)
+    {
+        var steps = await _jobStepStorage!.GetForJob(jobId);
+        steps.RethrowError();
+        foreach (var executionId in steps.AsT0.Select(step => step.ExecutionStamp).OfType<Guid>().Distinct())
+        {
+            // Read after discovering the stamp. If another execution starts after the read, its steps have a new ID.
+            var job = await _jobStorage!.GetJob(jobId);
+
+            // A live row without an ID may have been rewritten by an older silo; it cannot prove the stamp is orphaned.
+            if (job.Match(state => state.ExecutionId is { } current && current != executionId, error => error is Storage.Jobs.JobError.NotFound, _ => false))
+            {
+                await RemoveExecutionSteps(jobId, executionId);
+            }
+        }
+    }
+
+    async Task CleanupTerminalJobs(ImmutableList<JobState> terminalJobs, DateTimeOffset cutoff)
     {
         if (terminalJobs.Count == 0)
         {
@@ -615,42 +647,53 @@ public class JobsManager(
         }
 
         logger.FoundTerminalJobs(terminalJobs.Count);
-        await RunBounded(terminalJobs, options.Value.MaxConcurrentCleanup, RemoveTerminalJob);
+        await RunBounded(terminalJobs, options.Value.MaxConcurrentCleanup, job => RemoveTerminalJob(job, cutoff));
     }
 
-    async Task RemoveTerminalJob(JobState job)
+    async Task RemoveTerminalJob(JobState job, DateTimeOffset cutoff)
     {
-        var removeSteps = await _jobStepStorage!.RemoveAllForJob(job.Id);
-        var stepsRemoved = await removeSteps.Match(
-            _ => Task.FromResult(true),
-            exception =>
-            {
-                logger.FailedToRemoveTerminalJobSteps(job.Id, exception);
-                return Task.FromResult(false);
-            });
-        if (!stepsRemoved)
-        {
-            return;
-        }
-
-        var removeJob = await _jobStorage!.RemoveTerminal(job.Id);
-        await removeJob.Match(
+        // Recheck status, execution and age atomically. A restarted job may already be terminal again.
+        var removeJob = await _jobStorage!.RemoveTerminal(job.Id, job.ExecutionId, cutoff);
+        var removed = await removeJob.Match(
             removed =>
             {
                 if (!removed)
                 {
                     logger.SkippedTerminalJobRemoval(job.Id);
                 }
-                return Task.CompletedTask;
+                return Task.FromResult(removed);
             },
             exception =>
             {
                 logger.FailedToRemoveTerminalJob(job.Id, exception);
-                return Task.CompletedTask;
+                return Task.FromResult(false);
             });
+
+        if (!removed)
+        {
+            return;
+        }
+
+        // Clear legacy leftovers only after winning the row delete. New executions stamp their steps.
+        await RemoveExecutionSteps(job.Id, null);
+        if (job.ExecutionId is { } executionId)
+        {
+            await RemoveExecutionSteps(job.Id, executionId);
+        }
     }
 
-    async Task RunBounded(IReadOnlyCollection<JobState> jobs, int maxConcurrency, Func<JobState, Task> action, CancellationToken cancellationToken = default)
+    async Task RemoveExecutionSteps(JobId jobId, Guid? executionId)
+    {
+        var removed = executionId is { } stamp
+            ? await _jobStepStorage!.RemoveAllForJob(jobId, stamp)
+            : await _jobStepStorage!.RemoveUnstampedForJob(jobId);
+        if (removed.TryGetException(out var exception))
+        {
+            logger.FailedToRemoveTerminalJobSteps(jobId, exception);
+        }
+    }
+
+    async Task RunBounded<T>(IReadOnlyCollection<T> jobs, int maxConcurrency, Func<T, Task> action, CancellationToken cancellationToken = default)
     {
         // Run on the grain's own scheduler (not the thread pool) so grain calls keep their context. One failing
         // job must never stop the others, so every action is isolated.

@@ -167,29 +167,7 @@ public abstract partial class Job<TRequest, TJobState> : Grain<TJobState>, IJob<
             return refused;
         }
 
-        // Nothing is changed or written before the owner has been asked: a refused job leaves no trace.
-        if (await AnswerStartFromAdmission(request) is { } notAdmitted)
-        {
-            return notAdmitted;
-        }
-
-        State.Created = DateTimeOffset.UtcNow;
-        State.Request = request;
-        State.Details = GetJobDetails();
-
-        // The execution begins here; its steps carry this change's position, so none may start unless it is durable.
-        if (!await TryWriteStatusChanged(JobStatus.PreparingJob))
-        {
-            return StartJobError.Unknown;
-        }
-
-        if (StartStepsInBackground)
-        {
-            ScheduleStartOfSteps(request);
-            return Result<StartJobError>.Success();
-        }
-
-        return await PrepareAndStartRunningAllStepsAndHandleFailureToPrepare(request);
+        return await BeginStart(request);
     }
 
     /// <inheritdoc/>

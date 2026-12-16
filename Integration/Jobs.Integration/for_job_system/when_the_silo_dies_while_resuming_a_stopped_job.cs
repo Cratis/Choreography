@@ -30,7 +30,7 @@ public class when_the_silo_dies_while_resuming_a_stopped_job : Specification
         (await job.Inspect()).Status.ShouldEqual(JobStatus.Stopped);
         var storage = ((InProcessSiloHandle)_fixture.Cluster.Primary).SiloHost.Services.GetRequiredService<IJobsStorage>()
             .GetFor(_fixture.Signals.Key.Scope, _fixture.Signals.Key.Namespace);
-        (await storage.JobSteps.GetForJob(id)).AsT0.Single().Status.ShouldEqual(JobStepStatus.Stopped);
+        await WaitForStoredStepStatus(storage, id, JobStepStatus.Stopped);
 
         var interruptedResume = job.Resume();
         await _fixture.Signals.ResumeEntered.Task.WaitAsync(RecoveryClusterFixture.Deadline, TimeProvider.System);
@@ -46,6 +46,17 @@ public class when_the_silo_dies_while_resuming_a_stopped_job : Specification
         _fixture.Signals.ReleaseRecovered.TrySetResult();
         await _fixture.Signals.Completed.Task.WaitAsync(RecoveryClusterFixture.Deadline, TimeProvider.System);
         _state = await job.Inspect();
+    }
+
+    // The step persists its Stopped row only after the job has accepted the stop, so the job reading Stopped does not
+    // yet mean the step row is: await that persisted fact instead of reading it once.
+    static async Task WaitForStoredStepStatus(JobsStorage storage, JobId id, JobStepStatus expected)
+    {
+        using var cts = new CancellationTokenSource(RecoveryClusterFixture.Deadline);
+        while ((await storage.JobSteps.GetForJob(id)).AsT0.Single().Status != expected)
+        {
+            await Task.Delay(TimeSpan.FromMilliseconds(25), cts.Token);
+        }
     }
 
     [Fact]

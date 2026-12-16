@@ -34,8 +34,7 @@ public class with_more_jobs_than_the_cleanup_page : given.the_manager
         AddStoredJob(_removingJob, JobStatus.Removing, DateTimeOffset.UtcNow.AddHours(-4));
         AddStoredJob(_recentTerminalJob, JobStatus.Failed, DateTimeOffset.UtcNow.AddMinutes(-30));
 
-        _jobStepStorage.RemoveAllForJob(Arg.Any<JobId>()).Returns(Task.FromResult(Catch.Success()));
-        _jobStorage.RemoveTerminal(Arg.Any<JobId>()).Returns(call =>
+        _jobStorage.RemoveTerminal(Arg.Any<JobId>(), Arg.Any<Guid?>(), Arg.Any<DateTimeOffset?>()).Returns(call =>
         {
             _storedJobs.RemoveAll(job => job.Id == call.Arg<JobId>());
             return Task.FromResult(Catch.Success(true));
@@ -51,20 +50,29 @@ public class with_more_jobs_than_the_cleanup_page : given.the_manager
         query.CreatedBefore.HasValue &&
         query.Take == 2;
 
-    [Fact] void should_remove_steps_for_the_oldest_terminal_job() => _jobStepStorage.Received(1).RemoveAllForJob(_oldestTerminalJob);
-    [Fact] void should_remove_steps_for_the_second_oldest_terminal_job() => _jobStepStorage.Received(1).RemoveAllForJob(_secondOldestTerminalJob);
-    [Fact] void should_remove_the_oldest_terminal_job_conditionally() => _jobStorage.Received(1).RemoveTerminal(_oldestTerminalJob);
-    [Fact] void should_remove_the_second_oldest_terminal_job_conditionally() => _jobStorage.Received(1).RemoveTerminal(_secondOldestTerminalJob);
-    [Fact] void should_remove_the_terminal_job_on_the_next_page() => _jobStorage.Received(1).RemoveTerminal(_thirdOldestTerminalJob);
-    [Fact] void should_not_remove_a_recent_terminal_job() => _jobStorage.DidNotReceive().RemoveTerminal(_recentTerminalJob);
-    [Fact] void should_not_remove_a_running_job() => _jobStorage.DidNotReceive().RemoveTerminal(_runningJob);
-    [Fact] void should_not_remove_a_preparing_job() => _jobStorage.DidNotReceive().RemoveTerminal(_preparingJob);
-    [Fact] void should_not_remove_a_removing_job() => _jobStorage.DidNotReceive().RemoveTerminal(_removingJob);
+    [Fact] void should_remove_steps_for_the_oldest_terminal_job() => _jobStepStorage.Received(1).RemoveAllForJob(_oldestTerminalJob, _oldestTerminalJob);
+    [Fact] void should_remove_steps_for_the_second_oldest_terminal_job() => _jobStepStorage.Received(1).RemoveAllForJob(_secondOldestTerminalJob, _secondOldestTerminalJob);
+    [Fact] void should_remove_the_oldest_terminal_job_conditionally() => _jobStorage.Received(1).RemoveTerminal(_oldestTerminalJob, (Guid)_oldestTerminalJob, Arg.Any<DateTimeOffset?>());
+
+    [Fact]
+    void should_remove_unstamped_steps_after_removing_the_terminal_job() => Received.InOrder(() =>
+    {
+        _ = _jobStorage.RemoveTerminal(_oldestTerminalJob, (Guid)_oldestTerminalJob, Arg.Any<DateTimeOffset?>());
+        _ = _jobStepStorage.RemoveUnstampedForJob(_oldestTerminalJob);
+    });
+
+    [Fact] void should_remove_the_second_oldest_terminal_job_conditionally() => _jobStorage.Received(1).RemoveTerminal(_secondOldestTerminalJob, (Guid)_secondOldestTerminalJob, Arg.Any<DateTimeOffset?>());
+    [Fact] void should_remove_the_terminal_job_on_the_next_page() => _jobStorage.Received(1).RemoveTerminal(_thirdOldestTerminalJob, (Guid)_thirdOldestTerminalJob, Arg.Any<DateTimeOffset?>());
+    [Fact] void should_not_remove_a_recent_terminal_job() => _jobStorage.DidNotReceive().RemoveTerminal(_recentTerminalJob, (Guid)_recentTerminalJob, Arg.Any<DateTimeOffset?>());
+    [Fact] void should_not_remove_a_running_job() => _jobStorage.DidNotReceive().RemoveTerminal(_runningJob, (Guid)_runningJob, Arg.Any<DateTimeOffset?>());
+    [Fact] void should_not_remove_a_preparing_job() => _jobStorage.DidNotReceive().RemoveTerminal(_preparingJob, (Guid)_preparingJob, Arg.Any<DateTimeOffset?>());
+    [Fact] void should_not_remove_a_removing_job() => _jobStorage.DidNotReceive().RemoveTerminal(_removingJob, (Guid)_removingJob, Arg.Any<DateTimeOffset?>());
 
     void AddStoredJob(JobId id, JobStatus status, DateTimeOffset created) => _storedJobs.Add(new JobState
     {
         Id = id,
         Status = status,
+        ExecutionId = id.Value,
         Created = created
     });
 }

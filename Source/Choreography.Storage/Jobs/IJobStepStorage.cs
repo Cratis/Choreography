@@ -21,6 +21,28 @@ public interface IJobStepStorage
     Task<Catch> RemoveAllForJob(JobId jobId);
 
     /// <summary>
+    /// Removes only the stored steps of the specified job execution.
+    /// </summary>
+    /// <param name="jobId">The job the steps belong to.</param>
+    /// <param name="executionId">The execution stamp to match. Unstamped steps are not eligible.</param>
+    /// <returns>The result of removing the stamped steps. The default does not delete anything.</returns>
+    Task<Catch> RemoveAllForJob(JobId jobId, Guid executionId) => Task.FromResult(Catch.Success());
+
+    /// <summary>
+    /// Removes only unstamped steps for a job after retention has removed its terminal row.
+    /// </summary>
+    /// <param name="jobId">The job the steps belong to.</param>
+    /// <returns>The result of removing the unstamped steps. The default does not delete anything.</returns>
+    Task<Catch> RemoveUnstampedForJob(JobId jobId) => Task.FromResult(Catch.Success());
+
+    /// <summary>
+    /// Finds the owners of stored steps that may need orphan cleanup.
+    /// </summary>
+    /// <returns>The job IDs with steps, or an empty collection when the provider does not support the sweep.</returns>
+    Task<Catch<IReadOnlyCollection<JobId>>> GetJobIdsWithSteps() =>
+        Task.FromResult<Catch<IReadOnlyCollection<JobId>>>(Catch.Success<IReadOnlyCollection<JobId>>([]));
+
+    /// <summary>
     /// Remove the state for all non-failed job steps within a specific job.
     /// </summary>
     /// <param name="jobId"><see cref="JobId"/> the step belongs to.</param>
@@ -50,6 +72,20 @@ public interface IJobStepStorage
     /// <param name="statuses">Optional collection of <see cref="JobStepStatus"/> to count for. If not specified, all will be counted.</param>
     /// <returns>The number of job steps for the job that holds the specified status.</returns>
     Task<Catch<int>> CountForJob(JobId jobId, params JobStepStatus[] statuses);
+
+    /// <summary>
+    /// Counts steps when checking whether an execution can be restarted, including unstamped steps that might belong to it.
+    /// </summary>
+    /// <param name="jobId">The job the steps belong to.</param>
+    /// <param name="executionId">The execution stamp to match, or null to consider all steps.</param>
+    /// <returns>The number of matching steps.</returns>
+    async Task<Catch<int>> CountForRestart(JobId jobId, Guid? executionId)
+    {
+        var steps = await GetForJob(jobId).ConfigureAwait(false);
+        return steps.TryGetException(out var exception)
+            ? exception
+            : steps.AsT0.Count(step => executionId is null || step.ExecutionStamp is null || step.ExecutionStamp == executionId);
+    }
 
     /// <summary>
     /// Count the job steps of a specific job grouped by their status.

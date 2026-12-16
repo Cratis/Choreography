@@ -87,6 +87,17 @@ terminal records go away through the retention cleanup. When the removal cannot 
 stop or removal callback. Third-party storage providers should override `IJobStorage.GetJobType` with a
 metadata-only read, because the compatibility fallback reads the full job and can still fail on an unknown request.
 
+## Restart a job that failed before its steps started
+
+`IJobs.Restart(jobKey, jobId)` starts a job again with the request it stored, when it ended in `Failed` before any of
+its steps could have run. It answers `RestartJobResult.Restarted(JobId)`, `NotFound`, `UnknownJobType`, or
+`Refused(JobId, StartJobError)`. The job refuses with `StartJobError.NotFailed` when it is not failed, and with
+`StartJobError.StepsMayHaveRun` when it reached `StartingSteps` or any step is stored for it, because a step is
+persisted before it is dispatched and starting over could repeat work. `StartJobError.CompletionPending` means completion
+is still being finalized; wait for it to settle before retrying. `StartJobError.RestartConflict` means the failed execution
+was removed or changed before the restart could be stored. Read the current job before deciding what to do next. A refused
+restart does not recreate a removed job or overwrite a newer execution.
+
 ## Stop a job and wait until it is drained
 
 `Stop` is accepted as soon as the job has persisted it, and its steps finish stopping afterwards. When you need to

@@ -53,4 +53,25 @@ public enum StartJobError
     /// A step request cannot round-trip with the JSON serializer options used for durable recovery.
     /// </summary>
     InvalidStepPlan = 8,
+
+    /// <summary>
+    /// The job is not failed, so there is nothing to restart.
+    /// </summary>
+    NotFailed = 9,
+
+    /// <summary>
+    /// The job failed after its steps had started, or a step has persisted progress, so a step may have done its work
+    /// and the job cannot run again under its identity.
+    /// </summary>
+    StepsMayHaveRun = 10,
+
+    /// <summary>
+    /// The job is still finalizing its previous completion, which a restart would have to race, so it can be tried again shortly.
+    /// </summary>
+    CompletionPending = 11,
+
+    /// <summary>
+    /// The stored failed execution was removed or changed before it could be restarted.
+    /// </summary>
+    RestartConflict = 12,
 }
