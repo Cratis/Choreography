@@ -20,6 +20,7 @@ public class and_a_retry_reply_is_lost : given.a_running_job_with_success_eviden
         StoredJobStep(_stepIds[1]).Status = JobStepStatus.Unknown;
         _steps[0].SetupSequence(step => step.Retry(It.IsAny<GrainId>(), 2))
             .ThrowsAsync(new TimeoutException())
+            .ReturnsAsync(StartJobStepError.AlreadyStarted)
             .ReturnsAsync(StartJobStepError.Unknown)
             .ReturnsAsync(Result<StartJobStepError>.Success());
     }
@@ -30,7 +31,8 @@ public class and_a_retry_reply_is_lost : given.a_running_job_with_success_eviden
         await Fail(0);
         StoredJobStep(_stepIds[0]).Status = JobStepStatus.CompletedWithFailure;
         await _job.RetryDueSteps();
-        CountStepsInStorage();
+        CountStepsInStorage((JobStepStatus.CompletedWithFailure, 1), (JobStepStatus.Unknown, 1));
+        await _job.RunWatchdog();
         await _job.RunWatchdog();
         await _job.RunWatchdog();
         _otherStartsBeforeSuccess = StartsOf(1);
@@ -43,7 +45,7 @@ public class and_a_retry_reply_is_lost : given.a_running_job_with_success_eviden
         await Succeed(1);
     }
 
-    [Fact] void should_only_reconcile_the_same_retry_attempt() => _steps[0].Verify(step => step.Retry(It.IsAny<GrainId>(), 2), Times.Exactly(3));
+    [Fact] void should_only_reconcile_the_same_retry_attempt() => _steps[0].Verify(step => step.Retry(It.IsAny<GrainId>(), 2), Times.Exactly(4));
     [Fact] void should_not_use_the_uncertain_attempts_slot() => _otherStartsBeforeSuccess.ShouldEqual(0);
     [Fact] void should_finish_successfully_once() => _job.WrittenStates.Count(state => state.Status is JobStatus.CompletedSuccessfully).ShouldEqual(1);
 }

@@ -70,6 +70,7 @@ public abstract partial class Job<TRequest, TJobState>
         using var scope = _logger.BeginJobScope(JobId, JobKey);
         try
         {
+            await ReconcileUncertainCheckpointDispatches();
             var counted = await Storage.JobSteps.CountByStatus(JobId);
             if (!TryGetCounts(counted, out var counts))
             {

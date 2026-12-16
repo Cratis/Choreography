@@ -44,6 +44,15 @@ public sealed class JobStepEvidenceStorage : IJobStepEvidenceStorage
     }
 
     /// <inheritdoc/>
+    public Task<Catch<bool>> HasSucceeded(JobId jobId, Guid executionId, JobStepId jobStepId)
+    {
+        lock (_lock)
+        {
+            return Task.FromResult(Catch.Success(_entries.TryGetValue((jobId, executionId, jobStepId), out var entry) && entry.Succeeded));
+        }
+    }
+
+    /// <inheritdoc/>
     public Task<Catch<IReadOnlyList<JobStepEvidenceCount>>> Count(JobId jobId, Guid executionId)
     {
         lock (_lock)

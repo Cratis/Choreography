@@ -79,6 +79,23 @@ public class JobStepEvidenceStorage(IMongoDatabase database, TransientRetry retr
     }
 
     /// <inheritdoc/>
+    public async Task<Catch<bool>> HasSucceeded(JobId jobId, Guid executionId, JobStepId jobStepId)
+    {
+        try
+        {
+            await EnsureIndexes().ConfigureAwait(false);
+            var filter = StepFilter(jobId, executionId, jobStepId) & Builders<BsonDocument>.Filter.Eq(SucceededField, true);
+            return await retry.Execute(
+                $"checking the success evidence of step {jobStepId} of job {jobId}",
+                () => Collection.Find(filter).AnyAsync()).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            return ex;
+        }
+    }
+
+    /// <inheritdoc/>
     public async Task<Catch<IReadOnlyList<JobStepEvidenceCount>>> Count(JobId jobId, Guid executionId)
     {
         try

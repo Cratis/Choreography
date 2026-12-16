@@ -219,6 +219,7 @@ public abstract partial class Job<TRequest, TJobState>
 
     bool IsDuplicateOutcome(JobStepId stepId, int attempt) =>
         _acceptedOutcomes.Contains((stepId, attempt)) ||
+        (IsRunningFromFailedCheckpoint && OutcomeWasCounted(stepId)) ||
         (_countsFromStorage && _jobStepGrains?.ContainsKey(stepId) != true && !_pendingRetries.ContainsKey(stepId));
 
     async Task<bool> IgnoreLateStepOutcome(JobStepId stepId)

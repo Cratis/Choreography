@@ -37,6 +37,15 @@ public interface IJobStepEvidenceStorage
     Task<Catch> RecordSuccess(JobId jobId, Guid executionId, JobStepId jobStepId);
 
     /// <summary>
+    /// Checks for a success marker for a specific step of an execution.
+    /// </summary>
+    /// <param name="jobId">The job owning the step.</param>
+    /// <param name="executionId">The execution the evidence belongs to.</param>
+    /// <param name="jobStepId">The step whose marker is required.</param>
+    /// <returns>True only when the marker exists. Providers without per-step reads cannot prove success.</returns>
+    Task<Catch<bool>> HasSucceeded(JobId jobId, Guid executionId, JobStepId jobStepId) => Task.FromResult(Catch.Success(false));
+
+    /// <summary>
     /// Counts the planned and succeeded steps of an execution, per stage.
     /// </summary>
     /// <param name="jobId"><see cref="JobId"/> of the job.</param>
