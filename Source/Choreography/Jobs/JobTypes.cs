@@ -93,7 +93,15 @@ public class JobTypes : IJobTypes, IJobTypesCatalog
             {
                 throw new ArgumentException($"JobType for type {jobClrType} is not set");
             }
-            var jobInterface = jobClrType.GetInterfaces().Single(jobInterfaceType => jobInterfaceType.GetInterfaces().Any(_ => _.IsGenericType && _.GetGenericTypeDefinition() == typeof(IJob<>)));
+            var jobInterfaces = jobClrType.GetInterfaces()
+                .Where(jobInterfaceType => jobInterfaceType.GetInterfaces().Any(_ => _.IsGenericType && _.GetGenericTypeDefinition() == typeof(IJob<>)))
+                .ToList();
+            if (jobInterfaces.Count != 1)
+            {
+                throw new JobClassHasNoUniqueJobInterface(jobClrType, jobInterfaces);
+            }
+
+            var jobInterface = jobInterfaces[0];
             if (!_jobTypes.TryAdd(jobType, jobInterface))
             {
                 throw new JobTypeAlreadyExists(jobType, _jobTypes[jobType], jobInterface);
