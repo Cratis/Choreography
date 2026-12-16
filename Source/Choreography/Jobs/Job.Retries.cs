@@ -1,7 +1,6 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
-using Cratis.Choreography.Storage.Jobs;
 using Cratis.Monads;
 
 namespace Cratis.Choreography.Jobs;
@@ -45,9 +44,9 @@ public abstract partial class Job<TRequest, TJobState>
                 return Result.Failed<int, RetryFailedStepsError>(RetryFailedStepsError.CouldNotPersist);
             }
 
-            var getFailed = await Storage.JobSteps.GetForJob(JobId, JobStepStatus.CompletedWithFailure, JobStepStatus.Failed);
+            var getFailed = await Storage.JobSteps.GetForJob(JobId, JobStepStatus.CompletedWithFailure);
             getFailed.RethrowError();
-            var failed = getFailed.AsT0.RemoveAll(step => !IsRetryableFailure(step));
+            var failed = getFailed.AsT0;
             if (failed.Count == 0)
             {
                 return Result.Success<int, RetryFailedStepsError>(0);
@@ -174,20 +173,6 @@ public abstract partial class Job<TRequest, TJobState>
         var ticks = options.StepRetryBackoff.Ticks * factor;
         return TimeSpan.FromTicks((long)Math.Min(ticks, Math.Max(options.MaxStepRetryBackoff.Ticks, options.StepRetryBackoff.Ticks)));
     }
-
-    /// <summary>
-    /// Determines whether the job counted the step as a failure it can retry.
-    /// </summary>
-    /// <param name="step">The stored step.</param>
-    /// <returns>True for a failed run or a failed dispatch.</returns>
-    /// <remarks>
-    /// Dispatch records a bare Failed change. Failures written by the step itself include diagnostics;
-    /// in particular, a step whose success could not be stored can still have reported success to the job.
-    /// </remarks>
-    static bool IsRetryableFailure(JobStepState step) =>
-        step.Status is JobStepStatus.CompletedWithFailure ||
-        (step.StatusChanges.LastOrDefault() is { Status: JobStepStatus.Failed, ExceptionStackTrace.Length: 0 } change &&
-            !change.ExceptionMessages.Any());
 
     bool DecidesToRetry(JobStepId stepId, JobStepResult result, int attempt)
     {
