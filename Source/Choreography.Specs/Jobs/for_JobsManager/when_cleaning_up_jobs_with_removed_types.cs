@@ -46,7 +46,9 @@ public class when_cleaning_up_jobs_with_removed_types : given.the_manager
     {
         await _manager.Rehydrate();
         await WaitForRehydration();
-        _summaryReadsDuringRehydration = _jobStorage.ReceivedCalls().Count(call => call.GetMethodInfo().Name == nameof(IJobStorage.GetJobSummaries));
+        _summaryReadsDuringRehydration = _jobStorage.ReceivedCalls().Count(call =>
+            call.GetMethodInfo().Name == nameof(IJobStorage.GetJobSummaries) &&
+            call.GetArguments()[0] is JobQuery query && query.Statuses.Contains(JobStatus.PreparingJob));
         await _silo.TimerRegistry.FireAllAsync();
         _failedOnFirstTick = _storedJobs.TrueForAll(job => job.Id != _failed);
         await _silo.TimerRegistry.FireAllAsync();

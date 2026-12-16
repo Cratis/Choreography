@@ -27,4 +27,9 @@ public record JobStatusChanged
     /// Gets or sets the stack trace for the exception that happened during the job step - typically when it failed.
     /// </summary>
     public string ExceptionStackTrace { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Gets or sets the machine-readable failure reason, or null for changes without a reason code.
+    /// </summary>
+    public string? ReasonCode { get; set; }
 }

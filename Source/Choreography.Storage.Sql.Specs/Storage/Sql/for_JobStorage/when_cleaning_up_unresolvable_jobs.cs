@@ -15,6 +15,7 @@ public class when_cleaning_up_unresolvable_jobs : given.jobs_in_storage
     static readonly JobStatus[] _interrupted = [JobStatus.Running, JobStatus.PreparingJob, JobStatus.PreparingSteps, JobStatus.StartingSteps];
     readonly JobId _missing = JobId.New();
     readonly Guid _executionId = Guid.NewGuid();
+    readonly JobStatusChanged _starting = new() { Status = JobStatus.StartingSteps, Occurred = DateTimeOffset.UnixEpoch.AddSeconds(-1) };
     readonly JobStatusChanged _started = new() { Status = JobStatus.Running, Occurred = DateTimeOffset.UnixEpoch };
     readonly JobStatusChanged _failed = new() { Status = JobStatus.Failed, Occurred = DateTimeOffset.UnixEpoch.AddHours(1), ExceptionMessages = ["Job type not registered"] };
     Catch<IImmutableList<JobSummary>> _summaries;
@@ -34,7 +35,7 @@ public class when_cleaning_up_unresolvable_jobs : given.jobs_in_storage
         _unknownJob.Created = _firstJob.Created;
         _unknownJob.ExecutionId = _executionId;
         var state = JsonNode.Parse(_unknownJob.StateJson)!;
-        state["statusChanges"] = JsonSerializer.SerializeToNode(new[] { _started }, _serializerOptions);
+        state["statusChanges"] = JsonSerializer.SerializeToNode(new[] { _starting, _started }, _serializerOptions);
         _unknownJob.StateJson = state.ToJsonString();
         _secondJob.Created = _started.Occurred.AddSeconds(2);
         return WithJobs(ToEntity(_firstJob), _unknownJob, ToEntity(_secondJob));
@@ -47,18 +48,21 @@ public class when_cleaning_up_unresolvable_jobs : given.jobs_in_storage
         _firstFailed = await _storage.TryFailJob(first.Id, null, _interrupted, first.StatusChanges, _failed);
         _summaries = await _storage.GetJobSummaries(new JobQuery { Statuses = [JobStatus.Running], After = (first.Created, first.Id), Take = 1 });
         _differentHistory = await _storage.TryFailJob(id, _executionId, _interrupted, 0, _failed);
-        _differentStatus = await _storage.TryFailJob(id, _executionId, [JobStatus.Stopped], 1, _failed);
-        _differentExecution = await _storage.TryFailJob(id, Guid.NewGuid(), _interrupted, 1, _failed);
-        _expectedLegacy = await _storage.TryFailJob(id, null, _interrupted, 1, _failed);
-        _applied = await _storage.TryFailJob(id, _executionId, _interrupted, 1, _failed);
-        _notFound = await _storage.TryFailJob(_missing, null, _interrupted, 1, _failed);
+        _differentStatus = await _storage.TryFailJob(id, _executionId, [JobStatus.Stopped], 2, _failed);
+        _differentExecution = await _storage.TryFailJob(id, Guid.NewGuid(), _interrupted, 2, _failed);
+        _expectedLegacy = await _storage.TryFailJob(id, null, _interrupted, 2, _failed);
+        _applied = await _storage.TryFailJob(id, _executionId, _interrupted, 2, _failed);
+        _notFound = await _storage.TryFailJob(_missing, null, _interrupted, 2, _failed);
     }
 
     [Fact]
     void should_page_to_the_unknown_job_even_after_the_cursor_job_leaves_the_status_set()
     {
         _firstFailed.AsT0.ShouldBeTrue();
-        _summaries.AsT0.Single().ShouldEqual(new JobSummary(_unknownJob.Id, new JobType(_unknownJob.Type), JobStatus.Running, _unknownJob.Created, 1, _started.Occurred, _executionId));
+        _summaries.AsT0.Single().ShouldEqual(new JobSummary(_unknownJob.Id, new JobType(_unknownJob.Type), JobStatus.Running, _unknownJob.Created, 2, _started.Occurred, _executionId)
+        {
+            HasRunningCheckpoint = true
+        });
     }
 
     [Fact]
@@ -72,8 +76,8 @@ public class when_cleaning_up_unresolvable_jobs : given.jobs_in_storage
         state.RootElement.GetProperty("request").GetInt32().ShouldEqual(42);
         state.RootElement.GetProperty("status").GetInt32().ShouldEqual((int)JobStatus.Failed);
         var changes = state.RootElement.GetProperty("statusChanges").Deserialize<JobStatusChanged[]>(_serializerOptions)!;
-        changes.Select(change => change.Status).ShouldEqual([JobStatus.Running, JobStatus.Failed]);
-        changes[1].ExceptionMessages.ShouldEqual(_failed.ExceptionMessages);
+        changes.Select(change => change.Status).ShouldEqual([JobStatus.StartingSteps, JobStatus.Running, JobStatus.Failed]);
+        changes[2].ExceptionMessages.ShouldEqual(_failed.ExceptionMessages);
     }
 
     [Fact]

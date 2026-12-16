@@ -59,6 +59,119 @@ public abstract class execution_fencing : Specification
     protected void LeaveTheReplacementAndUnstampedSteps() => _remainingStamps.ToHashSet().SetEquals([_replacement, null]).ShouldBeTrue();
     protected void FindStepOwnersForOrphanCleanup() => _owners.ToHashSet().SetEquals([_owner, _otherOwner]).ShouldBeTrue();
 
+    protected async Task RemoveOnlyTheObservedTerminalCheckpoint()
+    {
+        var job = Job(JobId.New(), JobStatus.Failed, _oldExecution);
+        job.StatusChanges = [new() { Status = JobStatus.Failed, Occurred = _created.AddHours(1) }];
+        (await Storage.Jobs.Save(job.Id, job)).IsSuccess.ShouldBeTrue();
+        var count = (await Storage.Jobs.GetJob(job.Id)).AsT0.StatusChanges.Count;
+
+        job.Status = JobStatus.Running;
+        job.StatusChanges.Add(new() { Status = JobStatus.Running, Occurred = _created.AddHours(2) });
+        (await Storage.Jobs.TryReopen(job.Id, _oldExecution, JobStatus.Failed, job)).AsT0.ShouldBeTrue();
+        var cutoff = _created.AddDays(1);
+        (await Storage.Jobs.RemoveTerminal(job.Id, _oldExecution, cutoff, 2)).AsT0.ShouldBeFalse();
+
+        job.Status = JobStatus.Failed;
+        job.StatusChanges.Add(new() { Status = JobStatus.Failed, Occurred = _created.AddHours(3) });
+        (await Storage.Jobs.Save(job.Id, job)).IsSuccess.ShouldBeTrue();
+        (await Storage.Jobs.RemoveTerminal(job.Id, _oldExecution, cutoff, count)).AsT0.ShouldBeFalse();
+        (await Storage.Jobs.RemoveTerminal(job.Id, _oldExecution, cutoff, -1)).AsT0.ShouldBeFalse();
+        (await Storage.Jobs.RemoveTerminal(job.Id, _replacement, cutoff, 3)).AsT0.ShouldBeFalse();
+        (await Storage.Jobs.RemoveTerminal(job.Id, _oldExecution, _created, 3)).AsT0.ShouldBeFalse();
+        (await Storage.Jobs.RemoveTerminal(job.Id, _oldExecution, cutoff, 3)).AsT0.ShouldBeTrue();
+        (await Storage.Jobs.GetJob(job.Id)).AsT1.ShouldEqual(JobError.NotFound);
+    }
+
+    protected async Task ReadTerminalMetadataWithinTheSweep(bool supportsOrderedSummaries = true)
+    {
+        var window = Storage.JobWindow;
+        window.ShouldNotBeNull();
+        const JobWindowCapabilities Required = JobWindowCapabilities.ConditionalFail | JobWindowCapabilities.FencedRemoval | JobWindowCapabilities.ReasonCode;
+        (window.Capabilities & Required).ShouldEqual(Required);
+        window.Capabilities.HasFlag(JobWindowCapabilities.OrderedSummaries).ShouldEqual(supportsOrderedSummaries);
+        var unknown = Job(Guid.Parse("00000000-0000-0000-0000-000000000001"), JobStatus.Failed, _oldExecution);
+        unknown.Type = new("NoLongerRegistered");
+        unknown.Request = new UnknownRequest("A request the provider must not deserialize");
+        unknown.StatusChanges =
+        [
+            new() { Status = JobStatus.Running, Occurred = _created.AddHours(1) },
+            new()
+            {
+                Status = JobStatus.Failed,
+                Occurred = _created.AddHours(2),
+                ExceptionMessages = [JobSummary.UnresolvableJobFailureMessage(unknown.Type)]
+            }
+        ];
+        var end = Job(Guid.Parse("00000000-0000-0000-0000-000000000002"), JobStatus.Failed, _oldExecution);
+        (await Storage.Jobs.Save(unknown.Id, unknown)).IsSuccess.ShouldBeTrue();
+        (await Storage.Jobs.Save(end.Id, end)).IsSuccess.ShouldBeTrue();
+        var beyondEnd = Job(Guid.Parse("00000000-0000-0000-0000-000000000003"), JobStatus.Failed, _oldExecution);
+        (await Storage.Jobs.Save(beyondEnd.Id, beyondEnd)).IsSuccess.ShouldBeTrue();
+
+        var query = new JobQuery { Statuses = [JobStatus.Failed], CreatedBefore = _created.AddDays(1), Take = 1 };
+
+        // Other contract cases use the same fixture. Filter this sweep to its intended key range.
+        var start = (_created, (JobId)Guid.Empty);
+        var newest = (await window.GetSummaries(query with { After = start, Through = (_created, end.Id), NewestFirst = true })).AsT0.Single();
+        newest.Id.ShouldEqual(end.Id);
+        (await window.GetSummaries(query with { Take = 0 })).AsT0.ShouldBeEmpty();
+        var first = (await window.GetSummaries(query with { After = start, Through = (newest.Created, newest.Id) })).AsT0.Single();
+        (first.Id, first.LastStatusChangeOccurred, first.WasFailedByUnresolvableJobWindow).ShouldEqual((unknown.Id, (DateTimeOffset?)_created.AddHours(2), true));
+        var second = (await window.GetSummaries(query with { After = (first.Created, first.Id), Through = (newest.Created, newest.Id) })).AsT0.Single();
+        second.Id.ShouldEqual(end.Id);
+        (await window.GetSummaries(query with { After = (second.Created, second.Id), Through = (newest.Created, newest.Id), NewestFirst = true })).AsT0.ShouldBeEmpty();
+        (await window.GetSummaries(query with { After = (second.Created, second.Id), Through = (newest.Created, newest.Id) })).AsT0.ShouldBeEmpty();
+    }
+
+    protected async Task FenceWindowFailureAndRemovalAcrossResume()
+    {
+        var window = Storage.JobWindow;
+        window.ShouldNotBeNull();
+        var job = Job(JobId.New(), JobStatus.Running, _oldExecution);
+        job.StatusChanges = [new() { Status = JobStatus.Running, Occurred = _created.AddHours(1) }];
+        (await Storage.Jobs.Save(job.Id, job)).IsSuccess.ShouldBeTrue();
+        var firstFailure = new JobStatusChanged
+        {
+            Status = JobStatus.Failed,
+            Occurred = _created.AddHours(2),
+            ReasonCode = JobFailureReason.UnresolvableJobWindow
+        };
+        (await window.TryFail(job.Id, _oldExecution, [JobStatus.Running], 0, firstFailure)).AsT0.ShouldBeFalse();
+        (await window.TryFail(job.Id, _oldExecution, [JobStatus.Running], 1, firstFailure)).AsT0.ShouldBeTrue();
+        var failed = (await Storage.Jobs.GetJob(job.Id)).AsT0;
+        failed.StatusChanges[^1].ReasonCode.ShouldEqual(JobFailureReason.UnresolvableJobWindow);
+        var query = new JobQuery { Statuses = [JobStatus.Failed], Through = (_created, job.Id), NewestFirst = true, Take = 1 };
+        var summary = (await window.GetSummaries(query)).AsT0.Single();
+        (summary.Id, summary.WasFailedByUnresolvableJobWindow).ShouldEqual((job.Id, true));
+        failed.Status = JobStatus.Running;
+        failed.StatusChanges.Add(new() { Status = JobStatus.Running, Occurred = _created.AddHours(3) });
+        (await Storage.Jobs.TryReopen(job.Id, _oldExecution, JobStatus.Failed, failed)).AsT0.ShouldBeTrue();
+        (await window.TryFail(job.Id, _oldExecution, [JobStatus.Running], 3, firstFailure with { Occurred = _created.AddHours(4) })).AsT0.ShouldBeTrue();
+        (await window.TryRemoveTerminal(job.Id, _oldExecution, _created.AddDays(1), 2)).AsT0.ShouldBeFalse();
+        (await Storage.Jobs.GetJob(job.Id)).AsT0.Status.ShouldEqual(JobStatus.Failed);
+    }
+
+    protected async Task ReadLegacyFailureWithoutReasonCode(Func<JobId, Task> removeReasonCodeField)
+    {
+        var job = Job(JobId.New(), JobStatus.Failed, _oldExecution);
+        job.StatusChanges =
+        [
+            new() { Status = JobStatus.Running, Occurred = _created.AddHours(1) },
+            new()
+            {
+                Status = JobStatus.Failed,
+                Occurred = _created.AddHours(2),
+                ExceptionMessages = [JobSummary.UnresolvableJobFailureMessage(job.Type)]
+            }
+        ];
+        (await Storage.Jobs.Save(job.Id, job)).IsSuccess.ShouldBeTrue();
+        await removeReasonCodeField(job.Id);
+        var reloaded = (await Storage.Jobs.GetJob(job.Id)).AsT0;
+        reloaded.StatusChanges[^1].ReasonCode.ShouldBeNull();
+        JobSummary.FromState(reloaded).WasFailedByUnresolvableJobWindow.ShouldBeTrue();
+    }
+
     protected async Task RemoveOnlyUnstampedStepsForTheJob()
     {
         // Exercise both the active and failed stores, with steps both with and without a stamp in each.
@@ -117,4 +230,6 @@ public abstract class execution_fencing : Specification
         var step = new JobStepState { Id = new(jobId, stepId), ExecutionStamp = stamp, Status = status };
         (await Storage.JobSteps.Save(jobId, stepId, step)).IsSuccess.ShouldBeTrue();
     }
+
+    sealed record UnknownRequest(string Message) : IJobRequest;
 }
