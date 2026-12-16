@@ -1,6 +1,7 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
+using Cratis.Choreography.Jobs.Placement;
 using Cratis.Monads;
 
 namespace Cratis.Choreography.Jobs;
@@ -197,6 +198,7 @@ public abstract partial class Job<TRequest, TJobState>
     async Task RetryStep(JobStepId stepId, IJobStep step, int attempt)
     {
         Result<StartJobStepError> started;
+        _attemptsToRun[stepId] = attempt;
         try
         {
             using (JobExecutionGeneration.Carry(ExecutionGeneration()))
@@ -206,8 +208,17 @@ public abstract partial class Job<TRequest, TJobState>
         }
         catch (Exception ex)
         {
-            _logger.FailedStartingJobStep(ex, stepId);
-            await CountFailureOfRetryThatCouldNotStart(stepId);
+            if (ex is NoEligibleJobWorker || !WatchdogIsEnabled)
+            {
+                _logger.FailedStartingJobStep(ex, stepId);
+                await CountFailureOfRetryThatCouldNotStart(stepId, attempt);
+                return;
+            }
+
+            // The retry may have reached the step despite the exception: the step keeps its place and the watchdog
+            // sends the same attempt again.
+            _logger.KeepingUncertainDispatch(ex, stepId);
+            _uncertainDispatches.Add(stepId);
             return;
         }
 
@@ -223,7 +234,7 @@ public abstract partial class Job<TRequest, TJobState>
         }
 
         _logger.FailedStartingJobStep(stepId, error);
-        await CountFailureOfRetryThatCouldNotStart(stepId);
+        await CountFailureOfRetryThatCouldNotStart(stepId, attempt);
     }
 
     void ScheduleStepRetry(JobStepId stepId, int failedAttempt)
@@ -254,8 +265,10 @@ public abstract partial class Job<TRequest, TJobState>
             });
     }
 
-    async Task CountFailureOfRetryThatCouldNotStart(JobStepId stepId)
+    async Task CountFailureOfRetryThatCouldNotStart(JobStepId stepId, int attempt)
     {
+        // The failed row the attempt leaves behind is this outcome; it is not counted again from storage.
+        _acceptedOutcomes.Add((stepId, attempt));
         OutcomeCounted(stepId);
         State.Progress.FailedSteps++;
         CountStepOutcomeInStage(stepId, succeeded: false);

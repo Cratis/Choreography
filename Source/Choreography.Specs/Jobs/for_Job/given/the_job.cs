@@ -64,6 +64,19 @@ public class the_job : Specification
     /// </summary>
     protected void StorageCannotCountSteps() => _countingStepStorage.Counts = null;
 
+    /// <summary>
+    /// Makes reading a step answer from the stored steps, as storage does: a step that was removed is not found.
+    /// </summary>
+    protected void ReadAnswersFromStoredSteps() =>
+        _jobStepStorage.Read<JobStepState>(Arg.Any<JobId>(), Arg.Any<JobStepId>()).Returns(call =>
+        {
+            var id = call.ArgAt<JobStepId>(1);
+            var stored = _storedJobStepStates.Find(_ => _.Id.JobStepId == id);
+            return Task.FromResult(stored is null
+                ? Catch<JobStepState, Storage.Jobs.JobStepError>.Failed(Storage.Jobs.JobStepError.NotFound)
+                : Catch<JobStepState, Storage.Jobs.JobStepError>.Success(stored));
+        });
+
     protected int StoredJobStepsWith(JobStepStatus status) => _storedJobStepStates.Count(state => state.Status == status);
 
     protected Mock<ISomeJobStep> AddJobStep(JobStepId jobStepId, JobStepStage? stage = null)

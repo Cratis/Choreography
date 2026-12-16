@@ -7,7 +7,11 @@ namespace Cratis.Choreography.Jobs;
 
 public abstract partial class Job<TRequest, TJobState>
 {
-    readonly HashSet<JobStepId> _resumeStartFailures = [];
+    /// <summary>
+    /// The tracked steps whose last start or retry threw, so it is not known whether the step took it. Such a step keeps
+    /// its place in the window and its subscription, and the job sends the same attempt again until the step answers.
+    /// </summary>
+    readonly HashSet<JobStepId> _uncertainDispatches = [];
 
     bool IsRunningAfterAStop => State.Status is JobStatus.Running && StoppedStepsPredateLastRunning();
 
@@ -154,7 +158,7 @@ public abstract partial class Job<TRequest, TJobState>
                 if (exception is not null)
                 {
                     _logger.FailedStartingJobStep(exception, id);
-                    _resumeStartFailures.Add(id);
+                    _uncertainDispatches.Add(id);
                     failedSteps.Add(id);
 
                     // Dispatch may have reached the step despite the exception; it must still hear a stop or removal.
@@ -163,7 +167,7 @@ public abstract partial class Job<TRequest, TJobState>
                 }
 
                 // An explicit answer is no longer an uncertain dispatch, including a refusal that must not be retried.
-                _resumeStartFailures.Remove(id);
+                _uncertainDispatches.Remove(id);
                 if (await HandleResumeJobStepResult(id, result, steps[id]))
                 {
                     failedSteps.Add(id);
