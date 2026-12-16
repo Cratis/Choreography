@@ -10,6 +10,11 @@ namespace Cratis.Choreography.Jobs;
 public abstract partial class Job<TRequest, TJobState>
 {
     /// <summary>
+    /// Whether the finalization in progress infers success from the absence of step rows, because a silo that writes no markers was positively found.
+    /// </summary>
+    bool _inferSuccessFromAbsence;
+
+    /// <summary>
     /// Gets whether the current execution requires durable step success evidence.
     /// </summary>
     /// <remarks>
@@ -22,6 +27,26 @@ public abstract partial class Job<TRequest, TJobState>
         State.ExecutionId is { } executionId &&
         State.SuccessEvidenceExecutionId == executionId &&
         State.PlannedSteps is not null;
+
+    /// <summary>
+    /// Gets whether the current finalization requires durable step success evidence.
+    /// </summary>
+    bool UsesSuccessEvidence => HasSuccessEvidence && !_inferSuccessFromAbsence;
+
+    /// <summary>
+    /// Gets whether a silo hosting the job was positively found not to write step success markers.
+    /// </summary>
+    /// <remarks>
+    /// Such a silo can delete the row of a step that succeeded without a marker, so the evidence can never cover that step.
+    /// An unknown capability proves nothing and keeps deferring.
+    /// </remarks>
+    /// <returns>True when an older silo was confirmed.</returns>
+    bool OlderSiloConfirmed()
+    {
+        var support = ServiceProvider.GetService<IJobStepSuccessEvidenceSupport>()
+            ?? (ServiceProvider.GetService<IClusterManifestProvider>() is { } manifestProvider ? new ClusterManifestJobStepSuccessEvidenceSupport(manifestProvider, ServiceProvider) : null);
+        return support?.GetSupport(this.GetGrainId().Type, []) is JobStepSuccessEvidenceSupportState.Unsupported;
+    }
 
     /// <summary>
     /// Records the planned steps of the current execution, once, so completion can be proven and not inferred.

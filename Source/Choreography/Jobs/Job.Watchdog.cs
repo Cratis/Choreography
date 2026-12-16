@@ -229,7 +229,7 @@ public abstract partial class Job<TRequest, TJobState>
     /// <returns>False when the execution carries success evidence and it could not be read, true otherwise.</returns>
     async Task<bool> ReconcileProgressFromCounts(IReadOnlyDictionary<JobStepStatus, int> counts)
     {
-        if (HasSuccessEvidence)
+        if (UsesSuccessEvidence)
         {
             var evidence = await ReadSuccessEvidence();
             if (evidence is null)
@@ -257,7 +257,23 @@ public abstract partial class Job<TRequest, TJobState>
 
     async Task FinalizeJobWhoseStepsAreAllDone(IReadOnlyDictionary<JobStepStatus, int> counts)
     {
-        var legacy = !HasSuccessEvidence;
+        // A silo that was positively found not to write markers can remove a step row without one, so the evidence of an
+        // execution that began before it joined can never be complete: the approved mixed-version rule applies. A support
+        // that cannot be told keeps deferring.
+        _inferSuccessFromAbsence = HasSuccessEvidence && OlderSiloConfirmed();
+        try
+        {
+            await FinalizeJobWhoseStepsAreAllDoneCore(counts);
+        }
+        finally
+        {
+            _inferSuccessFromAbsence = false;
+        }
+    }
+
+    async Task FinalizeJobWhoseStepsAreAllDoneCore(IReadOnlyDictionary<JobStepStatus, int> counts)
+    {
+        var legacy = !UsesSuccessEvidence;
         if (legacy)
         {
             _logger.FinalizingJobLeftRunningAfterAllStepsCompleted();

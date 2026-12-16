@@ -575,7 +575,7 @@ public abstract partial class Job<TRequest, TJobState> : Grain<TJobState>, IJob<
             // A success is finalized only on evidence, whichever path reached completion. The step that reported it
             // may have failed to record its marker, so a count of reports alone is not proof.
             if (State.Status is not JobStatus.Removing &&
-                HasSuccessEvidence &&
+                UsesSuccessEvidence &&
                 State.Progress is { FailedSteps: 0, UnreachableSteps: 0 } &&
                 !await SuccessEvidenceCoversThePlan())
             {

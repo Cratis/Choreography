@@ -19,7 +19,11 @@ namespace Cratis.Choreography.Jobs;
 public class ClusterManifestJobStepSuccessEvidenceSupport(IClusterManifestProvider manifestProvider, IServiceProvider services) : IJobStepSuccessEvidenceSupport
 {
     /// <inheritdoc/>
-    public bool IsSupportedByEverySilo(GrainType jobGrainType, IReadOnlyCollection<Type> stepTypes)
+    public bool IsSupportedByEverySilo(GrainType jobGrainType, IReadOnlyCollection<Type> stepTypes) =>
+        GetSupport(jobGrainType, stepTypes) is JobStepSuccessEvidenceSupportState.Supported;
+
+    /// <inheritdoc/>
+    public JobStepSuccessEvidenceSupportState GetSupport(GrainType jobGrainType, IReadOnlyCollection<Type> stepTypes)
     {
         // A silo that hosts a step class but not the job class can still remove a step row without a marker,
         // so the step grain types are checked as well. A type that cannot be resolved cannot be proven.
@@ -32,7 +36,7 @@ public class ClusterManifestJobStepSuccessEvidenceSupport(IClusterManifestProvid
             {
                 if (interfaceResolver is null || grainResolver is null)
                 {
-                    return false;
+                    return JobStepSuccessEvidenceSupportState.Unknown;
                 }
 
                 grainTypes.Add(grainResolver.GetGrainType(interfaceResolver.GetGrainInterfaceType(stepType)));
@@ -40,7 +44,7 @@ public class ClusterManifestJobStepSuccessEvidenceSupport(IClusterManifestProvid
         }
         catch
         {
-            return false;
+            return JobStepSuccessEvidenceSupportState.Unknown;
         }
 
         var silos = manifestProvider.Current.Silos;
@@ -58,16 +62,16 @@ public class ClusterManifestJobStepSuccessEvidenceSupport(IClusterManifestProvid
                 if (!properties.Properties.TryGetValue(JobStepSuccessEvidenceSupportAttribute.PropertyName, out var value) ||
                     value != JobStepSuccessEvidenceSupportAttribute.PropertyValue)
                 {
-                    return false;
+                    return JobStepSuccessEvidenceSupportState.Unsupported;
                 }
             }
 
             if (hosting == 0)
             {
-                return false;
+                return JobStepSuccessEvidenceSupportState.Unknown;
             }
         }
 
-        return true;
+        return JobStepSuccessEvidenceSupportState.Supported;
     }
 }

@@ -35,7 +35,7 @@ public class the_job : Specification
     protected virtual IJobStepPlanStorageSupport? CreatePlanStorageSupport() => null;
 
     protected IJobStepEvidenceStorage? _evidenceStore;
-    protected IJobStepSuccessEvidenceSupport? _evidenceSupport;
+    protected FakeSuccessEvidenceSupport? _evidenceSupport;
 
     protected virtual IJobStepEvidenceStorage? CreateEvidenceStore() => null;
 
@@ -43,6 +43,8 @@ public class the_job : Specification
     /// Gets whether every silo of the cluster writes success markers - false stands for a mixed-version cluster mid-upgrade.
     /// </summary>
     protected virtual bool EverySiloWritesSuccessEvidence => true;
+
+    protected virtual JobStepSuccessEvidenceSupportState EvidenceSupport => EverySiloWritesSuccessEvidence ? JobStepSuccessEvidenceSupportState.Supported : JobStepSuccessEvidenceSupportState.Unsupported;
 
     protected virtual JobsOptions CreateOptions() => new();
 
@@ -139,9 +141,8 @@ public class the_job : Specification
         }
         if (_evidenceStore is not null)
         {
-            _evidenceSupport = Substitute.For<IJobStepSuccessEvidenceSupport>();
-            _evidenceSupport.IsSupportedByEverySilo(Arg.Any<GrainType>(), Arg.Any<IReadOnlyCollection<Type>>()).Returns(_ => EverySiloWritesSuccessEvidence);
-            _silo.AddService(_evidenceSupport);
+            _evidenceSupport = new FakeSuccessEvidenceSupport(() => EverySiloWritesSuccessEvidence, () => EvidenceSupport);
+            _silo.AddService<IJobStepSuccessEvidenceSupport>(_evidenceSupport);
         }
         _silo.AddService(NullLogger<IJob>.Instance);
         _silo.AddService(NullLogger<ObserverManager<JobStepId, IJobObserver>>.Instance);

@@ -342,7 +342,7 @@ public abstract partial class Job<TRequest, TJobState>
         }
 
         IReadOnlyList<JobStepEvidenceCount>? evidence = null;
-        if (HasSuccessEvidence)
+        if (UsesSuccessEvidence)
         {
             // Success is what the evidence proves, so an uncertain read changes nothing and the caller sees "could not read".
             evidence = await ReadSuccessEvidence();

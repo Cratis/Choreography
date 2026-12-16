@@ -9,6 +9,9 @@ namespace Cratis.Choreography.Jobs.for_Job.given;
 public class a_running_job_whose_success_evidence_support_can_be_lost : a_running_job_with_success_evidence
 {
     protected bool _supported = true;
+    protected bool _unknown;
+
+    protected override JobStepSuccessEvidenceSupportState EvidenceSupport => _unknown ? JobStepSuccessEvidenceSupportState.Unknown : base.EvidenceSupport;
 
     protected override bool EverySiloWritesSuccessEvidence => _supported;
 }
