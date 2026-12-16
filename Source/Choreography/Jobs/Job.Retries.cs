@@ -81,8 +81,21 @@ public abstract partial class Job<TRequest, TJobState>
             _countsFromStorage = false;
 
             var window = SelectWindow(failed.ToDictionary(step => step.Id.JobStepId, step => _jobStepGrains[step.Id.JobStepId]));
-            _ = await StartAndSubscribeToJobSteps(this.GetGrainId(), window);
-            return Result.Success<int, RetryFailedStepsError>(failed.Count);
+            var started = await StartAndSubscribeToJobSteps(this.GetGrainId(), window);
+            if (started.IsSuccess)
+            {
+                return Result.Success<int, RetryFailedStepsError>(failed.Count);
+            }
+
+            // The failed starts freed window slots. Dispatch waiting retries before checking for completion so they
+            // can proceed even without a watchdog or another step reporting an outcome.
+            foreach (var stepId in window.Keys)
+            {
+                await AdvanceStagesAfter(stepId);
+            }
+            await FillWindow();
+            _ = await HandleCompletionResult(await HandleCompletion());
+            return Result.Failed<int, RetryFailedStepsError>(RetryFailedStepsError.CouldNotStart);
         }
         catch (Exception ex)
         {

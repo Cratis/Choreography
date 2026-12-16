@@ -27,4 +27,9 @@ public enum RetryFailedStepsError
     /// The change that reopens the job could not be made durable, so the job was left as it was.
     /// </summary>
     CouldNotPersist = 3,
+
+    /// <summary>
+    /// The failed steps were reopened but could not be started again.
+    /// </summary>
+    CouldNotStart = 4,
 }
