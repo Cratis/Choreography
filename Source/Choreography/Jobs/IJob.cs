@@ -9,7 +9,7 @@ namespace Cratis.Choreography.Jobs;
 /// <summary>
 /// Represents a job that typically runs as long-running with <see cref="IJobStep{TRequest, TResult, TState}"/>.
 /// </summary>
-[Version(2)]
+[Version(3)]
 public interface IJob : IGrainWithGuidCompoundKey
 {
     /// <summary>
@@ -55,6 +55,12 @@ public interface IJob : IGrainWithGuidCompoundKey
     /// started are discarded.
     /// </remarks>
     Task<Result<StartJobError>> Restart();
+
+    /// <summary>
+    /// Continues a failed job from its prepared checkpoint without replacing its execution or repeating completed steps.
+    /// </summary>
+    /// <returns>The recovery outcome, or a refusal if the failed execution cannot be reopened.</returns>
+    Task<Result<ResumeJobSuccess, ResumeJobError>> ResumeFailed();
 
     /// <summary>
     /// Removed a running job.

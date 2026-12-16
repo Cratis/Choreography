@@ -138,7 +138,8 @@ public abstract partial class Job<TRequest, TJobState>
     /// <returns>The outcome of the write.</returns>
     /// <remarks>
     /// Retention removes a terminal job conditionally, so it and this reopening cannot both win: a reopening that loses
-    /// writes nothing, and a removal that loses keeps the job. A storage that cannot reopen conditionally writes as before.
+    /// writes nothing, and a removal that loses keeps the job. Retrying failed steps still supports legacy stores, but
+    /// continuing a failed job requires a conditional write.
     /// </remarks>
     async Task<Catch> ReopenTerminal(Guid? executionId, JobStatus terminal)
     {
@@ -155,7 +156,7 @@ public abstract partial class Job<TRequest, TJobState>
                 OnStateWritten();
                 return Catch.Success();
             }
-            if (reopened.TryGetException(out var failure) && failure is not NotSupportedException)
+            if (reopened.TryGetException(out var failure) && (terminal is JobStatus.Failed || failure is not NotSupportedException))
             {
                 return failure;
             }
@@ -165,7 +166,9 @@ public abstract partial class Job<TRequest, TJobState>
             return exception;
         }
 
-        return await WriteState();
+        return terminal is JobStatus.Failed
+            ? new NotSupportedException("Continuing a failed job requires conditional reopen support.")
+            : await WriteState();
     }
 
     bool JobIsRunning() => State.Status is JobStatus.Running or JobStatus.PreparingJob or JobStatus.PreparingSteps or JobStatus.StartingSteps;

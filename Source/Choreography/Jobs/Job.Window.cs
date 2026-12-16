@@ -76,6 +76,7 @@ public abstract partial class Job<TRequest, TJobState>
     {
         _jobStepGrains?.Remove(stepId);
         _stepWindow?.Active.Remove(stepId);
+        _resumeStartFailures.Remove(stepId);
     }
 
     /// <summary>

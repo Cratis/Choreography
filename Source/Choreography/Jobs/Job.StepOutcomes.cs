@@ -120,8 +120,9 @@ public abstract partial class Job<TRequest, TJobState>
 
     bool RecordsCountedOutcomes()
     {
+        // A checkpoint resume keeps the generation so outstanding reports still belong to this execution.
         var generation = ExecutionGeneration();
-        return generation > 0 && State.StatusChanges[(int)generation - 1].Status is JobStatus.Running;
+        return IsRunningFromFailedCheckpoint || (generation > 0 && State.StatusChanges[(int)generation - 1].Status is JobStatus.Running);
     }
 
     HashSet<JobStepId> RecordedOutcomes()

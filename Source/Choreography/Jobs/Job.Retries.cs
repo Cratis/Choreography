@@ -194,6 +194,11 @@ public abstract partial class Job<TRequest, TJobState>
         catch (Exception ex)
         {
             _logger.FailedStartingJobStep(ex, stepId);
+            if (IsRunningFromFailedCheckpoint)
+            {
+                HoldUncertainCheckpointRetry(stepId, attempt);
+                return;
+            }
             await CountFailureOfRetryThatCouldNotStart(stepId);
             return;
         }
@@ -210,7 +215,19 @@ public abstract partial class Job<TRequest, TJobState>
         }
 
         _logger.FailedStartingJobStep(stepId, error);
+        if (IsUncertainCheckpointDispatch(stepId, started, null))
+        {
+            HoldUncertainCheckpointRetry(stepId, attempt);
+            return;
+        }
         await CountFailureOfRetryThatCouldNotStart(stepId);
+    }
+
+    void HoldUncertainCheckpointRetry(JobStepId stepId, int attempt)
+    {
+        _attemptsToRun[stepId] = attempt;
+        ReserveWindowPlace(stepId);
+        _resumeStartFailures.Add(stepId);
     }
 
     void ScheduleStepRetry(JobStepId stepId, int failedAttempt)

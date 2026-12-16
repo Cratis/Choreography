@@ -57,6 +57,9 @@ public class Jobs(
     public Task<RestartJobResult> Restart(JobKey key, JobId jobId) => OnJob(key, jobId, job => RestartJob(job, jobId), RestartMissing);
 
     /// <inheritdoc/>
+    public Task<ResumeFailedJobResult> ResumeFailed(JobKey key, JobId jobId) => OnJob(key, jobId, job => ResumeFailedJob(job, jobId), ResumeFailedMissing);
+
+    /// <inheritdoc/>
     public async Task<DrainJobResult> StopAndDrain(JobKey key, JobId jobId, TimeSpan timeout)
     {
         return await OnJob<DrainJobResult>(
@@ -87,6 +90,15 @@ public class Jobs(
     static RestartJobResult RestartMissing(JobId jobId, JobType? type) => type is null
         ? new RestartJobResult.NotFound(jobId)
         : new RestartJobResult.UnknownJobType(jobId, type);
+
+    static async Task<ResumeFailedJobResult> ResumeFailedJob(IJob job, JobId jobId) =>
+        (await job.ResumeFailed()).Match<ResumeFailedJobResult>(
+            _ => new ResumeFailedJobResult.Resumed(jobId),
+            error => new ResumeFailedJobResult.Refused(jobId, error));
+
+    static ResumeFailedJobResult ResumeFailedMissing(JobId jobId, JobType? type) => type is null
+        ? new ResumeFailedJobResult.NotFound(jobId)
+        : new ResumeFailedJobResult.UnknownJobType(jobId, type);
 
     static StopJobResult StopMissing(JobId jobId, JobType? type) => type is null
         ? new StopJobResult.NotFound(jobId)

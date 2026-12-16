@@ -28,13 +28,14 @@ interface [GrainInterfaceType("Cratis.Choreography.Collaboration.ICollaborationR
   C7DF47F1: OnLeft(string, string, System.Guid) -> void
   96F1BB84: OnPresence(string, string, double, double, string, string, System.Guid) -> void
 
-interface [GrainInterfaceType("Cratis.Choreography.Jobs.IJob")] Cratis.Choreography.Jobs.IJob [Version(2)]
+interface [GrainInterfaceType("Cratis.Choreography.Jobs.IJob")] Cratis.Choreography.Jobs.IJob [Version(3)]
   BC721DDF: OnStepFailed(Cratis.Choreography.Jobs.JobStepId, Cratis.Choreography.Jobs.JobStepResult) -> Task<Cratis.Monads.Result<Cratis.Choreography.Jobs.JobError>>
   8A2A07DD: OnStepStopped(Cratis.Choreography.Jobs.JobStepId, Cratis.Choreography.Jobs.JobStepResult) -> Task<Cratis.Monads.Result<Cratis.Choreography.Jobs.JobError>>
   53D37F34: OnStepSucceeded(Cratis.Choreography.Jobs.JobStepId, Cratis.Choreography.Jobs.JobStepResult) -> Task<Cratis.Monads.Result<Cratis.Choreography.Jobs.JobError>>
   1553DC89: Remove() -> Task<Cratis.Monads.Result<Cratis.Choreography.Jobs.RemoveJobError>>
   9FF32ED7: Restart() -> Task<Cratis.Monads.Result<Cratis.Choreography.Jobs.StartJobError>>
   45A33396: Resume() -> Task<Cratis.Monads.Result<Cratis.Choreography.Jobs.ResumeJobSuccess, Cratis.Choreography.Jobs.ResumeJobError>>
+  BB844862: ResumeFailed() -> Task<Cratis.Monads.Result<Cratis.Choreography.Jobs.ResumeJobSuccess, Cratis.Choreography.Jobs.ResumeJobError>>
   D593E0D0: ResumeIfRunning() -> Task<Cratis.Monads.Result<Cratis.Choreography.Jobs.ResumeJobSuccess, Cratis.Choreography.Jobs.ResumeJobError>>
   868CF237: RetryFailed() -> Task<Cratis.Monads.Result<int, Cratis.Choreography.Jobs.RetryFailedStepsError>>
   A249DAA6: Stop() -> Task<Cratis.Monads.Result<Cratis.Choreography.Jobs.StopJobError>>
