@@ -29,6 +29,11 @@ public static class WellKnownCollectionNames
     public const string JobStepPlans = "job-step-plans";
 
     /// <summary>
+    /// The name of the collection holding the durable per-execution step success evidence.
+    /// </summary>
+    public const string JobStepEvidence = "job-step-evidence";
+
+    /// <summary>
     /// The name of the collection holding the records of applied patches.
     /// </summary>
     public const string Patches = "patches";

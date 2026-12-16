@@ -168,12 +168,15 @@ public abstract partial class Job<TRequest, TJobState>
     async Task<Result<StartJobError>> ReopenFailed(TRequest request, Guid? expectedExecutionId)
     {
         var previous = (State.Status, State.StopFinalized, State.Created, State.ExecutionId, State.Request,
-            State.Details, State.Progress, State.StepPlan, State.HasStoredStepPlan);
+            State.Details, State.Progress, State.StepPlan, State.HasStoredStepPlan,
+            State.SuccessEvidenceExecutionId, State.PlannedSteps);
         var statusCount = State.StatusChanges.Count;
         InitializeExecution(request);
         State.Progress = new();
         State.StepPlan = null;
         State.HasStoredStepPlan = false;
+        State.SuccessEvidenceExecutionId = null;
+        State.PlannedSteps = null;
         _logger.ChangingStatus(JobStatus.PreparingJob);
         StatusChanged(JobStatus.PreparingJob);
 
@@ -187,7 +190,8 @@ public abstract partial class Job<TRequest, TJobState>
 
         // Without a confirmed replacement, do not leave a new execution in memory or write over storage.
         (State.Status, State.StopFinalized, State.Created, State.ExecutionId, State.Request,
-            State.Details, State.Progress, State.StepPlan, State.HasStoredStepPlan) = previous;
+            State.Details, State.Progress, State.StepPlan, State.HasStoredStepPlan,
+            State.SuccessEvidenceExecutionId, State.PlannedSteps) = previous;
         State.StatusChanges.RemoveAt(statusCount);
         if (reopened.AsT1 is StartJobError.Unknown)
         {

@@ -118,6 +118,19 @@ public interface IJobStorage
         Task.FromResult<Catch<bool>>(new NotSupportedException());
 
     /// <summary>
+    /// Replaces an existing terminal execution of the given status with a state that runs again, in one conditional write,
+    /// so retention removing the terminal job and the retry reopening it cannot both win. Never inserts a job.
+    /// </summary>
+    /// <param name="jobId">The job to reopen.</param>
+    /// <param name="expectedExecutionId">The terminal execution's ID. Null matches only a pre-upgrade job with no ID.</param>
+    /// <param name="expectedStatus">The terminal status the stored job has to be in.</param>
+    /// <param name="reopened">The replacement state.</param>
+    /// <typeparam name="TJobState">The type of state to store.</typeparam>
+    /// <returns>Whether the execution was replaced, or an exception if the write failed or is unsupported.</returns>
+    Task<Catch<bool>> TryReopen<TJobState>(JobId jobId, Guid? expectedExecutionId, JobStatus expectedStatus, TJobState reopened) =>
+        Task.FromResult<Catch<bool>>(new NotSupportedException());
+
+    /// <summary>
     /// Read the state of a job.
     /// </summary>
     /// <param name="jobId">The <see cref="JobId"/> of the job to read.</param>

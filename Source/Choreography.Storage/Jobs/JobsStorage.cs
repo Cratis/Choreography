@@ -16,4 +16,13 @@ public record JobsStorage(IJobStorage Jobs, IJobStepStorage JobSteps)
     /// Gets the <see cref="IJobStepPlanStorage"/> for the scope, or null when the storage keeps every step plan inside the job document.
     /// </summary>
     public IJobStepPlanStorage? StepPlans { get; init; }
+
+    /// <summary>
+    /// Gets the <see cref="IJobStepEvidenceStorage"/> for the scope, or null when the storage keeps no durable step success evidence.
+    /// </summary>
+    /// <remarks>
+    /// Null makes every execution use the legacy completion inference. A provider that sets it must also persist
+    /// <see cref="JobState.SuccessEvidenceExecutionId"/> and <see cref="JobState.PlannedSteps"/>.
+    /// </remarks>
+    public IJobStepEvidenceStorage? StepEvidence { get; init; }
 }

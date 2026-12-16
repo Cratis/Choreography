@@ -13,7 +13,8 @@ public class and_the_reopening_cannot_be_persisted : given.a_job_that_completed_
     void Establish()
     {
         _job.RetryFailedStepsAllowed = true;
-        _job.FailWrites = true;
+        _jobStorage.TryReopen(Arg.Any<JobId>(), Arg.Any<Guid?>(), JobStatus.CompletedWithFailures, Arg.Any<for_Job.given.SomeJobState>())
+            .Returns(Task.FromResult<Cratis.Monads.Catch<bool>>(new InvalidOperationException("The conditional write failed")));
     }
 
     async Task Because() => _result = await _job.RetryFailed();

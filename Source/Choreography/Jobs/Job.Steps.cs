@@ -341,16 +341,36 @@ public abstract partial class Job<TRequest, TJobState>
             steps = getJobSteps.AsT0;
         }
 
-        State.Progress.TotalSteps = steps.Count;
-        State.Progress.SuccessfulSteps = steps.Count(_ => _.Status is JobStepStatus.CompletedSuccessfully);
-        State.Progress.FailedSteps = steps.Count(_ => _.Status is JobStepStatus.CompletedWithFailure or JobStepStatus.Failed);
-        State.Progress.UnreachableSteps = steps.Count(_ => _.Status is JobStepStatus.Unreachable);
+        IReadOnlyList<JobStepEvidenceCount>? evidence = null;
+        if (UsesSuccessEvidence)
+        {
+            // Success is what the evidence proves, so an uncertain read changes nothing and the caller sees "could not read".
+            evidence = await ReadSuccessEvidence();
+            if (evidence is null)
+            {
+                return null;
+            }
+            ApplySuccessEvidence(
+                evidence,
+                steps.Count(_ => _.Status is not JobStepStatus.CompletedSuccessfully),
+                steps.Count(_ => _.Status is JobStepStatus.CompletedWithFailure or JobStepStatus.Failed),
+                steps.Count(_ => _.Status is JobStepStatus.Unreachable));
+        }
+        else
+        {
+            State.Progress.TotalSteps = steps.Count;
+            State.Progress.SuccessfulSteps = steps.Count(_ => _.Status is JobStepStatus.CompletedSuccessfully);
+            State.Progress.FailedSteps = steps.Count(_ => _.Status is JobStepStatus.CompletedWithFailure or JobStepStatus.Failed);
+            State.Progress.UnreachableSteps = steps.Count(_ => _.Status is JobStepStatus.Unreachable);
+        }
         foreach (var step in steps.Where(step => IsDone(step.Status)))
         {
             OutcomeCounted(step.Id.JobStepId);
         }
         CountStopsFrom(countStopped ? steps : []);
-        State.Progress.Stages = JobStages.Reconcile(steps, State.Progress.Stages);
+        State.Progress.Stages = evidence is null
+            ? JobStages.Reconcile(steps, State.Progress.Stages)
+            : JobStages.Reconcile(steps, State.Progress.Stages, evidence);
         TrackStagesOf(steps);
         return steps;
     }
@@ -366,6 +386,10 @@ public abstract partial class Job<TRequest, TJobState>
             var steps = await PrepareSteps(request);
             PlanStages(steps);
             await PlaceStepPlan(SaveStepPlan(steps));
+            if (steps.Count > 0)
+            {
+                await RecordSuccessEvidencePlan([.. steps.Select(step => (step.Id, step.Stage))], [.. steps.Select(step => step.Type).Distinct()]);
+            }
             State.Progress.TotalSteps = steps.Count;
             if (await WriteStatusChangedOrUndo(JobStatus.PreparingSteps) is { } notPersisted)
             {

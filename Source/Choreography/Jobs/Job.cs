@@ -21,6 +21,7 @@ namespace Cratis.Choreography.Jobs;
 [StorageProvider(ProviderName = WellKnownGrainStorageProviders.Jobs)]
 [ResourceOptimizedPlacement]
 [JobStepPlanStorageSupport]
+[JobStepSuccessEvidenceSupport]
 public abstract partial class Job<TRequest, TJobState> : Grain<TJobState>, IJob<TRequest>, IJobDrain
     where TRequest : class, IJobRequest
     where TJobState : JobState
@@ -568,6 +569,17 @@ public abstract partial class Job<TRequest, TJobState> : Grain<TJobState>, IJob<
             // Don't go to Complete if the job is Stopped, because it can be resumed or removed in the future.
             if (State.Status is JobStatus.Stopped)
             {
+                return HandleCompletionSuccess.AllStepsNotCompletedYet;
+            }
+
+            // A success is finalized only on evidence, whichever path reached completion. The step that reported it
+            // may have failed to record its marker, so a count of reports alone is not proof.
+            if (State.Status is not JobStatus.Removing &&
+                UsesSuccessEvidence &&
+                State.Progress is { FailedSteps: 0, UnreachableSteps: 0 } &&
+                !await SuccessEvidenceCoversThePlan())
+            {
+                _logger.DeferringFinalizationWithoutSuccessEvidence(State.PlannedSteps ?? 0, State.Progress.SuccessfulSteps, 0);
                 return HandleCompletionSuccess.AllStepsNotCompletedYet;
             }
 

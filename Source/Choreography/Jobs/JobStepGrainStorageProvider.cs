@@ -106,6 +106,11 @@ public class JobStepGrainStorageProvider(IJobsStorage jobsStorage, TimeSpan writ
                 break;
 
             case JobStepStatus.CompletedSuccessfully:
+                // The marker is written first: once the row is gone, the marker is the only proof the step succeeded.
+                // When it cannot be recorded the row stays and the write fails, so the step reports a failure instead.
+                await Bounded((key, jobStepId), () => RecordSuccessAndRemove(key, jobStepId, actualState, type, methodName), type, methodName);
+                break;
+
             case JobStepStatus.Removing:
                 await Bounded((key, jobStepId), () => HandleCatch(jobStepStorage.Remove(key.JobId, jobStepId), type, methodName), type, methodName);
                 break;
@@ -144,6 +149,16 @@ public class JobStepGrainStorageProvider(IJobsStorage jobsStorage, TimeSpan writ
     {
         grainState.State = state;
         return Task.CompletedTask;
+    }
+
+    async Task RecordSuccessAndRemove(JobStepKey key, JobStepId jobStepId, JobStepState state, Type type, string methodName)
+    {
+        var storage = jobsStorage.GetFor(key.Scope, key.Namespace);
+        if (storage.StepEvidence is { } evidence && state.ExecutionStamp is { } stamp)
+        {
+            await HandleCatch(evidence.RecordSuccess(key.JobId, stamp, jobStepId), type, methodName);
+        }
+        await HandleCatch(storage.JobSteps.Remove(key.JobId, jobStepId), type, methodName);
     }
 
     async Task Bounded((JobStepKey Key, JobStepId Step) step, Func<Task> startWrite, Type type, string methodName)
