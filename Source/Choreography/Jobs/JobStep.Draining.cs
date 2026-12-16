@@ -539,6 +539,11 @@ public abstract partial class JobStep<TRequest, TResult, TState>
             }
             logger.PerformingWorkFailedPersistState(errorChangingStatus);
             _ = await WriteStatusChangeUnderGate(run, JobStepStatus.Failed, ["Error reporting job step succeeded"]);
+
+            // The success is not proven - its marker or its row removal did not persist - so the job is told of a
+            // failure and never of a success it could count and finalize on.
+            _ = await ReportFailureToJob(run, PerformJobStepError.Failed(["Error reporting job step succeeded"], string.Empty));
+            return;
         }
 
         // Only a started run can succeed, and Start supplied its parent before dispatching the work.

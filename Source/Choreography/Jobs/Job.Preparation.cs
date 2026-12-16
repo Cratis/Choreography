@@ -272,6 +272,7 @@ public abstract partial class Job<TRequest, TJobState>
             return;
         }
 
+        _logger.FinalizingFromAbsenceOfStepRows();
         State.Progress.TotalSteps = plan.Count;
         State.Progress.SuccessfulSteps = plan.Count(step => !byId.TryGetValue(step.Id, out var state) || state.Status is JobStepStatus.CompletedSuccessfully);
         State.Progress.FailedSteps = steps.Count(step => step.Status is JobStepStatus.Failed or JobStepStatus.CompletedWithFailure);

@@ -102,12 +102,16 @@ public sealed class JobStorage(IJobTypes jobTypes) : IJobStorage, IDisposable
         RemoveTerminal(jobId, job => job.ExecutionId == expectedExecutionId && (createdBefore is null || job.Created < createdBefore));
 
     /// <inheritdoc/>
-    public Task<Catch<bool>> TryReopenFailed<TJobState>(JobId jobId, Guid? expectedExecutionId, TJobState reopened)
+    public Task<Catch<bool>> TryReopenFailed<TJobState>(JobId jobId, Guid? expectedExecutionId, TJobState reopened) =>
+        TryReopen(jobId, expectedExecutionId, JobStatus.Failed, reopened);
+
+    /// <inheritdoc/>
+    public Task<Catch<bool>> TryReopen<TJobState>(JobId jobId, Guid? expectedExecutionId, JobStatus expectedStatus, TJobState reopened)
     {
         try
         {
             var replacement = ((JobState)(object)reopened!).CopyForStorage();
-            while (_jobs.TryGetValue(jobId, out var job) && job.Status is JobStatus.Failed && job.ExecutionId == expectedExecutionId)
+            while (_jobs.TryGetValue(jobId, out var job) && job.Status == expectedStatus && job.ExecutionId == expectedExecutionId)
             {
                 if (_jobs.TryUpdate(jobId, replacement, job))
                 {

@@ -340,7 +340,7 @@ public abstract partial class Job<TRequest, TJobState>
             await PlaceStepPlan(SaveStepPlan(steps));
             if (steps.Count > 0)
             {
-                await RecordSuccessEvidencePlan([.. steps.Select(step => (step.Id, step.Stage))]);
+                await RecordSuccessEvidencePlan([.. steps.Select(step => (step.Id, step.Stage))], [.. steps.Select(step => step.Type).Distinct()]);
             }
             State.Progress.TotalSteps = steps.Count;
             if (await WriteStatusChangedOrUndo(JobStatus.PreparingSteps) is { } notPersisted)

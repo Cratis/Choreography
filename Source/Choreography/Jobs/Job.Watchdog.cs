@@ -284,6 +284,7 @@ public abstract partial class Job<TRequest, TJobState>
                 State.PlannedSteps!.Value,
                 State.Progress.SuccessfulSteps,
                 State.Progress.FailedSteps + State.Progress.UnreachableSteps);
+            await GiveUpSuccessEvidenceWhenSupportWasLost();
             return;
         }
 

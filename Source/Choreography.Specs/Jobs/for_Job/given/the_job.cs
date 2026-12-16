@@ -35,6 +35,7 @@ public class the_job : Specification
     protected virtual IJobStepPlanStorageSupport? CreatePlanStorageSupport() => null;
 
     protected IJobStepEvidenceStorage? _evidenceStore;
+    protected IJobStepSuccessEvidenceSupport? _evidenceSupport;
 
     protected virtual IJobStepEvidenceStorage? CreateEvidenceStore() => null;
 
@@ -138,9 +139,9 @@ public class the_job : Specification
         }
         if (_evidenceStore is not null)
         {
-            var support = Substitute.For<IJobStepSuccessEvidenceSupport>();
-            support.IsSupportedByEverySilo(Arg.Any<GrainType>()).Returns(EverySiloWritesSuccessEvidence);
-            _silo.AddService(support);
+            _evidenceSupport = Substitute.For<IJobStepSuccessEvidenceSupport>();
+            _evidenceSupport.IsSupportedByEverySilo(Arg.Any<GrainType>(), Arg.Any<IReadOnlyCollection<Type>>()).Returns(_ => EverySiloWritesSuccessEvidence);
+            _silo.AddService(_evidenceSupport);
         }
         _silo.AddService(NullLogger<IJob>.Instance);
         _silo.AddService(NullLogger<ObserverManager<JobStepId, IJobObserver>>.Instance);
@@ -156,6 +157,7 @@ public class the_job : Specification
         _jobsStorage = Substitute.For<IJobsStorage>();
         _jobStorage = Substitute.For<for_JobsManager.given.the_manager.job_storage>();
         _jobStepStorage = Substitute.For<IJobStepStorage>();
+        _jobStorage.TryReopen(Arg.Any<JobId>(), Arg.Any<Guid?>(), Arg.Any<JobStatus>(), Arg.Any<SomeJobState>()).Returns(Task.FromResult(Cratis.Monads.Catch.Success(true)));
         _jobTypes = Substitute.For<IJobTypes>();
         _countingStepStorage = new(_jobStepStorage);
         _evidenceStore = CreateEvidenceStore();

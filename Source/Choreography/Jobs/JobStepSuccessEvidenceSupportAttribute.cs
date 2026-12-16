@@ -9,8 +9,8 @@ namespace Cratis.Choreography.Jobs;
 /// Advertises in the cluster manifest that a silo writes a success marker before it removes the row of a step that succeeded.
 /// </summary>
 /// <remarks>
-/// The property lands in the grain properties of every job class, which every silo publishes in the cluster manifest. A
-/// job only starts an execution with success evidence when every silo that hosts the job class carries it, so a silo of a
+/// The property lands in the grain properties of every job and step class, which every silo publishes in the cluster manifest. A
+/// job only starts an execution with success evidence when every silo that hosts the job class or a planned step class carries it, so a silo of a
 /// release without it never runs a step of an execution that waits for its marker.
 /// </remarks>
 [AttributeUsage(AttributeTargets.Class, Inherited = true)]
