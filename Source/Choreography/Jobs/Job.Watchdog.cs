@@ -70,7 +70,6 @@ public abstract partial class Job<TRequest, TJobState>
         using var scope = _logger.BeginJobScope(JobId, JobKey);
         try
         {
-            await ReconcileUncertainCheckpointDispatches();
             var counted = await Storage.JobSteps.CountByStatus(JobId);
             if (!TryGetCounts(counted, out var counts))
             {
@@ -79,7 +78,7 @@ public abstract partial class Job<TRequest, TJobState>
             }
 
             var notDone = counts.Where(_ => !IsDone(_.Key)).Sum(_ => _.Value);
-            if (notDone == 0 && _pendingRetries.Count == 0 && !(IsRunningFromFailedCheckpoint && _resumeStartFailures.Count > 0))
+            if (notDone == 0 && _pendingRetries.Count == 0)
             {
                 await FinalizeJobWhoseStepsAreAllDone(counts);
                 return;

@@ -60,6 +60,10 @@ public interface IJob : IGrainWithGuidCompoundKey
     /// Continues a failed job from its prepared checkpoint without replacing its execution or repeating completed steps.
     /// </summary>
     /// <returns>The recovery outcome, or a refusal if the failed execution cannot be reopened.</returns>
+    /// <remarks>
+    /// Lost replies from <see cref="IJobStep.Start"/> or <see cref="IJobStep.Retry"/> are not reconciled beyond existing recovery.
+    /// Call this method only after every silo is running a version that supports it.
+    /// </remarks>
     Task<Result<ResumeJobSuccess, ResumeJobError>> ResumeFailed();
 
     /// <summary>

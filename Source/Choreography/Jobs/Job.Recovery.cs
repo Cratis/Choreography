@@ -151,16 +151,9 @@ public abstract partial class Job<TRequest, TJobState>
             foreach (var (id, result, exception) in results)
             {
                 allLive &= IsAlreadyStarted(result);
-                if (exception is not null || IsUncertainCheckpointDispatch(id, result, exception))
+                if (exception is not null)
                 {
-                    if (exception is not null)
-                    {
-                        _logger.FailedStartingJobStep(exception, id);
-                    }
-                    else
-                    {
-                        _logger.FailedStartingJobStep(id, result.AsT1);
-                    }
+                    _logger.FailedStartingJobStep(exception, id);
                     _resumeStartFailures.Add(id);
                     failedSteps.Add(id);
 

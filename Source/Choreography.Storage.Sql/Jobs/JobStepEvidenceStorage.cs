@@ -67,21 +67,6 @@ public class JobStepEvidenceStorage(Func<JobsDbContext> contextFactory) : IJobSt
     }
 
     /// <inheritdoc/>
-    public async Task<Catch<bool>> HasSucceeded(JobId jobId, Guid executionId, JobStepId jobStepId)
-    {
-        try
-        {
-            await using var dbContext = contextFactory();
-            return await dbContext.JobStepEvidence.AnyAsync(row =>
-                row.JobId == jobId.Value && row.ExecutionId == executionId && row.JobStepId == jobStepId.Value && row.Succeeded);
-        }
-        catch (Exception exception)
-        {
-            return exception;
-        }
-    }
-
-    /// <inheritdoc/>
     public async Task<Catch<IReadOnlyList<JobStepEvidenceCount>>> Count(JobId jobId, Guid executionId)
     {
         try

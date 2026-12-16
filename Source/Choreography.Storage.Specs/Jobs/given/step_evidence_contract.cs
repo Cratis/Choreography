@@ -26,10 +26,6 @@ public abstract class step_evidence_contract : Specification
     IReadOnlyList<JobStepEvidenceCount> _otherExecutionAfterRemoval;
     IReadOnlyList<JobStepEvidenceCount> _otherJobAfterRemoval;
     IReadOnlyList<JobStepEvidenceCount> _executionAfterRemovingTheJob;
-    bool _succeededStepHasMarker;
-    bool _waitingStepHasMarker;
-    bool _otherExecutionHasMarker;
-    bool _otherJobHasMarker;
 
     protected abstract IJobStepEvidenceStorage Evidence { get; }
 
@@ -51,10 +47,6 @@ public abstract class step_evidence_contract : Specification
 
         (await Evidence.RecordPlan(_job, _retriedExecution, [(_first, new JobStepStage(0))])).RethrowError();
         (await Evidence.RecordPlan(_otherJob, _execution, [(_first, new JobStepStage(0))])).RethrowError();
-        _succeededStepHasMarker = await HasSucceeded(_job, _execution, _first);
-        _waitingStepHasMarker = await HasSucceeded(_job, _execution, _second);
-        _otherExecutionHasMarker = await HasSucceeded(_job, _retriedExecution, _first);
-        _otherJobHasMarker = await HasSucceeded(_otherJob, _execution, _first);
         (await Evidence.RemoveForExecution(_job, _execution)).RethrowError();
         _otherExecutionAfterRemoval = await Counts(_job, _retriedExecution);
         _otherJobAfterRemoval = await Counts(_otherJob, _execution);
@@ -71,14 +63,6 @@ public abstract class step_evidence_contract : Specification
 
     protected void KeepSucceededStepsWhenPlannedAgain() => Describe(_afterReplanning).ShouldEqual(Describe(_afterSuccesses));
 
-    protected void ReadOnlyTheExactJobExecutionAndStepMarker()
-    {
-        _succeededStepHasMarker.ShouldBeTrue();
-        _waitingStepHasMarker.ShouldBeFalse();
-        _otherExecutionHasMarker.ShouldBeFalse();
-        _otherJobHasMarker.ShouldBeFalse();
-    }
-
     protected void CountNothingForAnUnknownExecution() => _unknownExecution.ShouldBeEmpty();
 
     protected void RemoveOnlyTheEvidenceOfTheExecution()
@@ -91,13 +75,6 @@ public abstract class step_evidence_contract : Specification
 
     static string Describe(IReadOnlyList<JobStepEvidenceCount> counts) =>
         string.Join(';', counts.Select(_ => $"{_.Stage.Value}:{_.Planned}/{_.Succeeded}"));
-
-    async Task<bool> HasSucceeded(JobId job, Guid execution, JobStepId step)
-    {
-        var found = await Evidence.HasSucceeded(job, execution, step);
-        found.RethrowError();
-        return found.AsT0;
-    }
 
     async Task<IReadOnlyList<JobStepEvidenceCount>> Counts(JobId job, Guid execution)
     {

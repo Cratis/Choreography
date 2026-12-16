@@ -173,16 +173,6 @@ public class the_job : Specification
             var states = statuses.Length == 0 ? _storedJobStepStates : _storedJobStepStates.Where(_ => statuses.Contains(_.Status));
             return Task.FromResult(Catch<IImmutableList<JobStepState>>.Success(states.ToImmutableList()));
         });
-        _jobStepStorage.Read<JobStepState>(Arg.Any<JobId>(), Arg.Any<JobStepId>()).Returns(call =>
-        {
-            var stepId = call.Arg<JobStepId>();
-            var step = _storedJobStepStates.Find(state => state.Id.JobStepId == stepId);
-            if (step is null)
-            {
-                return Task.FromResult<Cratis.Monads.Catch<JobStepState, Storage.Jobs.JobStepError>>(Storage.Jobs.JobStepError.NotFound);
-            }
-            return Task.FromResult<Cratis.Monads.Catch<JobStepState, Storage.Jobs.JobStepError>>(step);
-        });
         _jobTypes.GetFor(Arg.Any<Type>()).Returns(Result<JobType, IJobTypes.GetForError>.Success(new JobType("SomeJob")));
         ConfigureSilo();
         _jobId = Guid.Parse("fefd1ea0-f739-4d68-8817-6c85f722dec4");

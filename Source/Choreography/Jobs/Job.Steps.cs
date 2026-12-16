@@ -33,7 +33,6 @@ public abstract partial class Job<TRequest, TJobState>
         {
             return Result.Success<JobError>();
         }
-        _resumeStartFailures.Remove(stepId);
         _logger.StepSuccessfullyCompleted(stepId);
         UncountStopDuringRemoval(stepId);
         var countedIdAdded = OutcomeCounted(stepId);
@@ -85,7 +84,6 @@ public abstract partial class Job<TRequest, TJobState>
             return Result.Success<JobError>();
         }
 
-        _resumeStartFailures.Remove(stepId);
         _acceptedOutcomes.Add((stepId, attempt));
         if (DecidesToRetry(stepId, jobStepResult, attempt))
         {
@@ -528,12 +526,6 @@ public abstract partial class Job<TRequest, TJobState>
 
             foreach (var (id, startResult, exception) in startResults)
             {
-                if (IsUncertainCheckpointDispatch(id, startResult, exception))
-                {
-                    _resumeStartFailures.Add(id);
-                    await TrySubscribeJobStep(id, jobStepGrains[id]);
-                    continue;
-                }
                 if (exception is not null)
                 {
                     failedJobStepIds.Add(id);
