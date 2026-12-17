@@ -14,6 +14,26 @@ public abstract partial class Job<TRequest, TJobState>
     bool _completionFinalized;
     int _completionClearAttempts;
 
+    static bool IsUnsupportedClear(Exception exception)
+    {
+        for (var cause = exception; cause is not null; cause = cause.InnerException)
+        {
+            if (cause is NotSupportedException { InnerException: null })
+            {
+                return true;
+            }
+
+            // Only known wrappers are transparent. An aggregate with other failures must still be retried.
+            if (cause is not AggregateException { InnerExceptions.Count: 1 } &&
+                cause.GetType() != typeof(OrleansException) &&
+                cause.GetType() != typeof(JobGrainStorageProviderError))
+            {
+                return false;
+            }
+        }
+        return false;
+    }
+
     async Task<Result<HandleCompletionSuccess, JobError>> FinalizeCompletion()
     {
         if (!_completionStateWritten)
@@ -39,13 +59,13 @@ public abstract partial class Job<TRequest, TJobState>
             catch (Exception exception)
             {
                 _logger.FailedClearingCompletedState(exception, _completionClearAttempts);
-                if (_completionClearAttempts < 2)
+                if (_completionClearAttempts < 2 && !IsUnsupportedClear(exception))
                 {
                     ScheduleCompletionRetry();
                     return JobError.PersistStateError;
                 }
 
-                // The terminal status is already durable; retention can remove any record left behind.
+                // The terminal status is already durable. Leave the record for retention where supported.
             }
         }
 
