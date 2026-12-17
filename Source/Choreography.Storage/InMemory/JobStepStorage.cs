@@ -77,6 +77,13 @@ public sealed class JobStepStorage : IJobStepStorage
     }
 
     /// <inheritdoc/>
+    public Task<Catch<IReadOnlyCollection<JobStepId>>> GetUnstampedStepIds(JobId jobId) =>
+        Task.FromResult(Catch.Success<IReadOnlyCollection<JobStepId>>([.. ForJob(_steps, jobId, [])
+            .Concat(ForJob(_failedSteps, jobId, []))
+            .Where(step => step.ExecutionStamp is null)
+            .Select(step => step.Id.JobStepId)]));
+
+    /// <inheritdoc/>
     public Task<Catch<int>> CountForJob(JobId jobId, params JobStepStatus[] statuses)
     {
         try

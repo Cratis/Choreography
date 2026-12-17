@@ -21,8 +21,8 @@ Every storage touch of the job system - reading a job, saving a step, counting p
 JobsStorage GetFor(string scope, string @namespace);
 ```
 
-The engine never decides where job state lives. The two values are opaque to it: it takes them from the job grain's key and
-hands them back unchanged. A provider decides what the pair resolves to:
+The engine never decides where job state lives. It hands the scope and namespace to storage. Before it builds a job or
+jobs manager key, it asks storage which spelling it holds the namespace under. A provider decides what the pair resolves to:
 
 - **MongoDB** maps the pair to a database name, `{scope}+jobs` for an empty namespace and `{scope}+jobs+{namespace}`
   otherwise. You can replace that rule with a resolver.
@@ -31,6 +31,18 @@ hands them back unchanged. A provider decides what the pair resolves to:
 
 The pair travels inside the grain key, so it survives everything the grain survives. A job activated on another silo lands in
 the same database as the silo that started it.
+
+## When storage keeps two spellings as one
+
+A jobs storage provider can implement `ICanonicalNamespaces` to return the spelling it stores a namespace under within a
+scope. A job then sees that spelling in `JobKey.Namespace`. With its default name rule, MongoDB reads the spelling of the
+existing database. If storage does not implement the capability, as with SQL and in-memory storage, each spelling keeps
+its own job and jobs manager keys. If the host uses `ITenancy`, both spellings must also resolve to the same
+host tenant. A host that treats the spellings as different tenants keeps separate job and jobs manager keys even if
+storage reports one spelling.
+
+Custom providers should return a different spelling only when both spellings resolve to the same storage and looking up
+the returned spelling returns it unchanged. If the provider cannot determine a spelling, return the requested one unchanged.
 
 ## Execution-aware restart and cleanup
 
@@ -49,20 +61,28 @@ successful terminal row deletion. SQL adds two nullable columns without rewritin
 
 Custom providers can implement `IJobStorage.TryReopenFailed` as an update-only check of `Failed` and the expected execution
 ID (null matches only a pre-upgrade row). Without it, Restart reports `StartJobError.Unknown`. To protect reused job IDs,
-override `IJobStorage.RemoveTerminal(jobId, expectedExecutionId, createdBefore)` with a single conditional delete that
-matches the job ID, terminal status, execution ID (null matches only an unstamped row), and exclusive creation cutoff
-when supplied. Return `true` only if the row was deleted and `false` if no row matched. The default reports
-`NotSupportedException`: completion leaves the job uncleared and keeps its referenced plan, and retention logs a warning
-once per jobs manager activation before stopping terminal retention. Do not fall back to an unfenced delete.
+custom providers must implement the conditional `IJobStorage.RemoveTerminal` overloads that take an expected execution ID.
+Use a single conditional delete that matches the job ID, terminal status, execution ID (null matches only an unstamped
+row), exclusive creation cutoff when supplied, and status history count for the overload that takes it. Return `true`
+only if the row was deleted and `false` if no row matched. Do not fall back to an unfenced delete.
+
+The defaults report `NotSupportedException`. Completion leaves the job uncleared and keeps its referenced plan. If the
+provider does not support conditional execution removal, the jobs manager disables finished-job retention for that scope,
+including for legacy jobs without an execution ID, and logs an Error once per activation. Without retention, job tables
+grow without bound.
 
 For step cleanup, implement `RemoveAllForJob` with the step stamp, `RemoveUnstampedForJob(jobId, stepIds)` for
 pre-upgrade leftovers, and `GetJobIdsWithSteps` for orphan discovery. `RemoveUnstampedForJob(jobId, stepIds)` must delete
 only the listed steps of that job that still have no execution stamp, in one conditional delete: the job ID may already
 belong to a new execution. Clearing a finished job and retention call only this overload, so a provider that implements
 just the older `RemoveUnstampedForJob(jobId)` no longer removes pre-upgrade steps and logs a warning once per provider
-type. The default step deletes remove nothing, and the default owner discovery returns no IDs. Override
-`CountByStatus(jobId, executionId)` with a query that filters and groups in storage. The default for a specified
-execution reads every step of the job.
+type. The default step deletes remove nothing, and the default owner discovery returns no IDs.
+
+Override `GetUnstampedStepIds(jobId)` to return only the IDs of steps without an execution stamp. The default reads
+step states; an ID-only query lets cleanup proceed even if a stored step type can no longer be loaded.
+
+Override `CountByStatus(jobId, executionId)` with a query that filters and groups in storage. The default for a
+specified execution reads every step of the job. The engine logs a warning once per provider type when it calls the default.
 
 ## What the pair means is yours
 

@@ -2,6 +2,7 @@
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
 using System.Collections.Concurrent;
+using System.Diagnostics.CodeAnalysis;
 using MongoDB.Driver;
 
 namespace Cratis.Choreography.Storage.MongoDB;
@@ -15,14 +16,20 @@ namespace Cratis.Choreography.Storage.MongoDB;
 /// event store keeps the spelling a namespace was created with ("Hive-Consulting") while a tenant id is lowercase
 /// ("hive-consulting") - so the spelling that exists is the one opened. A database that does not exist yet keeps
 /// the requested spelling and is looked for again after a short while, in case another writer creates it meanwhile.
+/// Each listing caches every database it finds, and concurrent misses that precede a listing share it.
 /// </remarks>
 /// <param name="timeProvider">The <see cref="TimeProvider"/> telling when a missing database is looked for again.</param>
+[SuppressMessage("Design", "CA1001:Types that own disposable fields should be disposable", Justification = "The semaphore never allocates its optional wait handle.")]
 internal sealed class ExistingDatabaseSpelling(TimeProvider timeProvider)
 {
     static readonly TimeSpan _missingRecheckInterval = TimeSpan.FromSeconds(10);
 
-    readonly ConcurrentDictionary<string, string> _found = new(StringComparer.OrdinalIgnoreCase);
-    readonly ConcurrentDictionary<string, DateTimeOffset> _missing = new(StringComparer.OrdinalIgnoreCase);
+    readonly ConcurrentDictionary<string, string> _found = new(DatabaseNameComparer.Instance);
+    readonly ConcurrentDictionary<string, DateTimeOffset> _missing = new(DatabaseNameComparer.Instance);
+
+    readonly SemaphoreSlim _listingGate = new(1, 1);
+    long _requestStamp;
+    long _lastListingStamp;
 
     /// <summary>
     /// Gets the spelling the database has.
@@ -32,40 +39,122 @@ internal sealed class ExistingDatabaseSpelling(TimeProvider timeProvider)
     /// <returns>The name as the database is spelled, or <paramref name="name"/> when it does not exist yet.</returns>
     public string For(IMongoClient client, string name)
     {
-        if (_found.TryGetValue(name, out var known))
+        if (TryResolve(name, out var spelling))
         {
-            return known;
+            return spelling;
         }
 
-        var now = timeProvider.GetUtcNow();
-        if (_missing.TryGetValue(name, out var lookedAt) && now - lookedAt < _missingRecheckInterval)
-        {
-            return name;
-        }
-
-        string? existing = null;
+        var requestStamp = Interlocked.Increment(ref _requestStamp);
+        _listingGate.Wait();
         try
         {
-            using var cursor = client.ListDatabaseNames(CancellationToken.None);
-            while (existing is null && cursor.MoveNext())
+            if (TryResolve(name, out spelling))
             {
-                existing = cursor.Current.FirstOrDefault(candidate => string.Equals(candidate, name, StringComparison.OrdinalIgnoreCase));
+                return spelling;
             }
+
+            var listingStamp = _lastListingStamp;
+            IReadOnlyList<string> names = [];
+            if (listingStamp < requestStamp)
+            {
+                listingStamp = Volatile.Read(ref _requestStamp);
+                try
+                {
+                    names = client.ListDatabaseNames(CancellationToken.None).ToList();
+                }
+                catch (MongoException)
+                {
+                    // Without access to a listing, use the name as given and back off before retrying.
+                }
+            }
+
+            return ResolveAfterListing(name, names, listingStamp);
         }
-        catch (MongoException)
+        finally
         {
-            // Without the right to list databases, or without a server to ask, the name is used as given.
-            return name;
+            _listingGate.Release();
+        }
+    }
+
+    /// <summary>
+    /// Gets the spelling the database has without blocking on the listing.
+    /// </summary>
+    /// <param name="client">The <see cref="IMongoClient"/> the database lives on.</param>
+    /// <param name="name">The name of the database, in any casing.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The name as the database is spelled, or <paramref name="name"/> when it does not exist yet.</returns>
+    public async ValueTask<string> ForAsync(IMongoClient client, string name, CancellationToken cancellationToken = default)
+    {
+        if (TryResolve(name, out var spelling))
+        {
+            return spelling;
         }
 
-        if (existing is null)
+        var requestStamp = Interlocked.Increment(ref _requestStamp);
+        await _listingGate.WaitAsync(cancellationToken);
+        try
         {
-            _missing[name] = now;
-            return name;
+            if (TryResolve(name, out spelling))
+            {
+                return spelling;
+            }
+
+            var listingStamp = _lastListingStamp;
+            List<string> names = [];
+            if (listingStamp < requestStamp)
+            {
+                listingStamp = Volatile.Read(ref _requestStamp);
+                try
+                {
+                    using var cursor = await client.ListDatabaseNamesAsync(cancellationToken);
+                    while (await cursor.MoveNextAsync(cancellationToken))
+                    {
+                        names.AddRange(cursor.Current);
+                    }
+                }
+                catch (MongoException)
+                {
+                    // Without access to a listing, use the name as given and back off before retrying.
+                    names.Clear();
+                }
+            }
+
+            return ResolveAfterListing(name, names, listingStamp);
+        }
+        finally
+        {
+            _listingGate.Release();
+        }
+    }
+
+    bool TryResolve(string name, out string spelling)
+    {
+        if (_found.TryGetValue(name, out var known))
+        {
+            spelling = known;
+            return true;
         }
 
-        _found[name] = existing;
-        _missing.TryRemove(name, out _);
-        return existing;
+        spelling = name;
+        return _missing.TryGetValue(name, out var lookedAt) && timeProvider.GetUtcNow() - lookedAt < _missingRecheckInterval;
+    }
+
+    string ResolveAfterListing(string name, IReadOnlyList<string> names, long listingStamp)
+    {
+        foreach (var databaseName in names)
+        {
+            _found.TryAdd(databaseName, databaseName);
+            _missing.TryRemove(databaseName, out _);
+        }
+
+        // Requests for unseen names that arrived after this listing started still need to check.
+        _lastListingStamp = listingStamp;
+        if (_found.TryGetValue(name, out var existing))
+        {
+            return existing;
+        }
+
+        _missing[name] = timeProvider.GetUtcNow();
+        return name;
     }
 }

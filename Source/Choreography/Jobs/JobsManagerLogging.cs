@@ -159,7 +159,7 @@ public static partial class JobsManagerLogMessages
     [LoggerMessage(LogLevel.Warning, "Failed to remove terminal job {JobId}")]
     public static partial void FailedToRemoveTerminalJob(this ILogger<JobsManager> logger, JobId jobId, Exception exception);
 
-    [LoggerMessage(LogLevel.Warning, "Terminal job retention is disabled because {Provider} does not support conditional execution removal")]
+    [LoggerMessage(LogLevel.Error, "Terminal job retention is disabled because {Provider} does not support conditional execution removal")]
     public static partial void TerminalJobRemovalUnsupported(this ILogger<JobsManager> logger, string provider, Exception exception);
 
     [LoggerMessage(LogLevel.Debug, "Skipped removal because job {JobId} is no longer terminal")]
@@ -179,6 +179,9 @@ public static partial class JobsManagerLogMessages
 
     [LoggerMessage(LogLevel.Debug, "The jobs manager activation is already invalid; its rehydration keep-alive no longer needs releasing")]
     internal static partial void RehydrationKeepAliveAlreadyReleased(this ILogger<JobsManager> logger, Exception exception);
+
+    [LoggerMessage(LogLevel.Information, "Jobs manager for scope '{Scope}' and namespace '{Namespace}' forwards to namespace '{CanonicalNamespace}', the spelling its storage holds it under")]
+    internal static partial void ForwardingToCanonicalNamespace(this ILogger<JobsManager> logger, string scope, string @namespace, string canonicalNamespace);
 }
 
 public static class JobsManagerScopes

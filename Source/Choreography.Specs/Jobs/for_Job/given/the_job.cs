@@ -50,6 +50,10 @@ public class the_job : Specification
 
     protected virtual JobsOptions CreateOptions() => new();
 
+    protected virtual IJobStepStorage CreateStepStorage() => _countingStepStorage;
+
+    protected virtual ILogger<Job<SomeRequest, SomeJobState>> JobLogger => NullLogger<Job<SomeRequest, SomeJobState>>.Instance;
+
     protected int Writes => _silo.StorageStats<SomeJob, SomeJobState>().Writes;
 
     protected void Admit(params SomeAdmission[] admissions) => _silo.AddService<IEnumerable<IJobAdmission>>(admissions);
@@ -160,6 +164,7 @@ public class the_job : Specification
             _silo.AddService<IJobStepSuccessEvidenceSupport>(_evidenceSupport);
         }
         _silo.AddService(NullLogger<IJob>.Instance);
+        _silo.AddService(JobLogger);
         _silo.AddService(NullLogger<ObserverManager<JobStepId, IJobObserver>>.Instance);
         var loggerFactory = Substitute.For<ILoggerFactory>();
         _silo.AddService(loggerFactory);
@@ -177,7 +182,7 @@ public class the_job : Specification
         _jobTypes = Substitute.For<IJobTypes>();
         _countingStepStorage = new(_jobStepStorage);
         _evidenceStore = CreateEvidenceStore();
-        _jobsStorage.GetFor(Arg.Any<string>(), Arg.Any<string>()).Returns(new JobsStorage(_jobStorage, _countingStepStorage) { StepPlans = CreatePlanStore(), StepEvidence = _evidenceStore, StepDispatch = CreateDispatchStore() });
+        _jobsStorage.GetFor(Arg.Any<string>(), Arg.Any<string>()).Returns(new JobsStorage(_jobStorage, CreateStepStorage()) { StepPlans = CreatePlanStore(), StepEvidence = _evidenceStore, StepDispatch = CreateDispatchStore() });
         _planStorageSupport = CreatePlanStorageSupport();
 
         // Filtered by status the way the real storage filters, so a step that already completed is not handed back as

@@ -18,26 +18,21 @@ public class MongoDBPatchStorage(IMongoClient client, IOptions<MongoDBPatchStora
 {
     readonly ExistingDatabaseSpelling _spelling = new(TimeProvider.System);
 
-    IMongoDatabase Database => client.GetDatabase(_spelling.For(client, options.Value.DatabaseName));
-
-    IMongoCollection<PatchDocument> Patches => Database.GetCollection<PatchDocument>(WellKnownCollectionNames.Patches);
-
-    IMongoCollection<PatchVersionDocument> Versions => Database.GetCollection<PatchVersionDocument>(WellKnownCollectionNames.PatchVersions);
-
     /// <inheritdoc/>
     public async Task<IEnumerable<AppliedPatch>> GetAll()
     {
-        var documents = await Patches.Find(FilterDefinition<PatchDocument>.Empty).ToListAsync();
+        var patches = await Patches();
+        var documents = await patches.Find(FilterDefinition<PatchDocument>.Empty).ToListAsync();
         return documents.Select(_ => new AppliedPatch(_.Name, SemanticVersion.Parse(_.Version), new DateTimeOffset(DateTime.SpecifyKind(_.AppliedAt, DateTimeKind.Utc))));
     }
 
     /// <inheritdoc/>
     public async Task<bool> Has(string patchName) =>
-        await Patches.CountDocumentsAsync(_ => _.Name == patchName, new CountOptions { Limit = 1 }) > 0;
+        await (await Patches()).CountDocumentsAsync(_ => _.Name == patchName, new CountOptions { Limit = 1 }) > 0;
 
     /// <inheritdoc/>
     public async Task Save(AppliedPatch patch) =>
-        await Patches.ReplaceOneAsync(
+        await (await Patches()).ReplaceOneAsync(
             _ => _.Name == patch.Name,
             new PatchDocument { Name = patch.Name, Version = patch.Version.ToString(), AppliedAt = patch.AppliedAt.UtcDateTime },
             new ReplaceOptions { IsUpsert = true });
@@ -56,13 +51,20 @@ public class MongoDBPatchStorage(IMongoClient client, IOptions<MongoDBPatchStora
 
     async Task<SemanticVersion?> GetVersion(string id)
     {
-        var document = await Versions.Find(_ => _.Id == id).FirstOrDefaultAsync();
+        var versions = await Versions();
+        var document = await versions.Find(_ => _.Id == id).FirstOrDefaultAsync();
         return document is null ? null : SemanticVersion.Parse(document.Version);
     }
 
     async Task SetVersion(string id, SemanticVersion version) =>
-        await Versions.ReplaceOneAsync(
+        await (await Versions()).ReplaceOneAsync(
             _ => _.Id == id,
             new PatchVersionDocument { Id = id, Version = version.ToString() },
             new ReplaceOptions { IsUpsert = true });
+
+    async Task<IMongoDatabase> Database() => client.GetDatabase(await _spelling.ForAsync(client, options.Value.DatabaseName));
+
+    async Task<IMongoCollection<PatchDocument>> Patches() => (await Database()).GetCollection<PatchDocument>(WellKnownCollectionNames.Patches);
+
+    async Task<IMongoCollection<PatchVersionDocument>> Versions() => (await Database()).GetCollection<PatchVersionDocument>(WellKnownCollectionNames.PatchVersions);
 }
