@@ -1,11 +1,13 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
+using Cratis.Choreography.Jobs;
 using Cratis.Choreography.Storage.Jobs;
 using Cratis.Choreography.Storage.Specs.Jobs.given;
 using Cratis.Choreography.Storage.Sql.Jobs;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 
 namespace Cratis.Choreography.Storage.Sql;
 
@@ -28,13 +30,13 @@ public class for_JobStepDispatchStorage : step_dispatch_contract
 
     IJobStepDispatchStorage Create()
     {
-        // The migration is what creates the table, so this proves it as well as the storage.
+        // Resolve the capability the same way a host does, against a fresh unprovisioned database.
         _connection.Open();
         var options = new DbContextOptionsBuilder<JobsDbContext>().UseSqlite(_connection).Options;
-        using (var context = new JobsDbContext(options))
-        {
-            context.Database.Migrate();
-        }
-        return new Sql.Jobs.JobStepDispatchStorage(() => new JobsDbContext(options));
+        var storage = new SqlJobsStorage(
+            Substitute.For<IJobTypes>(),
+            Options.Create(new SqlJobsStorageOptions { OptionsResolver = (_, _) => options }),
+            Substitute.For<IServiceProvider>());
+        return storage.GetFor("scope", "namespace").StepDispatch!;
     }
 }

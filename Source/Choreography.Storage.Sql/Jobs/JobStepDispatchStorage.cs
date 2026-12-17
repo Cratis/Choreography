@@ -19,7 +19,7 @@ public class JobStepDispatchStorage(Func<JobsDbContext> contextFactory) : IJobSt
         Execute(async context =>
         {
             var row = Step(context, jobId, executionId, stepId);
-            if (await Advance(row, attempt) > 0)
+            if (attempt > 1 && await Advance(row, attempt) > 0)
             {
                 return true;
             }

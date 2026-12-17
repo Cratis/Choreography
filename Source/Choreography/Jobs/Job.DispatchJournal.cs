@@ -122,6 +122,7 @@ public abstract partial class Job<TRequest, TJobState>
         }
         var read = await store.Read(JobId, execution);
         read.RethrowError();
+        await RecoverTrackingForFailedAttempts(read.AsT0);
         foreach (var record in read.AsT0)
         {
             if (State.ExecutionId != execution)
@@ -134,6 +135,31 @@ public abstract partial class Job<TRequest, TJobState>
                 continue;
             }
             _ = await ApplyJournaledOutcome(store, execution, record);
+        }
+    }
+
+    async Task RecoverTrackingForFailedAttempts(IReadOnlyList<JobStepDispatchRecord> records)
+    {
+        if (State.Status is not (JobStatus.StartingSteps or JobStatus.Running))
+        {
+            return;
+        }
+        var missing = records.Where(record => !record.Counted && record.Outcome == JobStepDispatchOutcome.Failed &&
+            _jobStepGrains?.ContainsKey(record.StepId) != true).Select(record => record.StepId).ToHashSet();
+        if (missing.Count == 0)
+        {
+            return;
+        }
+        // The journal, not the step row, established the outcome. Only look up the grain to which a retry can be sent.
+        var steps = await GetIdAndGrainReferenceJobSteps(JobStepStatus.CompletedWithFailure, JobStepStatus.Failed);
+        _jobStepGrains ??= [];
+        foreach (var id in missing)
+        {
+            if (steps.TryGetValue(id, out var step))
+            {
+                _jobStepGrains.TryAdd(id, step);
+                _started.Add(id);
+            }
         }
     }
 
