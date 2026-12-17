@@ -5,6 +5,7 @@ using System.Reflection;
 using Cratis.Choreography.Storage;
 using Cratis.Choreography.Storage.InMemory;
 using Cratis.Choreography.Storage.Jobs;
+using Cratis.Choreography.Storage.Jobs.Stages;
 using Cratis.Choreography.Workers;
 using Cratis.Monads;
 
@@ -29,7 +30,7 @@ public class and_a_prepared_step_refuses_dispatch : given.a_job_step_left_schedu
         _silo.ServiceProvider.AddService(Serialization.CratisJsonSerializer.CreateSerializerOptions());
         using (JobExecutionStamp.Carry(_execution))
         {
-            (await _jobStep.Prepare(new given.SomeRequest())).IsSuccess.ShouldBeTrue();
+            (await _jobStep.Prepare(new given.SomeRequest(), JobStepStage.First)).IsSuccess.ShouldBeTrue();
         }
         (await _journal.RecordDispatch(_jobId, _execution, _jobStepId, 1)).AsT0.ShouldBeTrue();
 
