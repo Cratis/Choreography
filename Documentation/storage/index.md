@@ -60,8 +60,9 @@ pre-upgrade leftovers, and `GetJobIdsWithSteps` for orphan discovery. `RemoveUns
 only the listed steps of that job that still have no execution stamp, in one conditional delete: the job ID may already
 belong to a new execution. Clearing a finished job and retention call only this overload, so a provider that implements
 just the older `RemoveUnstampedForJob(jobId)` no longer removes pre-upgrade steps and logs a warning once per provider
-type. The default step deletes remove nothing, and the default owner discovery returns no IDs. Override `CountByStatus(jobId, executionId)` with a query that filters and groups in storage. The default
-for a specified execution reads every step of the job.
+type. The default step deletes remove nothing, and the default owner discovery returns no IDs. Override
+`CountByStatus(jobId, executionId)` with a query that filters and groups in storage. The default for a specified
+execution reads every step of the job.
 
 ## What the pair means is yours
 

@@ -4,6 +4,7 @@
 using System.Collections.Immutable;
 using Cratis.Choreography.Storage.Jobs;
 using Cratis.Monads;
+using Catch = Cratis.Monads.Catch;
 
 namespace Cratis.Choreography.Jobs.for_UnstampedStepRemoval.given;
 
@@ -20,7 +21,7 @@ public abstract class StepStorageBase : IJobStepStorage
     public Task<Catch<IImmutableList<JobStepState>>> GetForJob(JobId jobId, params JobStepStatus[] statuses) => throw new NotSupportedException();
     public Task<Catch<int>> CountForJob(JobId jobId, params JobStepStatus[] statuses) => throw new NotSupportedException();
     public Catch<IObservable<IEnumerable<JobStepState>>> ObserveForJob(JobId jobId) => throw new NotSupportedException();
-    public Task<Catch<TJobStepState, JobStepError>> Read<TJobStepState>(JobId jobId, JobStepId jobStepId) => throw new NotSupportedException();
-    public Task<Catch<None, JobStepError>> Save<TJobStepState>(JobId jobId, JobStepId jobStepId, TJobStepState state) => throw new NotSupportedException();
-    public Task<Catch<None, JobStepError>> MoveToFailed<TJobStepState>(JobId jobId, JobStepId jobStepId, TJobStepState jobStepState) => throw new NotSupportedException();
+    public Task<Catch<TJobStepState, Storage.Jobs.JobStepError>> Read<TJobStepState>(JobId jobId, JobStepId jobStepId) => throw new NotSupportedException();
+    public Task<Catch<OneOf.Types.None, Storage.Jobs.JobStepError>> Save<TJobStepState>(JobId jobId, JobStepId jobStepId, TJobStepState state) => throw new NotSupportedException();
+    public Task<Catch<OneOf.Types.None, Storage.Jobs.JobStepError>> MoveToFailed<TJobStepState>(JobId jobId, JobStepId jobStepId, TJobStepState jobStepState) => throw new NotSupportedException();
 }

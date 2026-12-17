@@ -2,8 +2,8 @@
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
 using Cratis.Choreography.Storage.Jobs;
-using Cratis.Monads;
 using Microsoft.Extensions.Logging;
+using Catch = Cratis.Monads.Catch;
 
 namespace Cratis.Choreography.Jobs.for_UnstampedStepRemoval.when_removing;
 
