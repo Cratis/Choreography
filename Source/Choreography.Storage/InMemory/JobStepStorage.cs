@@ -95,21 +95,11 @@ public sealed class JobStepStorage : IJobStepStorage
     }
 
     /// <inheritdoc/>
-    public Task<Catch<IReadOnlyDictionary<JobStepStatus, int>>> CountByStatus(JobId jobId)
-    {
-        try
-        {
-            IReadOnlyDictionary<JobStepStatus, int> counts = ForJob(_steps, jobId, [])
-                .Concat(ForJob(_failedSteps, jobId, []))
-                .GroupBy(_ => _.Status)
-                .ToDictionary(_ => _.Key, _ => _.Count());
-            return Task.FromResult(Catch<IReadOnlyDictionary<JobStepStatus, int>>.Success(counts));
-        }
-        catch (Exception ex)
-        {
-            return Task.FromResult<Catch<IReadOnlyDictionary<JobStepStatus, int>>>(ex);
-        }
-    }
+    public Task<Catch<IReadOnlyDictionary<JobStepStatus, int>>> CountByStatus(JobId jobId) => CountByStatusCore(jobId, null);
+
+    /// <inheritdoc/>
+    public Task<Catch<IReadOnlyDictionary<JobStepStatus, int>>> CountByStatus(JobId jobId, Guid? executionId) =>
+        executionId is null ? CountByStatus(jobId) : CountByStatusCore(jobId, executionId);
 
     /// <inheritdoc/>
     public Catch<IObservable<IEnumerable<JobStepState>>> ObserveForJob(JobId jobId)
@@ -244,6 +234,27 @@ public sealed class JobStepStorage : IJobStepStorage
     {
         var steps = collection.Where(_ => _.Key.JobId == jobId).Select(_ => _.Value);
         return statuses.Length == 0 ? steps : steps.Where(_ => statuses.Contains(_.Status));
+    }
+
+    Task<Catch<IReadOnlyDictionary<JobStepStatus, int>>> CountByStatusCore(JobId jobId, Guid? executionId)
+    {
+        try
+        {
+            var steps = ForJob(_steps, jobId, []).Concat(ForJob(_failedSteps, jobId, []));
+            if (executionId is { } stamp)
+            {
+                steps = steps.Where(step => step.ExecutionStamp is null || step.ExecutionStamp == stamp);
+            }
+
+            IReadOnlyDictionary<JobStepStatus, int> counts = steps
+                .GroupBy(_ => _.Status)
+                .ToDictionary(_ => _.Key, _ => _.Count());
+            return Task.FromResult(Catch<IReadOnlyDictionary<JobStepStatus, int>>.Success(counts));
+        }
+        catch (Exception ex)
+        {
+            return Task.FromResult<Catch<IReadOnlyDictionary<JobStepStatus, int>>>(ex);
+        }
     }
 
     Task<Catch> RemoveForStamp(JobId jobId, Guid? executionId) => Attempt(() =>

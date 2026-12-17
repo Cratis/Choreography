@@ -112,6 +112,36 @@ public interface IJobStepStorage
     }
 
     /// <summary>
+    /// Counts this execution's steps by status, including unstamped steps because their owner is unknown.
+    /// </summary>
+    /// <param name="jobId">The job the steps belong to.</param>
+    /// <param name="executionId">The execution stamp to match, or null to count all steps of the job.</param>
+    /// <returns>The number of matching steps per <see cref="JobStepStatus"/>; a status without steps is absent.</returns>
+    /// <remarks>
+    /// The default reads the job's steps when an execution is supplied. Storage providers should override this member
+    /// with a query that does not materialize the steps.
+    /// </remarks>
+    async Task<Catch<IReadOnlyDictionary<JobStepStatus, int>>> CountByStatus(JobId jobId, Guid? executionId)
+    {
+        if (executionId is null)
+        {
+            return await CountByStatus(jobId).ConfigureAwait(false);
+        }
+
+        var steps = await GetForJob(jobId).ConfigureAwait(false);
+        if (steps.TryGetException(out var exception))
+        {
+            return exception;
+        }
+
+        IReadOnlyDictionary<JobStepStatus, int> counts = steps.AsT0
+            .Where(step => step.ExecutionStamp is null || step.ExecutionStamp == executionId)
+            .GroupBy(step => step.Status)
+            .ToDictionary(group => group.Key, group => group.Count());
+        return Catch<IReadOnlyDictionary<JobStepStatus, int>>.Success(counts);
+    }
+
+    /// <summary>
     /// Observe job steps for a specific job.
     /// </summary>
     /// <param name="jobId"><see cref="JobId"/> to observe for.</param>

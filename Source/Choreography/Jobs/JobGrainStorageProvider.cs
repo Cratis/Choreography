@@ -50,6 +50,7 @@ public partial class JobGrainStorageProvider(IJobsStorage jobsStorage) : IGrainS
                 // Win the row delete before removing anything the execution still needs.
                 var executionId = completed.ExecutionId;
                 await RemoveCompletedExecution(jobStorage, jobId, executionId, type);
+                await RemoveUnstamped(_logger, jobStepStorage, jobId);
                 if (executionId is { } stamp)
                 {
                     await RemoveCompletedExecutionSteps(_logger, jobStepStorage, jobId, stamp);
@@ -157,6 +158,19 @@ public partial class JobGrainStorageProvider(IJobsStorage jobsStorage) : IGrainS
         }
     }
 
+    static async Task RemoveUnstamped(ILogger<JobGrainStorageProvider> logger, IJobStepStorage storage, JobId jobId)
+    {
+        try
+        {
+            (await storage.RemoveUnstampedForJob(jobId)).RethrowError();
+        }
+        catch (Exception exception)
+        {
+            // The row is already gone; continue with the rest of the cleanup.
+            FailedRemovingUnstampedSteps(logger, jobId, exception);
+        }
+    }
+
     static async Task RemoveCompletedExecutionSteps(ILogger<JobGrainStorageProvider> logger, IJobStepStorage storage, JobId jobId, Guid executionId)
     {
         try
@@ -190,6 +204,9 @@ public partial class JobGrainStorageProvider(IJobsStorage jobsStorage) : IGrainS
             FailedRemovingStepEvidence(logger, exception);
         }
     }
+
+    [LoggerMessage(LogLevel.Warning, "Failed removing unstamped steps of the removed job {JobId}")]
+    static partial void FailedRemovingUnstampedSteps(ILogger<JobGrainStorageProvider> logger, JobId jobId, Exception exception);
 
     [LoggerMessage(LogLevel.Warning, "Could not remove the steps of the removed job {JobId}; they are left for orphan cleanup")]
     static partial void FailedRemovingCompletedExecutionSteps(ILogger<JobGrainStorageProvider> logger, JobId jobId, Exception exception);

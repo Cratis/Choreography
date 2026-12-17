@@ -21,14 +21,27 @@ public class StepStorageWithCounts(IJobStepStorage inner) : IJobStepStorage
     public IReadOnlyDictionary<JobStepStatus, int>? Counts { get; set; }
 
     /// <summary>
+    /// Gets the counts arranged for specific executions.
+    /// </summary>
+    public Dictionary<Guid, IReadOnlyDictionary<JobStepStatus, int>> CountsByExecution { get; } = [];
+
+    /// <summary>
     /// Gets how many times the steps were counted by status.
     /// </summary>
     public int CountCalls { get; private set; }
 
     /// <inheritdoc/>
-    public Task<Catch<IReadOnlyDictionary<JobStepStatus, int>>> CountByStatus(JobId jobId)
+    public Task<Catch<IReadOnlyDictionary<JobStepStatus, int>>> CountByStatus(JobId jobId) => CountByStatus(jobId, null);
+
+    /// <inheritdoc/>
+    public Task<Catch<IReadOnlyDictionary<JobStepStatus, int>>> CountByStatus(JobId jobId, Guid? executionId)
     {
         CountCalls++;
+        if (executionId is { } id && CountsByExecution.TryGetValue(id, out var counts))
+        {
+            return Task.FromResult(Catch<IReadOnlyDictionary<JobStepStatus, int>>.Success(counts));
+        }
+
         if (Counts is null)
         {
             return Task.FromResult<Catch<IReadOnlyDictionary<JobStepStatus, int>>>(new InvalidOperationException("storage is down"));

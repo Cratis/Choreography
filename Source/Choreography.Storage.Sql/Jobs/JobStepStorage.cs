@@ -128,24 +128,11 @@ public class JobStepStorage(Func<JobsDbContext> contextFactory, JsonSerializerOp
     }
 
     /// <inheritdoc/>
-    public async Task<Catch<IReadOnlyDictionary<JobStepStatus, int>>> CountByStatus(JobId jobId)
-    {
-        try
-        {
-            await using var dbContext = contextFactory();
-            var groups = await dbContext.JobSteps
-                .Where(js => js.JobId == jobId.Value)
-                .GroupBy(js => js.Status)
-                .Select(group => new { Status = group.Key, Count = group.Count() })
-                .ToListAsync();
-            IReadOnlyDictionary<JobStepStatus, int> counts = groups.ToDictionary(_ => _.Status, _ => _.Count);
-            return Catch<IReadOnlyDictionary<JobStepStatus, int>>.Success(counts);
-        }
-        catch (Exception ex)
-        {
-            return ex;
-        }
-    }
+    public Task<Catch<IReadOnlyDictionary<JobStepStatus, int>>> CountByStatus(JobId jobId) => CountByStatusCore(jobId, null);
+
+    /// <inheritdoc/>
+    public Task<Catch<IReadOnlyDictionary<JobStepStatus, int>>> CountByStatus(JobId jobId, Guid? executionId) =>
+        executionId is null ? CountByStatus(jobId) : CountByStatusCore(jobId, executionId);
 
     /// <inheritdoc/>
     public Catch<IObservable<IEnumerable<JobStepState>>> ObserveForJob(JobId jobId)
@@ -293,6 +280,30 @@ public class JobStepStorage(Func<JobsDbContext> contextFactory, JsonSerializerOp
     {
         var query = dbContext.JobSteps.Where(js => js.JobId == jobId.Value);
         return statuses.Length > 0 ? query.Where(js => statuses.Contains(js.Status)) : query;
+    }
+
+    async Task<Catch<IReadOnlyDictionary<JobStepStatus, int>>> CountByStatusCore(JobId jobId, Guid? executionId)
+    {
+        try
+        {
+            await using var dbContext = contextFactory();
+            var steps = dbContext.JobSteps.Where(step => step.JobId == jobId.Value);
+            if (executionId is { } stamp)
+            {
+                steps = steps.Where(step => step.ExecutionStamp == null || step.ExecutionStamp == stamp);
+            }
+
+            var groups = await steps
+                .GroupBy(js => js.Status)
+                .Select(group => new { Status = group.Key, Count = group.Count() })
+                .ToListAsync();
+            IReadOnlyDictionary<JobStepStatus, int> counts = groups.ToDictionary(_ => _.Status, _ => _.Count);
+            return Catch<IReadOnlyDictionary<JobStepStatus, int>>.Success(counts);
+        }
+        catch (Exception ex)
+        {
+            return ex;
+        }
     }
 
     async Task<Catch> RemoveForStamp(JobId jobId, Guid? executionId)

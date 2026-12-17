@@ -14,15 +14,15 @@ namespace Cratis.Choreography.Jobs.for_JobGrainStorageProvider;
 public class when_automatically_clearing_a_completed_job : Specification
 {
     [Fact]
-    public Task should_remove_only_steps_owned_by_the_completed_execution_when_it_completed_successfully() =>
+    public Task should_remove_unstamped_steps_but_keep_a_replacement_executions_steps() =>
         RemoveOnlyStepsOwnedByTheCompletedExecution(JobStatus.CompletedSuccessfully, true);
 
     [Fact]
-    public Task should_remove_only_steps_owned_by_the_completed_execution_when_it_completed_with_failures() =>
+    public Task should_remove_stamped_and_unstamped_steps_when_the_job_completed_with_failures() =>
         RemoveOnlyStepsOwnedByTheCompletedExecution(JobStatus.CompletedWithFailures, true);
 
     [Fact]
-    public Task should_remove_the_completed_job_but_leave_steps_when_the_execution_is_unstamped() =>
+    public Task should_remove_unstamped_steps_after_clearing_a_job_without_an_execution_id() =>
         RemoveOnlyStepsOwnedByTheCompletedExecution(JobStatus.CompletedSuccessfully, false);
 
     static async Task RemoveOnlyStepsOwnedByTheCompletedExecution(JobStatus status, bool has_execution_stamp)
@@ -60,8 +60,8 @@ public class when_automatically_clearing_a_completed_job : Specification
         (await jobs.Jobs.GetJob(jobId)).AsT1.ShouldEqual(JobStorageError.NotFound);
         (await jobs.StepPlans.GetForJob(jobId, incarnation)).AsT0.ShouldBeEmpty();
         var remaining = (await jobs.JobSteps.GetForJob(jobId)).AsT0;
-        remaining.Count.ShouldEqual(has_execution_stamp ? 2 : 4);
-        remaining.Select(step => step.ExecutionStamp).Distinct().ShouldContainOnly(has_execution_stamp ? [earlierExecution, null] : [executionId, earlierExecution, null]);
+        remaining.Count.ShouldEqual(has_execution_stamp ? 1 : 3);
+        remaining.Select(step => step.ExecutionStamp).Distinct().ShouldContainOnly(has_execution_stamp ? [earlierExecution] : [executionId, earlierExecution]);
         (await jobs.StepEvidence!.Count(jobId, executionId)).AsT0.Count.ShouldEqual(has_execution_stamp ? 0 : 1);
         (await jobs.StepEvidence.Count(jobId, earlierExecution)).AsT0.ShouldEqual<JobStepEvidenceCount>([new(JobStepStage.First, 1, 1)]);
     }
@@ -134,7 +134,12 @@ public class when_automatically_clearing_a_completed_job : Specification
     }
 
     [Fact]
-    public async Task should_clear_the_job_and_continue_cleanup_when_removing_its_steps_fails()
+    public Task should_clear_the_job_and_continue_cleanup_when_removing_its_steps_fails() => ClearWhenStepCleanupFails(unstamped: false);
+
+    [Fact]
+    public Task should_clear_the_job_and_continue_cleanup_when_removing_unstamped_steps_fails() => ClearWhenStepCleanupFails(unstamped: true);
+
+    static async Task ClearWhenStepCleanupFails(bool unstamped)
     {
         var key = new JobKey("scope", "namespace");
         var jobId = JobId.New();
@@ -156,12 +161,24 @@ public class when_automatically_clearing_a_completed_job : Specification
         (await builtIn.StepPlans!.Save(jobId, incarnation, [new(JobStepId.New(), new JobStepType("step"), new(0), "type", "{}")])).RethrowError();
         await SaveEvidence(builtIn.StepEvidence!, jobId, executionId);
         var steps = Substitute.For<StepStorageProxy>();
-        steps.RemoveAllForJob(jobId, executionId).Returns(Task.FromResult<Catch>(new InvalidOperationException()));
+        if (unstamped)
+        {
+            steps.RemoveUnstampedForJob(jobId).Returns(Task.FromResult<Catch>(new InvalidOperationException()));
+        }
+        else
+        {
+            steps.RemoveAllForJob(jobId, executionId).Returns(Task.FromResult<Catch>(new InvalidOperationException()));
+        }
         var storage = Substitute.For<IJobsStorage>();
         storage.GetFor(key.Scope, key.Namespace).Returns(builtIn with { JobSteps = steps });
 
         await new JobGrainStorageProvider(storage).ClearStateAsync("state", grainId, grainState);
 
+        if (unstamped)
+        {
+            _ = steps.Received(1).RemoveUnstampedForJob(jobId);
+        }
+        _ = steps.Received(1).RemoveAllForJob(jobId, executionId);
         (await builtIn.Jobs.GetJob(jobId)).AsT1.ShouldEqual(JobStorageError.NotFound);
         (await builtIn.StepPlans.GetForJob(jobId, incarnation)).AsT0.ShouldBeEmpty();
         (await builtIn.StepEvidence!.Count(jobId, executionId)).AsT0.ShouldBeEmpty();
