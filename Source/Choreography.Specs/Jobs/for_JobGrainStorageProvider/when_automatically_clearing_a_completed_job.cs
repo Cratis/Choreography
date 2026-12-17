@@ -7,6 +7,7 @@ using Cratis.Choreography.Storage;
 using Cratis.Choreography.Storage.Jobs;
 using Catch = Cratis.Monads.Catch;
 using JobStorageError = Cratis.Choreography.Storage.Jobs.JobError;
+using StepStorageProxy = Cratis.Choreography.Jobs.for_JobsManager.given.the_manager.step_storage;
 
 namespace Cratis.Choreography.Jobs.for_JobGrainStorageProvider;
 
@@ -147,7 +148,7 @@ public class when_automatically_clearing_a_completed_job : Specification
         (await builtIn.Jobs.Save(jobId, completed)).IsSuccess.ShouldBeTrue();
         (await builtIn.StepPlans!.Save(jobId, incarnation, [new(JobStepId.New(), new JobStepType("step"), new(0), "type", "{}")])).RethrowError();
         await SaveEvidence(builtIn.StepEvidence!, jobId, executionId);
-        var steps = Substitute.For<IJobStepStorage>();
+        var steps = Substitute.For<StepStorageProxy>();
         steps.RemoveAllForJob(jobId, executionId).Returns(Task.FromResult<Catch>(new InvalidOperationException()));
         var storage = Substitute.For<IJobsStorage>();
         storage.GetFor(key.Scope, key.Namespace).Returns(builtIn with { JobSteps = steps });
