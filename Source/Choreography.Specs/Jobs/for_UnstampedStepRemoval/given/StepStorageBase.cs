@@ -18,7 +18,7 @@ public abstract class StepStorageBase : IJobStepStorage
     public Task<Catch> RemoveAllForJob(JobId jobId) => throw new NotSupportedException();
     public Task<Catch> RemoveAllNonFailedForJob(JobId jobId) => throw new NotSupportedException();
     public Task<Catch> Remove(JobId jobId, JobStepId jobStepId) => throw new NotSupportedException();
-    public Task<Catch<IImmutableList<JobStepState>>> GetForJob(JobId jobId, params JobStepStatus[] statuses) => throw new NotSupportedException();
+    public virtual Task<Catch<IImmutableList<JobStepState>>> GetForJob(JobId jobId, params JobStepStatus[] statuses) => throw new NotSupportedException();
     public Task<Catch<int>> CountForJob(JobId jobId, params JobStepStatus[] statuses) => throw new NotSupportedException();
     public Catch<IObservable<IEnumerable<JobStepState>>> ObserveForJob(JobId jobId) => throw new NotSupportedException();
     public Task<Catch<TJobStepState, Storage.Jobs.JobStepError>> Read<TJobStepState>(JobId jobId, JobStepId jobStepId) => throw new NotSupportedException();

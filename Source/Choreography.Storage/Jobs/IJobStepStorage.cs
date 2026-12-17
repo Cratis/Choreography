@@ -74,6 +74,22 @@ public interface IJobStepStorage
     Task<Catch<IImmutableList<JobStepState>>> GetForJob(JobId jobId, params JobStepStatus[] statuses);
 
     /// <summary>
+    /// Gets the IDs of the pre-upgrade steps that have no execution stamp.
+    /// </summary>
+    /// <param name="jobId">The job the steps belong to.</param>
+    /// <returns>The unstamped step IDs.</returns>
+    /// <remarks>
+    /// The default reads the job's step states. Override this member to get the IDs without deserializing the states.
+    /// </remarks>
+    async Task<Catch<IReadOnlyCollection<JobStepId>>> GetUnstampedStepIds(JobId jobId)
+    {
+        var steps = await GetForJob(jobId).ConfigureAwait(false);
+        return steps.TryGetException(out var exception)
+            ? exception
+            : Catch.Success<IReadOnlyCollection<JobStepId>>([.. steps.AsT0.Where(step => step.ExecutionStamp is null).Select(step => step.Id.JobStepId)]);
+    }
+
+    /// <summary>
     /// Count the number of job steps for a specific job for a specific status.
     /// </summary>
     /// <param name="jobId"><see cref="JobId"/> to count for.</param>

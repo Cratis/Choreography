@@ -122,6 +122,24 @@ public class JobStepStorage(Func<JobsDbContext> contextFactory, JsonSerializerOp
     }
 
     /// <inheritdoc/>
+    public async Task<Catch<IReadOnlyCollection<JobStepId>>> GetUnstampedStepIds(JobId jobId)
+    {
+        try
+        {
+            await using var dbContext = contextFactory();
+            var stepIds = await dbContext.JobSteps
+                .Where(step => step.JobId == jobId.Value && step.ExecutionStamp == null)
+                .Select(step => step.JobStepId)
+                .ToListAsync();
+            return Catch.Success<IReadOnlyCollection<JobStepId>>([.. stepIds.Select(id => (JobStepId)id)]);
+        }
+        catch (Exception exception)
+        {
+            return exception;
+        }
+    }
+
+    /// <inheritdoc/>
     public async Task<Catch<int>> CountForJob(JobId jobId, params JobStepStatus[] statuses)
     {
         try

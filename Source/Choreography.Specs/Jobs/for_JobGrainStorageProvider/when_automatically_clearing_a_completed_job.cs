@@ -1,7 +1,6 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
-using System.Collections.Immutable;
 using Cratis.Choreography.Jobs.for_JobStep.given;
 using Cratis.Choreography.Jobs.Stages;
 using Cratis.Choreography.Storage;
@@ -198,10 +197,10 @@ public class when_automatically_clearing_a_completed_job : Specification
         (await builtIn.StepPlans!.Save(jobId, incarnation, [new(JobStepId.New(), new JobStepType("step"), new(0), "type", "{}")])).RethrowError();
         await SaveEvidence(builtIn.StepEvidence!, jobId, executionId);
         var steps = Substitute.For<StepStorageProxy>();
-        var legacy = new JobStepState { Id = new(jobId, JobStepId.New()) };
-        steps.GetForJob(jobId).Returns(Task.FromResult(fail_capture
-            ? (Catch<IImmutableList<JobStepState>>)new InvalidOperationException()
-            : Catch.Success<IImmutableList<JobStepState>>([legacy])));
+        var legacy = JobStepId.New();
+        steps.GetUnstampedStepIds(jobId).Returns(Task.FromResult(fail_capture
+            ? (Catch<IReadOnlyCollection<JobStepId>>)new InvalidOperationException()
+            : Catch.Success<IReadOnlyCollection<JobStepId>>([legacy])));
         if (unstamped)
         {
             steps.RemoveUnstampedForJob(jobId, Arg.Any<IReadOnlyCollection<JobStepId>>()).Returns(Task.FromResult<Catch>(new InvalidOperationException()));
@@ -222,7 +221,7 @@ public class when_automatically_clearing_a_completed_job : Specification
         }
         else if (unstamped)
         {
-            _ = steps.Received(1).RemoveUnstampedForJob(jobId, Arg.Is<IReadOnlyCollection<JobStepId>>(ids => ids.Single() == legacy.Id.JobStepId));
+            _ = steps.Received(1).RemoveUnstampedForJob(jobId, Arg.Is<IReadOnlyCollection<JobStepId>>(ids => ids.Single() == legacy));
         }
         _ = steps.Received(1).RemoveAllForJob(jobId, executionId);
         (await builtIn.Jobs.GetJob(jobId)).AsT1.ShouldEqual(JobStorageError.NotFound);

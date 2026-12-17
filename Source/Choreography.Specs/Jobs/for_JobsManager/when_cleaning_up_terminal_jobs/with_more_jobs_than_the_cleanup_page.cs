@@ -1,9 +1,7 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
-using System.Collections.Immutable;
 using Cratis.Choreography.Storage.Jobs;
-
 using Catch = Cratis.Monads.Catch;
 
 namespace Cratis.Choreography.Jobs.for_JobsManager.when_cleaning_up_terminal_jobs;
@@ -37,8 +35,7 @@ public class with_more_jobs_than_the_cleanup_page : given.the_manager
         AddStoredJob(_removingJob, JobStatus.Removing, DateTimeOffset.UtcNow.AddHours(-4));
         AddStoredJob(_recentTerminalJob, JobStatus.Failed, DateTimeOffset.UtcNow.AddMinutes(-30));
 
-        _jobStepStorage.GetForJob(_oldestTerminalJob).Returns(Task.FromResult(Catch.Success<IImmutableList<JobStepState>>(
-            [new() { Id = new(_oldestTerminalJob, _legacyStep) }])));
+        _jobStepStorage.GetUnstampedStepIds(_oldestTerminalJob).Returns(Task.FromResult(Catch.Success<IReadOnlyCollection<JobStepId>>([_legacyStep])));
         _jobStorage.RemoveTerminal(Arg.Any<JobId>(), Arg.Any<Guid?>(), Arg.Any<DateTimeOffset?>()).Returns(call =>
         {
             _storedJobs.RemoveAll(job => job.Id == call.Arg<JobId>());
@@ -62,7 +59,7 @@ public class with_more_jobs_than_the_cleanup_page : given.the_manager
     [Fact]
     void should_only_remove_unstamped_steps_captured_before_the_terminal_row_delete() => Received.InOrder(() =>
     {
-        _ = _jobStepStorage.GetForJob(_oldestTerminalJob);
+        _ = _jobStepStorage.GetUnstampedStepIds(_oldestTerminalJob);
         _ = _jobStorage.RemoveTerminal(_oldestTerminalJob, (Guid)_oldestTerminalJob, Arg.Any<DateTimeOffset?>());
         _ = _jobStepStorage.RemoveUnstampedForJob(_oldestTerminalJob, Arg.Is<IReadOnlyCollection<JobStepId>>(ids => ids.SequenceEqual(new[] { _legacyStep })));
     });
