@@ -24,8 +24,8 @@ internal sealed class ExistingDatabaseSpelling(TimeProvider timeProvider)
 {
     static readonly TimeSpan _missingRecheckInterval = TimeSpan.FromSeconds(10);
 
-    readonly ConcurrentDictionary<string, string> _found = new(StringComparer.OrdinalIgnoreCase);
-    readonly ConcurrentDictionary<string, DateTimeOffset> _missing = new(StringComparer.OrdinalIgnoreCase);
+    readonly ConcurrentDictionary<string, string> _found = new(DatabaseNameComparer.Instance);
+    readonly ConcurrentDictionary<string, DateTimeOffset> _missing = new(DatabaseNameComparer.Instance);
 
     readonly SemaphoreSlim _listingGate = new(1, 1);
     long _requestStamp;

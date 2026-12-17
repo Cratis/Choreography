@@ -29,9 +29,7 @@ public class MongoDBJobsStorage(
     ICustomSerializers customSerializers,
     IOptions<MongoDBJobsStorageOptions> options) : IJobsStorage
 {
-    readonly ConcurrentDictionary<string, JobsStorage> _storageByPair = new(StringComparer.Ordinal);
-    readonly ConcurrentDictionary<string, Lazy<OpenedDatabase>> _storageByDatabase = new(StringComparer.OrdinalIgnoreCase);
-    readonly ExistingDatabaseSpelling _spelling = new(TimeProvider.System);
+    Caches _caches = new();
     readonly ILoggerFactory _loggerFactory = NullLoggerFactory.Instance;
     readonly ILogger<MongoDBJobsStorage> _logger = NullLogger<MongoDBJobsStorage>.Instance;
 
@@ -58,37 +56,36 @@ public class MongoDBJobsStorage(
     /// <inheritdoc/>
     public JobsStorage GetFor(string scope, string @namespace)
     {
-        var key = KeyHelper.Combine(scope, @namespace);
-        if (_storageByPair.TryGetValue(key, out var storage))
+        // One snapshot per call: a concurrent Reset swaps all caches at once and never mixes old and new state.
+        var caches = Volatile.Read(ref _caches);
+        var key = (scope, @namespace);
+        if (caches.StorageByPair.TryGetValue(key, out var storage))
         {
             return storage;
         }
 
         var databaseName = options.Value.DatabaseNameResolver?.Invoke(scope, @namespace)
             ?? DatabaseNames.ForJobs(scope, @namespace);
-        var spelling = _spelling.For(client, databaseName);
-        var cached = _storageByDatabase.GetOrAdd(spelling, static (name, owner) => new Lazy<OpenedDatabase>(() => owner.OpenDatabase(name)), this);
-        var opened = GetOpenedDatabase(spelling, cached);
+        var spelling = caches.Spelling.For(client, databaseName);
+        var cached = caches.StorageByDatabase.GetOrAdd(spelling, static (name, owner) => new Lazy<OpenedDatabase>(() => owner.OpenDatabase(name)), this);
+        var opened = GetOpenedDatabase(caches, spelling, cached);
 
-        if (_storageByPair.TryAdd(key, opened.Storage) && !string.Equals(databaseName, opened.Name, StringComparison.Ordinal))
+        if (caches.StorageByPair.TryAdd(key, opened.Storage) && !string.Equals(databaseName, opened.Name, StringComparison.Ordinal))
         {
             _logger.SharesDatabaseByCase(scope, @namespace, opened.Name, databaseName);
         }
 
-        return _storageByPair.GetValueOrDefault(key, opened.Storage);
+        return caches.StorageByPair.GetValueOrDefault(key, opened.Storage);
     }
 
     /// <inheritdoc/>
     /// <remarks>
-    /// Here the collections are recreated implicitly, so this only drops the cached handles.
+    /// Here the collections are recreated implicitly, so this only drops the cached handles and the known database
+    /// spellings. A database dropped and created again in another casing is then found under its new spelling.
     /// </remarks>
-    public void Reset()
-    {
-        _storageByPair.Clear();
-        _storageByDatabase.Clear();
-    }
+    public void Reset() => Volatile.Write(ref _caches, new Caches());
 
-    OpenedDatabase GetOpenedDatabase(string spelling, Lazy<OpenedDatabase> cached)
+    static OpenedDatabase GetOpenedDatabase(Caches caches, string spelling, Lazy<OpenedDatabase> cached)
     {
         try
         {
@@ -97,7 +94,7 @@ public class MongoDBJobsStorage(
         catch
         {
             // A failed open must not permanently prevent later callers from trying again.
-            _storageByDatabase.TryRemove(KeyValuePair.Create(spelling, cached));
+            caches.StorageByDatabase.TryRemove(KeyValuePair.Create(spelling, cached));
             throw;
         }
     }
@@ -128,4 +125,14 @@ public class MongoDBJobsStorage(
     }
 
     sealed record OpenedDatabase(string Name, JobsStorage Storage);
+
+    sealed class Caches
+    {
+        // Keyed by the pair itself: a combined string key lets ("org#west", "acme") and ("org", "west#acme") collide.
+        public ConcurrentDictionary<(string Scope, string Namespace), JobsStorage> StorageByPair { get; } = new();
+
+        public ConcurrentDictionary<string, Lazy<OpenedDatabase>> StorageByDatabase { get; } = new(DatabaseNameComparer.Instance);
+
+        public ExistingDatabaseSpelling Spelling { get; } = new(TimeProvider.System);
+    }
 }
