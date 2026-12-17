@@ -7,7 +7,6 @@ using Cratis.Choreography.Storage.InMemory;
 using Cratis.Choreography.Storage.Jobs;
 using Cratis.Choreography.Workers;
 using Cratis.Monads;
-using Orleans.TestKit;
 
 namespace Cratis.Choreography.Jobs.for_JobStep.when_starting;
 
