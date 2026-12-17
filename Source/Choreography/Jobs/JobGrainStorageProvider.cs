@@ -158,29 +158,29 @@ public partial class JobGrainStorageProvider(IJobsStorage jobsStorage) : IGrainS
         }
     }
 
-    static async Task RemoveUnstamped(ILogger<JobGrainStorageProvider> logger, IJobStepStorage storage, JobId jobId)
-    {
-        try
-        {
-            (await storage.RemoveUnstampedForJob(jobId)).RethrowError();
-        }
-        catch (Exception exception)
-        {
-            // The row is already gone; continue with the rest of the cleanup.
-            FailedRemovingUnstampedSteps(logger, jobId, exception);
-        }
-    }
+    static Task RemoveUnstamped(ILogger<JobGrainStorageProvider> logger, IJobStepStorage storage, JobId jobId) =>
+        RemoveCompletedExecutionSteps(logger, storage, jobId, null);
 
-    static async Task RemoveCompletedExecutionSteps(ILogger<JobGrainStorageProvider> logger, IJobStepStorage storage, JobId jobId, Guid executionId)
+    static async Task RemoveCompletedExecutionSteps(ILogger<JobGrainStorageProvider> logger, IJobStepStorage storage, JobId jobId, Guid? executionId)
     {
         try
         {
-            (await storage.RemoveAllForJob(jobId, executionId)).RethrowError();
+            var removed = executionId is { } stamp
+                ? await storage.RemoveAllForJob(jobId, stamp)
+                : await storage.RemoveUnstampedForJob(jobId);
+            removed.RethrowError();
         }
         catch (Exception exception)
         {
             // The row is already gone; cleanup failure cannot turn it back into an uncleared job.
-            FailedRemovingCompletedExecutionSteps(logger, jobId, exception);
+            if (executionId is null)
+            {
+                FailedRemovingUnstampedSteps(logger, jobId, exception);
+            }
+            else
+            {
+                FailedRemovingCompletedExecutionSteps(logger, jobId, exception);
+            }
         }
     }
 
