@@ -52,8 +52,20 @@ The provider opens the spelling that already exists and logs this warning:
 > Jobs for scope '{Scope}' and namespace '{Namespace}' use database '{Database}': MongoDB database names ignore case, so '{RequestedDatabase}' is the same database
 
 With the default naming rule, a job reached in either casing runs once, with its jobs manager and job key in the spelling
-the existing database uses. If the namespaces belong to distinct tenants, make `DatabaseNameResolver` return names that
-MongoDB treats as distinct.
+the existing database uses. The first spelling is kept from the call that creates the database.
+
+When the host registers [`ITenancy`](../tenancy.md), the provider also checks whether the two spellings are one tenant.
+It records which namespaces use each jobs database in its `namespaces` collection.
+
+- The same tenant in another casing shares the database, as above.
+- A different tenant that would share a database is refused with `NamespaceCollisionRefused`, which names both namespaces.
+- A database created before these records existed that already holds jobs is still served, so no job is stranded. Each
+  other namespace that reaches it is logged at Error level, once per process:
+
+  > Database '{Database}' already holds jobs of namespace '{Namespace}' in scope '{Scope}' and namespace '{OtherNamespace}' in scope '{OtherScope}'. It is still served so no job is stranded. Set MongoDBJobsStorageOptions.DatabaseNameResolver to return distinct database names for them.
+
+Without `ITenancy`, spellings that differ only by case count as one namespace, and only the warning is logged.
+To keep distinct tenants apart, make `DatabaseNameResolver` return names that MongoDB treats as distinct.
 
 ## Options for jobs storage
 

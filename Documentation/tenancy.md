@@ -24,6 +24,11 @@ re-establish it around every grain call that can name one.
 Choreography treats scope and namespace as opaque. Chronicle uses the event store name as the scope and the tenant's namespace
 as the namespace; another host might use the tenant as the scope. Only you know the mapping, which is why `TenantFor` is yours.
 
+If one tenant can reach Choreography in more than one casing, for example an event store's `Hive-Consulting` and a
+tenant ID `hive-consulting`, return the same tenant for every casing. MongoDB jobs storage uses `TenantFor` to tell one
+tenant in two casings, which share a jobs database, from two tenants. It refuses to let two different tenants share one
+database (see [MongoDB storage](storage/mongodb.md)).
+
 ```csharp
 using Cratis.Choreography.Tenancy;
 
