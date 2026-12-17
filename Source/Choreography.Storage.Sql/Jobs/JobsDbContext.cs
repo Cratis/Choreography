@@ -26,6 +26,9 @@ public class JobsDbContext(DbContextOptions options) : DbContext(options)
     /// </summary>
     public DbSet<JobStepEvidence> JobStepEvidence { get; set; }
 
+    /// <summary>
+    /// Gets or sets the <see cref="DbSet{TEntity}"/> for step dispatch records.
+    /// </summary>
     internal DbSet<JobStepDispatch> JobStepDispatch { get; set; }
 
     /// <inheritdoc/>
