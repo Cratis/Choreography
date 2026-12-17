@@ -66,12 +66,19 @@ public class when_automatically_clearing_a_completed_job : Specification
         (await jobs.StepEvidence.Count(jobId, earlierExecution)).AsT0.ShouldEqual<JobStepEvidenceCount>([new(JobStepStage.First, 1, 1)]);
     }
 
-    [Theory]
-    [InlineData(true, true)]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    [InlineData(false, false)]
-    public async Task should_keep_the_row_plan_steps_and_evidence_when_the_conditional_delete_does_not_remove_it(bool supports_stamped_removal, bool has_execution_stamp)
+    [Fact]
+    public Task should_keep_the_row_plan_steps_and_evidence_when_the_stamped_delete_misses_a_stamped_execution() => KeepTheRowPlanStepsAndEvidence(true, true);
+
+    [Fact]
+    public Task should_keep_the_row_plan_steps_and_evidence_when_the_stamped_delete_misses_an_unstamped_execution() => KeepTheRowPlanStepsAndEvidence(true, false);
+
+    [Fact]
+    public Task should_keep_the_row_plan_steps_and_evidence_when_stamped_removal_is_unsupported_for_a_stamped_execution() => KeepTheRowPlanStepsAndEvidence(false, true);
+
+    [Fact]
+    public Task should_keep_the_row_plan_steps_and_evidence_when_stamped_removal_is_unsupported_for_an_unstamped_execution() => KeepTheRowPlanStepsAndEvidence(false, false);
+
+    static async Task KeepTheRowPlanStepsAndEvidence(bool supports_stamped_removal, bool has_execution_stamp)
     {
         var key = new JobKey("scope", "namespace");
         var jobId = JobId.New();
