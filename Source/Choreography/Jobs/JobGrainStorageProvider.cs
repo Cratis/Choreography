@@ -191,7 +191,7 @@ public partial class JobGrainStorageProvider(IJobsStorage jobsStorage) : IGrainS
 
         try
         {
-            (await storage.RemoveUnstampedForJob(jobId, stepIds)).RethrowError();
+            (await UnstampedStepRemoval.Remove(logger, storage, jobId, stepIds)).RethrowError();
         }
         catch (Exception exception)
         {
