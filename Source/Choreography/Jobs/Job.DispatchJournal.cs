@@ -92,6 +92,22 @@ public abstract partial class Job<TRequest, TJobState>
             : Result.Success<JobError>();
     }
 
+    async Task RestoreJournaledRetryTracking(Dictionary<JobStepId, IJobStep> tracked)
+    {
+        if (!State.AppliedStepDispatches.Any(_ => _.RetryAt is not null))
+        {
+            return;
+        }
+        var retrySteps = await GetIdAndGrainReferenceJobSteps(JobStepStatus.CompletedWithFailure, JobStepStatus.Failed);
+        foreach (var decision in State.AppliedStepDispatches.Where(_ => _.RetryAt is not null))
+        {
+            if (retrySteps.TryGetValue(decision.StepId, out var step))
+            {
+                tracked.TryAdd(decision.StepId, step);
+            }
+        }
+    }
+
     async Task ReconcileDispatchJournal()
     {
         if (Storage.StepDispatch is not { } store || State.ExecutionId is not { } execution)

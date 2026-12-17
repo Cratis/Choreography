@@ -144,6 +144,10 @@ public abstract partial class Job<TRequest, TJobState> : Grain<TJobState>, IJob<
         if (JobIsPrepared())
         {
             _jobStepGrains = await GetIdAndGrainReferenceForNonCompletedJobSteps();
+            if (DispatchIsJournaled)
+            {
+                await RestoreJournaledRetryTracking(_jobStepGrains);
+            }
             await CountStepsFromStorageAfterActivation();
         }
 

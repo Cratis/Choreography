@@ -49,7 +49,7 @@ public abstract partial class Job<TRequest, TJobState>
             var journal = await GetRetryableDispatches();
             var getFailed = journal is null
                 ? await Storage.JobSteps.GetForJob(JobId, JobStepStatus.CompletedWithFailure)
-                : await Storage.JobSteps.GetForJob(JobId, JobStepStatus.CompletedWithFailure, JobStepStatus.Failed, JobStepStatus.Scheduled);
+                : await Storage.JobSteps.GetForJob(JobId);
             getFailed.RethrowError();
             var failed = journal is null ? getFailed.AsT0 : getFailed.AsT0.RemoveAll(step => !journal.ContainsKey(step.Id.JobStepId));
             if (failed.Count == 0)

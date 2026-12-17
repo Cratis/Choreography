@@ -563,18 +563,18 @@ public abstract partial class JobStep<TRequest, TResult, TState>
 
     async Task DeliverFailure(JobStepRun run, PerformJobStepError error)
     {
-        // A failure is persisted before it is reported, so a job that never hears of it still finds it in storage.
+        var outcome = JobStepResult.Failed(error);
+        // Journal first: a crash after moving to failed would strand an attempt with no journal outcome.
+        if (!await WriteDispatchOutcome(run.DispatchIdentity, JobStepDispatchOutcome.Failed, outcome))
+        {
+            return;
+        }
         var persisted = await WriteStatusChangeUnderGate(run, JobStepStatus.CompletedWithFailure, error.ErrorMessages, error.ExceptionStackTrace);
         if (persisted.TryGetError(out _) && !IsCurrent(run))
         {
             return;
         }
 
-        var outcome = JobStepResult.Failed(error);
-        if (!await WriteDispatchOutcome(run.DispatchIdentity, JobStepDispatchOutcome.Failed, outcome))
-        {
-            return;
-        }
         using var dispatch = run.DispatchIdentity?.Carry();
         // Start supplied the parent before dispatching the work that recorded this failure.
         await DeliverUntilAcknowledged(run, () => _job!.OnStepFailed(JobStepId, outcome));

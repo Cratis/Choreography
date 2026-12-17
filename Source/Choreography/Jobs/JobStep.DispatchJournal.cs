@@ -31,9 +31,10 @@ public abstract partial class JobStep<TRequest, TResult, TState>
         return read.AsT0 is { Outcome: null } record && record.Attempt == identity.Attempt;
     }
 
-    async Task<bool> CanRetryFromFailed(JobStepDispatchIdentity? identity)
+    async Task<bool> CanReopenJournaledAttempt(JobStepDispatchIdentity? identity)
     {
-        if (identity is not { } dispatch || State.ExecutionStamp != dispatch.Execution)
+        if (State.Status is JobStepStatus.CompletedSuccessfully or JobStepStatus.Removing ||
+            identity is not { } dispatch || State.ExecutionStamp != dispatch.Execution)
         {
             return false;
         }

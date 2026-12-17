@@ -290,7 +290,7 @@ public abstract partial class JobStep<TRequest, TResult, TState>(
 
         // An attempt the step is already on - or past - is not run again; asking is the same as starting it.
         if (attempt <= State.Attempt || (State.Status is not JobStepStatus.CompletedWithFailure &&
-            !(State.Status is JobStepStatus.Failed && await CanRetryFromFailed(dispatch))))
+            !await CanReopenJournaledAttempt(dispatch)))
         {
             return await StartRun(jobGrainId, generation, dispatch);
         }
@@ -560,9 +560,7 @@ public abstract partial class JobStep<TRequest, TResult, TState>(
         var previousStatus = State.Status;
         if (!(await WriteStatusChangeUnderGate(null, JobStepStatus.Scheduled)).IsSuccess)
         {
-            return previousStatus is JobStepStatus.Unknown
-                ? await RecordNotLaunched(run.DispatchIdentity, StartJobStepError.Unknown)
-                : StartJobStepError.Unknown;
+            return StartJobStepError.Unknown;
         }
 
         // A stop that began while Scheduled was written owns the outcome; nothing is launched for it to wait on.
@@ -588,7 +586,9 @@ public abstract partial class JobStep<TRequest, TResult, TState>(
         // A retained finished background task can refuse dispatch. Do not claim it is live or leave
         // a Scheduled reservation with no performer. The caller receives a startup failure.
         _ = await WriteStatusChangeUnderGate(null, previousStatus);
-        return await RecordNotLaunched(run.DispatchIdentity, StartJobStepError.Unknown);
+        return previousStatus is JobStepStatus.Unknown
+            ? await RecordNotLaunched(run.DispatchIdentity, StartJobStepError.Unknown)
+            : StartJobStepError.Unknown;
     }
 
     async Task<bool> Dispatch(JobStepRun run)
