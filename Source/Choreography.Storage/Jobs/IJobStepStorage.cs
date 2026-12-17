@@ -36,6 +36,14 @@ public interface IJobStepStorage
     Task<Catch> RemoveUnstampedForJob(JobId jobId) => Task.FromResult(Catch.Success());
 
     /// <summary>
+    /// Removes only the specified steps of a job that are still unstamped at deletion time.
+    /// </summary>
+    /// <param name="jobId">The job the steps belong to.</param>
+    /// <param name="stepIds">The step IDs captured before releasing the job ID.</param>
+    /// <returns>The result of the conditional removal. The default leaves all steps untouched.</returns>
+    Task<Catch> RemoveUnstampedForJob(JobId jobId, IReadOnlyCollection<JobStepId> stepIds) => Task.FromResult(Catch.Success());
+
+    /// <summary>
     /// Finds the owners of stored steps that may need orphan cleanup.
     /// </summary>
     /// <returns>The job IDs with steps, or an empty collection when the provider does not support the sweep.</returns>
@@ -108,6 +116,36 @@ public interface IJobStepStorage
         IReadOnlyDictionary<JobStepStatus, int> counts = steps.AsT0
             .GroupBy(_ => _.Status)
             .ToDictionary(_ => _.Key, _ => _.Count());
+        return Catch<IReadOnlyDictionary<JobStepStatus, int>>.Success(counts);
+    }
+
+    /// <summary>
+    /// Counts this execution's steps by status, including unstamped steps because their owner is unknown.
+    /// </summary>
+    /// <param name="jobId">The job the steps belong to.</param>
+    /// <param name="executionId">The execution stamp to match, or null to count all steps of the job.</param>
+    /// <returns>The number of matching steps per <see cref="JobStepStatus"/>; a status without steps is absent.</returns>
+    /// <remarks>
+    /// The default reads the job's steps when an execution is supplied. Storage providers should override this member
+    /// with a query that does not materialize the steps.
+    /// </remarks>
+    async Task<Catch<IReadOnlyDictionary<JobStepStatus, int>>> CountByStatus(JobId jobId, Guid? executionId)
+    {
+        if (executionId is null)
+        {
+            return await CountByStatus(jobId).ConfigureAwait(false);
+        }
+
+        var steps = await GetForJob(jobId).ConfigureAwait(false);
+        if (steps.TryGetException(out var exception))
+        {
+            return exception;
+        }
+
+        IReadOnlyDictionary<JobStepStatus, int> counts = steps.AsT0
+            .Where(step => step.ExecutionStamp is null || step.ExecutionStamp == executionId)
+            .GroupBy(step => step.Status)
+            .ToDictionary(group => group.Key, group => group.Count());
         return Catch<IReadOnlyDictionary<JobStepStatus, int>>.Success(counts);
     }
 

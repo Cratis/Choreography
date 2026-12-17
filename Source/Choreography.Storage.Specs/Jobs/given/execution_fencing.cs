@@ -188,6 +188,28 @@ public abstract class execution_fencing : Specification
         otherRemaining.Select(step => step.ExecutionStamp).ShouldContainOnly([_oldExecution, null]);
     }
 
+    protected async Task RemoveOnlyCapturedUnstampedSteps(Func<JobStepId, Task>? unsetFailedStepStamp = null)
+    {
+        var jobId = JobId.New();
+        var active = await SaveStep(jobId, null, JobStepStatus.Running);
+        var failed = await SaveStep(jobId, null, JobStepStatus.Failed);
+        var becomingStamped = await SaveStep(jobId, null, JobStepStatus.Running);
+        if (unsetFailedStepStamp is not null)
+        {
+            await unsetFailedStepStamp(failed);
+        }
+
+        var captured = new[] { active, failed, becomingStamped };
+        var uncaptured = await SaveStep(jobId, null, JobStepStatus.Failed);
+        var stamped = new JobStepState { Id = new(jobId, becomingStamped), ExecutionStamp = _replacement, Status = JobStepStatus.Running };
+        (await Storage.JobSteps.Save(jobId, becomingStamped, stamped)).RethrowError();
+
+        (await Storage.JobSteps.RemoveUnstampedForJob(jobId, captured)).RethrowError();
+
+        var remaining = (await Storage.JobSteps.GetForJob(jobId)).AsT0;
+        remaining.Select(step => (step.Id.JobStepId, step.ExecutionStamp)).ShouldContainOnly([(becomingStamped, _replacement), (uncaptured, null)]);
+    }
+
     static JobState Job(JobId id, JobStatus status, Guid? executionId) => new()
     {
         Id = id,
@@ -224,11 +246,12 @@ public abstract class execution_fencing : Specification
     async Task<bool> Reopen(JobId id, Guid? expected) =>
         (await Storage.Jobs.TryReopenFailed(id, expected, Job(id, JobStatus.PreparingJob, _replacement))).AsT0;
 
-    async Task SaveStep(JobId jobId, Guid? stamp, JobStepStatus status)
+    async Task<JobStepId> SaveStep(JobId jobId, Guid? stamp, JobStepStatus status)
     {
         var stepId = JobStepId.New();
         var step = new JobStepState { Id = new(jobId, stepId), ExecutionStamp = stamp, Status = status };
         (await Storage.JobSteps.Save(jobId, stepId, step)).IsSuccess.ShouldBeTrue();
+        return stepId;
     }
 
     sealed record UnknownRequest(string Message) : IJobRequest;

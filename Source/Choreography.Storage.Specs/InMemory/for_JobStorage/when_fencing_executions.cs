@@ -21,6 +21,7 @@ public class when_fencing_executions : execution_fencing
     [Fact] void should_find_step_owners_for_orphan_cleanup() => FindStepOwnersForOrphanCleanup();
     [Fact] Task should_remove_only_the_observed_terminal_checkpoint() => RemoveOnlyTheObservedTerminalCheckpoint();
     [Fact] Task should_remove_only_unstamped_steps_for_the_job() => RemoveOnlyUnstampedStepsForTheJob();
+    [Fact] Task should_remove_only_captured_steps_that_are_still_unstamped() => RemoveOnlyCapturedUnstampedSteps();
 
     void Destroy() => ((JobStorage)Storage.Jobs).Dispose();
 }

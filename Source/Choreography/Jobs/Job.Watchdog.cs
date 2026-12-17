@@ -101,7 +101,7 @@ public abstract partial class Job<TRequest, TJobState>
                 return;
             }
 
-            var counted = await Storage.JobSteps.CountByStatus(JobId);
+            var counted = await Storage.JobSteps.CountByStatus(JobId, State.ExecutionId);
             if (!TryGetCounts(counted, out var counts))
             {
                 _logger.WatchdogCouldNotCountSteps();
@@ -311,7 +311,7 @@ public abstract partial class Job<TRequest, TJobState>
 
         try
         {
-            if (!TryGetCounts(await Storage.JobSteps.CountByStatus(JobId), out var counts))
+            if (!TryGetCounts(await Storage.JobSteps.CountByStatus(JobId, State.ExecutionId), out var counts))
             {
                 return;
             }
@@ -437,7 +437,7 @@ public abstract partial class Job<TRequest, TJobState>
             return;
         }
 
-        var running = await Storage.JobSteps.GetForJob(JobId, JobStepStatus.Scheduled, JobStepStatus.Running);
+        var running = await GetStepsOfThisExecution(JobStepStatus.Scheduled, JobStepStatus.Running);
         if (running.TryGetException(out var exception))
         {
             _logger.WatchdogFailed(exception);
