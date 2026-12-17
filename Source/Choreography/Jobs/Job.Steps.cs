@@ -295,7 +295,11 @@ public abstract partial class Job<TRequest, TJobState>
             details => details.Id,
             details => new JobStepGrainAndRequest(GetJobStepGrain(details), details.Request)).AsReadOnly();
 
-    // A reused job ID can still have rows of an earlier execution whose cleanup failed.
+    /// <summary>
+    /// Checks whether a step row belongs to the current execution. A reused job ID can still have rows of an earlier execution whose cleanup failed.
+    /// </summary>
+    /// <param name="step">The step row to check.</param>
+    /// <returns>True when the row belongs to this execution or carries no stamp.</returns>
     bool BelongsToThisExecution(JobStepState step) =>
         State.ExecutionId is not { } current || step.ExecutionStamp is not { } stamp || stamp == current;
 
@@ -304,7 +308,7 @@ public abstract partial class Job<TRequest, TJobState>
         var steps = await Storage.JobSteps.GetForJob(JobId, statuses);
         return steps.TryGetException(out var exception)
             ? exception
-            : steps.AsT0.RemoveAll(step => !BelongsToThisExecution(step));
+            : Catch<IImmutableList<JobStepState>>.Success(steps.AsT0.RemoveAll(step => !BelongsToThisExecution(step)));
     }
 
     async Task<Dictionary<JobStepId, IJobStep>> GetIdAndGrainReferenceJobSteps(params JobStepStatus[] statuses)
