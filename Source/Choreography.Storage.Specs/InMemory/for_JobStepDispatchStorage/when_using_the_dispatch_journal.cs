@@ -19,5 +19,6 @@ public class when_using_the_dispatch_journal : step_dispatch_contract
     [Fact] void should_checkpoint_an_outcome_once_and_never_checkpoint_an_unsettled_attempt() => CheckpointAnOutcomeOnceAndNeverCheckpointAnUnsettledAttempt();
     [Fact] void should_replace_the_attempt_and_reject_writes_from_a_stale_attempt_or_execution() => ReplaceTheAttemptAndRejectWritesFromAStaleAttemptOrExecution();
     [Fact] void should_not_recreate_a_retired_execution_from_a_late_outcome() => NotRecreateARetiredExecutionFromALateOutcome();
+    [Fact] void should_reject_writes_to_surviving_intents_after_an_execution_is_replaced() => RejectWritesToSurvivingIntentsAfterAnExecutionIsReplaced();
     [Fact] void should_remove_only_the_requested_job() => RemoveOnlyTheRequestedJob();
 }

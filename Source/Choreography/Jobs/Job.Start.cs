@@ -167,6 +167,11 @@ public abstract partial class Job<TRequest, TJobState>
 
     async Task<Result<StartJobError>> ReopenFailed(TRequest request, Guid? expectedExecutionId)
     {
+        if (!await TryCloseDispatchFence())
+        {
+            return StartJobError.Unknown;
+        }
+
         var previous = (State.Status, State.StopFinalized, State.Created, State.ExecutionId, State.Request,
             State.Details, State.Progress, State.StepPlan, State.HasStoredStepPlan,
             State.SuccessEvidenceExecutionId, State.PlannedSteps, State.UsesStepDispatchJournal, State.AppliedStepDispatches);

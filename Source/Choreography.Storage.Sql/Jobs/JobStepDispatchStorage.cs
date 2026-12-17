@@ -15,59 +15,70 @@ namespace Cratis.Choreography.Storage.Sql.Jobs;
 public class JobStepDispatchStorage(Func<JobsDbContext> contextFactory) : IJobStepDispatchStorage
 {
     /// <inheritdoc/>
+    public Task<Catch<bool>> SetActiveExecution(JobId jobId, Guid executionId) => Execute(async context =>
+    {
+        var marker = Markers(context, jobId);
+        if (await Activate(marker, executionId) > 0)
+        {
+            return true;
+        }
+        if (await marker.AnyAsync())
+        {
+            return false;
+        }
+
+        var created = new JobDispatchExecution { JobId = jobId.Value, ExecutionId = executionId, Active = true };
+        context.JobDispatchExecutions.Add(created);
+        try
+        {
+            await context.SaveChangesAsync();
+            return true;
+        }
+        catch (DbUpdateException)
+        {
+            // A racing initializer can insert the marker. Never overwrite another active execution.
+            if (!await marker.AnyAsync())
+            {
+                throw;
+            }
+            return await Activate(marker, executionId) > 0;
+        }
+    });
+
+    /// <inheritdoc/>
+    public async Task<Catch> FenceExecution(JobId jobId, Guid executionId) => AsCommand(await Execute(context => Markers(context, jobId)
+        .Where(_ => _.ExecutionId == executionId && _.Active).ExecuteUpdateAsync(update => update.SetProperty(_ => _.Active, false))));
+
+    /// <inheritdoc/>
     public Task<Catch<bool>> RecordDispatch(JobId jobId, Guid executionId, JobStepId stepId, int attempt, int stage = 0) =>
-        Execute(async context =>
+        ExecuteActive(jobId, executionId, false, async context =>
         {
             var row = Step(context, jobId, executionId, stepId);
-            if (attempt > 1 && await Advance(row, attempt) > 0)
-            {
-                return true;
-            }
-
             var existing = await row.Select(_ => (int?)_.Attempt).SingleOrDefaultAsync();
             if (existing is { } current)
             {
                 return current == attempt || (current < attempt && await Advance(row, attempt) > 0);
             }
 
-            var created = new JobStepDispatch { JobId = jobId.Value, ExecutionId = executionId, StepId = stepId.Value, Attempt = attempt, Stage = stage };
-            context.JobStepDispatch.Add(created);
-            try
-            {
-                await context.SaveChangesAsync();
-                return true;
-            }
-            catch (DbUpdateException)
-            {
-                // A concurrent first dispatch could have inserted the record after our read.
-                context.Entry(created).State = EntityState.Detached;
-                if (await Advance(row, attempt) > 0)
-                {
-                    return true;
-                }
-                existing = await row.Select(_ => (int?)_.Attempt).SingleOrDefaultAsync();
-                if (existing is null)
-                {
-                    throw;
-                }
-                return existing == attempt;
-            }
+            context.JobStepDispatch.Add(new JobStepDispatch { JobId = jobId.Value, ExecutionId = executionId, StepId = stepId.Value, Attempt = attempt, Stage = stage });
+            await context.SaveChangesAsync();
+            return true;
         });
 
     /// <inheritdoc/>
-    public Task<Catch> RecordConfirmed(JobId jobId, Guid executionId, JobStepId stepId, int attempt) =>
-        ExecuteCommand(context => Current(context, jobId, executionId, stepId, attempt)
-            .Where(_ => !_.Confirmed).ExecuteUpdateAsync(update => update.SetProperty(_ => _.Confirmed, true)));
+    public async Task<Catch> RecordConfirmed(JobId jobId, Guid executionId, JobStepId stepId, int attempt) =>
+        AsCommand(await ExecuteActive(jobId, executionId, 0, context => Current(context, jobId, executionId, stepId, attempt)
+            .Where(_ => !_.Confirmed).ExecuteUpdateAsync(update => update.SetProperty(_ => _.Confirmed, true))));
 
     /// <inheritdoc/>
     public Task<Catch<bool>> RecordOutcome(JobId jobId, Guid executionId, JobStepId stepId, int attempt, JobStepDispatchOutcome outcome, string? result) =>
-        Execute(async context => await Current(context, jobId, executionId, stepId, attempt)
+        ExecuteActive(jobId, executionId, false, async context => await Current(context, jobId, executionId, stepId, attempt)
             .Where(_ => _.Outcome == null)
             .ExecuteUpdateAsync(update => update.SetProperty(_ => _.Outcome, (JobStepDispatchOutcome?)outcome).SetProperty(_ => _.Result, result)) > 0);
 
     /// <inheritdoc/>
     public Task<Catch<bool>> RecordCounted(JobId jobId, Guid executionId, JobStepId stepId, int attempt) =>
-        Execute(async context => await Current(context, jobId, executionId, stepId, attempt)
+        ExecuteActive(jobId, executionId, false, async context => await Current(context, jobId, executionId, stepId, attempt)
             .Where(_ => _.Outcome != null && !_.Counted)
             .ExecuteUpdateAsync(update => update.SetProperty(_ => _.Counted, true)) > 0);
 
@@ -83,11 +94,19 @@ public class JobStepDispatchStorage(Func<JobsDbContext> contextFactory) : IJobSt
 
     /// <inheritdoc/>
     public Task<Catch> RemoveForExecution(JobId jobId, Guid executionId) =>
-        ExecuteCommand(context => Execution(context, jobId, executionId).ExecuteDeleteAsync());
+        Remove(jobId, executionId);
 
     /// <inheritdoc/>
     public Task<Catch> RemoveForJob(JobId jobId) =>
-        ExecuteCommand(context => context.JobStepDispatch.Where(_ => _.JobId == jobId.Value).ExecuteDeleteAsync());
+        Remove(jobId, null);
+
+    static Catch AsCommand(Catch<int> result) => result.TryGetException(out var exception) ? exception : Catch.Success();
+
+    static IQueryable<JobDispatchExecution> Markers(JobsDbContext context, JobId jobId) => context.JobDispatchExecutions.Where(_ => _.JobId == jobId.Value);
+
+    static Task<int> Activate(IQueryable<JobDispatchExecution> marker, Guid executionId) => marker
+        .Where(_ => !_.Active || _.ExecutionId == executionId)
+        .ExecuteUpdateAsync(update => update.SetProperty(_ => _.ExecutionId, executionId).SetProperty(_ => _.Active, true));
 
     static IQueryable<JobStepDispatch> Execution(JobsDbContext context, JobId jobId, Guid executionId) =>
         context.JobStepDispatch.Where(_ => _.JobId == jobId.Value && _.ExecutionId == executionId);
@@ -107,6 +126,16 @@ public class JobStepDispatchStorage(Func<JobsDbContext> contextFactory) : IJobSt
             .SetProperty(_ => _.Result, (string?)null)
             .SetProperty(_ => _.Counted, false));
 
+    static Task<T> InTransaction<T>(JobsDbContext context, Func<Task<T>> action) =>
+        context.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
+        {
+            context.ChangeTracker.Clear();
+            await using var transaction = await context.Database.BeginTransactionAsync();
+            var result = await action();
+            await transaction.CommitAsync();
+            return result;
+        });
+
     async Task<Catch<T>> Execute<T>(Func<JobsDbContext, Task<T>> action)
     {
         try
@@ -120,9 +149,25 @@ public class JobStepDispatchStorage(Func<JobsDbContext> contextFactory) : IJobSt
         }
     }
 
-    async Task<Catch> ExecuteCommand(Func<JobsDbContext, Task<int>> action)
+    Task<Catch<T>> ExecuteActive<T>(JobId jobId, Guid executionId, T rejected, Func<JobsDbContext, Task<T>> action) =>
+        Execute(context => InTransaction(context, async () =>
+        {
+            // Take a write lock on the marker until the journal update commits, including on MVCC providers.
+            var locked = await Markers(context, jobId).Where(_ => _.Active && _.ExecutionId == executionId)
+                .ExecuteUpdateAsync(update => update.SetProperty(_ => _.Active, true));
+            return locked == 1 ? await action(context) : rejected;
+        }));
+
+    async Task<Catch> Remove(JobId jobId, Guid? executionId) => AsCommand(await Execute(context => InTransaction(context, async () =>
     {
-        var result = await Execute(action);
-        return result.TryGetException(out var exception) ? exception : Catch.Success();
-    }
+        var markers = Markers(context, jobId);
+        var dispatches = context.JobStepDispatch.Where(_ => _.JobId == jobId.Value);
+        if (executionId is { } execution)
+        {
+            markers = markers.Where(_ => _.ExecutionId == execution);
+            dispatches = dispatches.Where(_ => _.ExecutionId == execution);
+        }
+        await markers.ExecuteDeleteAsync();
+        return await dispatches.ExecuteDeleteAsync();
+    })));
 }

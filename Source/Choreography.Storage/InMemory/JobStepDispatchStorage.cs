@@ -13,13 +13,47 @@ namespace Cratis.Choreography.Storage.InMemory;
 public class JobStepDispatchStorage : IJobStepDispatchStorage
 {
     readonly Lock _gate = new();
+    readonly Dictionary<JobId, Guid> _activeExecutions = [];
     readonly Dictionary<(JobId Job, Guid Execution, JobStepId Step), JobStepDispatchRecord> _records = [];
+
+    /// <inheritdoc/>
+    public Task<Catch<bool>> SetActiveExecution(JobId jobId, Guid executionId)
+    {
+        lock (_gate)
+        {
+            if (HasOtherExecution(jobId, executionId))
+            {
+                return Task.FromResult(Catch<bool>.Success(false));
+            }
+
+            _activeExecutions[jobId] = executionId;
+            return Task.FromResult(Catch<bool>.Success(true));
+        }
+    }
+
+    /// <inheritdoc/>
+    public Task<Catch> FenceExecution(JobId jobId, Guid executionId)
+    {
+        lock (_gate)
+        {
+            if (IsActive(jobId, executionId))
+            {
+                _activeExecutions.Remove(jobId);
+            }
+            return Task.FromResult(Catch.Success());
+        }
+    }
 
     /// <inheritdoc/>
     public Task<Catch<bool>> RecordDispatch(JobId jobId, Guid executionId, JobStepId stepId, int attempt, int stage = 0)
     {
         lock (_gate)
         {
+            if (!IsActive(jobId, executionId))
+            {
+                return Task.FromResult(Catch<bool>.Success(false));
+            }
+
             var key = (jobId, executionId, stepId);
             if (!_records.TryGetValue(key, out var record) || record.Attempt < attempt)
             {
@@ -73,10 +107,19 @@ public class JobStepDispatchStorage : IJobStepDispatchStorage
     /// <inheritdoc/>
     public Task<Catch> RemoveForJob(JobId jobId) => Remove(jobId, null);
 
+    bool IsActive(JobId jobId, Guid executionId) => _activeExecutions.TryGetValue(jobId, out var active) && active == executionId;
+
+    bool HasOtherExecution(JobId jobId, Guid executionId) => _activeExecutions.TryGetValue(jobId, out var active) && active != executionId;
+
     bool Update(JobId jobId, Guid executionId, JobStepId stepId, int attempt, Func<JobStepDispatchRecord, JobStepDispatchRecord?> update)
     {
         lock (_gate)
         {
+            if (!IsActive(jobId, executionId))
+            {
+                return false;
+            }
+
             var key = (jobId, executionId, stepId);
             if (!_records.TryGetValue(key, out var record) || record.Attempt != attempt || update(record) is not { } updated)
             {
@@ -92,6 +135,11 @@ public class JobStepDispatchStorage : IJobStepDispatchStorage
     {
         lock (_gate)
         {
+            if (executionId is null || IsActive(jobId, executionId.Value))
+            {
+                _activeExecutions.Remove(jobId);
+            }
+
             foreach (var key in _records.Keys.Where(_ => _.Job == jobId && (executionId is null || _.Execution == executionId)).ToArray())
             {
                 _records.Remove(key);

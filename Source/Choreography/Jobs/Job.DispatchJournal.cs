@@ -10,6 +10,9 @@ namespace Cratis.Choreography.Jobs;
 
 public abstract partial class Job<TRequest, TJobState>
 {
+    Guid? _dispatchFenceExecution;
+    Task? _dispatchFence;
+
     bool DispatchIsJournaled => State.UsesStepDispatchJournal && State.ExecutionId is not null;
 
     void EnrollInDispatchJournal(IReadOnlyCollection<Type> stepTypes)
@@ -22,6 +25,60 @@ public abstract partial class Job<TRequest, TJobState>
         State.AppliedStepDispatches = [];
     }
 
+    async Task<bool> TryCloseDispatchFence()
+    {
+        if (!DispatchIsJournaled || Storage.StepDispatch is not { } journal)
+        {
+            return true;
+        }
+
+        // Close the old journal before publishing the replacement. Cleanup may be delayed or fail.
+        _dispatchFence = null;
+        try
+        {
+            (await journal.FenceExecution(JobId, State.ExecutionId!.Value)).RethrowError();
+            return true;
+        }
+        catch (Exception exception)
+        {
+            _logger.FailedWritingState(exception);
+            return false;
+        }
+    }
+
+    async Task OpenDispatchFence(IJobStepDispatchStorage store, Guid execution)
+    {
+        if (_dispatchFenceExecution != execution)
+        {
+            _dispatchFenceExecution = execution;
+            _dispatchFence = null;
+        }
+
+        var opening = _dispatchFence ??= ActivateDispatchExecution(store, execution);
+        try
+        {
+            await opening;
+        }
+        catch
+        {
+            if (_dispatchFence == opening)
+            {
+                _dispatchFence = null;
+            }
+            throw;
+        }
+    }
+
+    async Task ActivateDispatchExecution(IJobStepDispatchStorage store, Guid execution)
+    {
+        var active = await store.SetActiveExecution(JobId, execution);
+        active.RethrowError();
+        if (!active.AsT0)
+        {
+            throw new InvalidOperationException("Another execution owns the dispatch journal.");
+        }
+    }
+
     async Task<Result<StartJobStepError>> SendDispatch(JobStepId stepId, IJobStep step, GrainId grainId, int? retry)
     {
         if (!DispatchIsJournaled)
@@ -31,6 +88,7 @@ public abstract partial class Job<TRequest, TJobState>
 
         var store = Storage.StepDispatch ?? throw new InvalidOperationException("The step dispatch journal is unavailable.");
         var identity = new JobStepDispatchIdentity(State.ExecutionId!.Value, retry ?? 1);
+        await OpenDispatchFence(store, identity.Execution);
         if (await HasSettledJournaledDispatch(store, stepId, identity))
         {
             return StartJobStepError.Completed;
@@ -124,6 +182,11 @@ public abstract partial class Job<TRequest, TJobState>
         {
             return;
         }
+        if (State.Status is JobStatus.StartingSteps or JobStatus.Running)
+        {
+            await OpenDispatchFence(store, execution);
+        }
+
         var read = await store.Read(JobId, execution);
         read.RethrowError();
         await RecoverTrackingForFailedAttempts(read.AsT0);

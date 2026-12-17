@@ -27,8 +27,10 @@ public class and_counted_was_not_written_before_deactivation : given.the_job
         _job.CurrentState.Status = JobStatus.Running;
         _job.CurrentState.StatusChanges.Add(new() { Status = JobStatus.StartingSteps });
         _job.CurrentState.Progress.TotalSteps = 2;
+        (await _store.SetActiveExecution(_jobId, _execution)).AsT0.ShouldBeTrue();
         (await _store.RecordDispatch(_jobId, _execution, _stepId, 1)).AsT0.ShouldBeTrue();
         (await _store.RecordOutcome(_jobId, _execution, _stepId, 1, JobStepDispatchOutcome.Succeeded, null)).AsT0.ShouldBeTrue();
+        _faulting.SetActiveExecution(_jobId, _execution).Returns(_ => _store.SetActiveExecution(_jobId, _execution));
         _faulting.Read(_jobId, _execution).Returns(_ => _store.Read(_jobId, _execution));
         _faulting.RecordCounted(_jobId, _execution, _stepId, 1).Returns(_ =>
         {

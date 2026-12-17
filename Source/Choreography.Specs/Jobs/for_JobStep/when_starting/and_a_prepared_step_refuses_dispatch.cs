@@ -32,6 +32,7 @@ public class and_a_prepared_step_refuses_dispatch : given.a_job_step_left_schedu
         {
             (await _jobStep.Prepare(new given.SomeRequest(), JobStepStage.First)).IsSuccess.ShouldBeTrue();
         }
+        (await _journal.SetActiveExecution(_jobId, _execution)).AsT0.ShouldBeTrue();
         (await _journal.RecordDispatch(_jobId, _execution, _jobStepId, 1)).AsT0.ShouldBeTrue();
 
         // The worker positively refuses to enqueue a second task; this is not a timed-out dispatch.

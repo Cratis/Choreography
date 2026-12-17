@@ -25,6 +25,7 @@ public class a_job_with_a_journaled_dispatch : a_job_that_completed_with_failure
         _job.CurrentState.UsesStepDispatchJournal = true;
         StoredJobStep(_failedId).Status = JobStepStatus.Failed;
         StoredJobStep(_failedId).ExecutionStamp = _execution;
+        (await _journal.SetActiveExecution(_jobId, _execution)).AsT0.ShouldBeTrue();
         (await _journal.RecordDispatch(_jobId, _execution, _failedId, 1)).AsT0.ShouldBeTrue();
     }
 }

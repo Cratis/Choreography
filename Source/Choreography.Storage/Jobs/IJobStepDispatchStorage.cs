@@ -12,6 +12,23 @@ namespace Cratis.Choreography.Storage.Jobs;
 public interface IJobStepDispatchStorage
 {
     /// <summary>
+    /// Sets the execution allowed to write this job's dispatch journal without deleting earlier records.
+    /// Only the job owner may advance this fence, before it replaces an execution or dispatches its first step.
+    /// </summary>
+    /// <param name="jobId">The job that owns the journal.</param>
+    /// <param name="executionId">The execution allowed to write.</param>
+    /// <returns>True if the execution is active; false if a different execution is still active.</returns>
+    Task<Catch<bool>> SetActiveExecution(JobId jobId, Guid executionId);
+
+    /// <summary>
+    /// Closes this execution to writes without removing its records or affecting another active execution.
+    /// </summary>
+    /// <param name="jobId">The job that owns the journal.</param>
+    /// <param name="executionId">The execution being fenced.</param>
+    /// <returns>Awaitable task.</returns>
+    Task<Catch> FenceExecution(JobId jobId, Guid executionId);
+
+    /// <summary>
     /// Records a dispatch before it is sent. A newer attempt replaces the prior record atomically; a resend preserves the record unchanged.
     /// </summary>
     /// <param name="jobId">The job dispatching the step.</param>
@@ -19,7 +36,7 @@ public interface IJobStepDispatchStorage
     /// <param name="stepId">The step being dispatched.</param>
     /// <param name="attempt">The attempt being dispatched.</param>
     /// <param name="stage">The stage the step belongs to.</param>
-    /// <returns>True if the requested attempt is current; false for an obsolete attempt.</returns>
+    /// <returns>True if the requested execution and attempt are current; false if either is obsolete.</returns>
     Task<Catch<bool>> RecordDispatch(JobId jobId, Guid executionId, JobStepId stepId, int attempt, int stage = 0);
 
     /// <summary>

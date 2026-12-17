@@ -30,6 +30,7 @@ public class and_measuring_dispatch_journal_writes : given.the_job
             _job.CurrentState.UsesStepDispatchJournal = true;
             return Task.CompletedTask;
         };
+        _store.SetActiveExecution(_jobId, Arg.Any<Guid>()).Returns(call => _journal.SetActiveExecution(_jobId, call.Arg<Guid>()));
         _store.RecordDispatch(_jobId, Arg.Any<Guid>(), Arg.Any<JobStepId>(), 1, 0).Returns(call =>
             _journal.RecordDispatch(_jobId, call.Arg<Guid>(), call.Arg<JobStepId>(), 1));
         _store.RecordConfirmed(_jobId, Arg.Any<Guid>(), Arg.Any<JobStepId>(), 1).Returns(call =>
@@ -44,7 +45,9 @@ public class and_measuring_dispatch_journal_writes : given.the_job
         _started.ShouldEqual(Result<StartJobError>.Success());
         var intents = _store.ReceivedCalls().Count(call => call.GetMethodInfo().Name == nameof(IJobStepDispatchStorage.RecordDispatch));
         var confirmations = _store.ReceivedCalls().Count(call => call.GetMethodInfo().Name == nameof(IJobStepDispatchStorage.RecordConfirmed));
-        TestContext.Current.TestOutputHelper?.WriteLine($"{StepCount} steps: {intents} dispatch intents, {confirmations} confirmations, {Writes} full job writes.");
+        var activations = _store.ReceivedCalls().Count(call => call.GetMethodInfo().Name == nameof(IJobStepDispatchStorage.SetActiveExecution));
+        TestContext.Current.TestOutputHelper?.WriteLine($"{StepCount} steps: {activations} active execution markers, {intents} dispatch intents, {confirmations} confirmations, {Writes} full job writes.");
+        activations.ShouldEqual(1);
         intents.ShouldEqual(StepCount);
         confirmations.ShouldEqual(StepCount);
     }
