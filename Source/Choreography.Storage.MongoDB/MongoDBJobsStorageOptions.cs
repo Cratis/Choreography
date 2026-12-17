@@ -14,7 +14,8 @@ public class MongoDBJobsStorageOptions
     /// <remarks>
     /// When not set, <see cref="DatabaseNames.ForJobs"/> decides. Provide a resolver to match an existing
     /// naming scheme — Chronicle, for instance, maps its event store and namespace onto the same names its own
-    /// storage has always used, so existing job data stays where it is.
+    /// storage has always used, so existing job data stays where it is. Names that differ only by case
+    /// are the same MongoDB database.
     /// </remarks>
     public Func<string, string, string>? DatabaseNameResolver { get; set; }
 

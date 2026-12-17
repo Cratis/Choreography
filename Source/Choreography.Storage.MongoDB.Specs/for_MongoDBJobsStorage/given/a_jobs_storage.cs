@@ -11,9 +11,12 @@ namespace Cratis.Choreography.Storage.MongoDB.for_MongoDBJobsStorage.given;
 public class a_jobs_storage : Specification
 {
     protected IMongoClient _client;
+    protected RecordingLogger _logger;
     protected MongoDBJobsStorage _storage;
 
     protected virtual IReadOnlyList<string> ExistingDatabases => ["admin"];
+
+    protected virtual Func<string, string, string>? Resolver => null;
 
     void Establish()
     {
@@ -25,6 +28,12 @@ public class a_jobs_storage : Specification
             cursor.Current.Returns(ExistingDatabases);
             return cursor;
         });
-        _storage = new(_client, Substitute.For<IJobTypes>(), Substitute.For<ICustomSerializers>(), Options.Create(new MongoDBJobsStorageOptions()));
+        _logger = new RecordingLogger();
+        _storage = new(
+            _client,
+            Substitute.For<IJobTypes>(),
+            Substitute.For<ICustomSerializers>(),
+            Options.Create(new MongoDBJobsStorageOptions { DatabaseNameResolver = Resolver }),
+            _logger);
     }
 }
