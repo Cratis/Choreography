@@ -35,7 +35,7 @@ public class when_a_namespace_is_reached_in_two_casings : Specification
     async Task Because()
     {
         var jobs = _fixture.Services.GetRequiredService<IJobs>();
-        var started = await jobs.Start<IIntegrationJob, IntegrationJobRequest>(_key, _id, new(["held"]));
+        var started = await jobs.Start<IIntegrationJob, IntegrationJobRequest>(_key, _id, new(["held"]) { UseScopedStepKeys = true });
         var storage = _fixture.Services.GetRequiredService<IJobsStorage>().GetFor(_key.Scope, _key.Namespace);
         if (started.TryGetError(out var error))
         {
@@ -52,23 +52,21 @@ public class when_a_namespace_is_reached_in_two_casings : Specification
         var other = _key with { Namespace = _key.Namespace.ToLowerInvariant() };
         var manager = _fixture.GrainFactory.GetJobsManager(other.Scope, other.Namespace);
         _listed = await manager.GetJobs(new JobQuery { Take = 10 });
-        await manager.Rehydrate();
         _stopResult = await jobs.Stop(other, _id);
 
         var management = _fixture.GrainFactory.GetGrain<IManagementGrain>(0);
         _activations = (await management.GetDetailedGrainStatistics())
             .Count(statistic => statistic.GrainId.TryGetGuidKey(out var id, out _) && id == _id.Value);
-        _storedState = (await storage.Jobs.GetJob(_id)).AsT0;
         if (_stopResult is StopJobResult.Stopped)
         {
             _signals.ContinueWork.TrySetResult();
-            using var deadline = new CancellationTokenSource(_deadline);
-            while (!_storedState.StopFinalized)
-            {
-                await Task.Delay(TimeSpan.FromMilliseconds(25), deadline.Token);
-                _storedState = (await storage.Jobs.GetJob(_id).WaitAsync(deadline.Token)).AsT0;
-            }
+            await _signals.WorkCompleted.Task.WaitAsync(_deadline, TimeProvider.System);
+            await _signals.StepDeactivating.Task.WaitAsync(_deadline, TimeProvider.System);
         }
+
+        // Rehydration drains in the background. Finish the stop before asking for another pass.
+        await manager.Rehydrate();
+        _storedState = (await storage.Jobs.GetJob(_id)).AsT0;
     }
 
     [Fact] void should_list_the_job_under_the_other_spelling() => _listed.Select(job => job.Id).ShouldEqual([_id]);
@@ -77,7 +75,8 @@ public class when_a_namespace_is_reached_in_two_casings : Specification
     [Fact] void should_persist_the_stop()
     {
         _storedState.Status.ShouldEqual(JobStatus.Stopped);
-        _storedState.StopFinalized.ShouldBeTrue();
+        _storedState.Progress.IsStopped.ShouldBeTrue();
+        _signals.Stopped.Task.IsCompletedSuccessfully.ShouldBeTrue();
     }
 
     async Task Destroy()

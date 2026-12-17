@@ -71,8 +71,8 @@ public class JobsClusterFixture : IDisposable
         builder.Services.AddSingleton<for_JobsManager.given.JobTurnHold>();
         builder.Services.AddCratisChoreographyMongoDBJobsStorage(
             new MongoClient(ConnectionString),
-            options => options.DatabaseNameResolver = (_, @namespace) =>
-                @namespace.StartsWith(CasingNamespacePrefix, StringComparison.OrdinalIgnoreCase)
+            options => options.DatabaseNameResolver = (scope, @namespace) =>
+                !string.IsNullOrEmpty(scope) && @namespace?.StartsWith(CasingNamespacePrefix, StringComparison.OrdinalIgnoreCase) == true
                     ? $"{DatabaseName}-{@namespace}"
                     : DatabaseName);
 

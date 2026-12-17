@@ -28,12 +28,17 @@ public class IntegrationJob : Job<IntegrationJobRequest, JobState>, IIntegration
     }
 
     /// <inheritdoc/>
-    protected override Task<IImmutableList<JobStepDetails>> PrepareSteps(IntegrationJobRequest request) =>
-        Task.FromResult<IImmutableList<JobStepDetails>>(
+    protected override Task<IImmutableList<JobStepDetails>> PrepareSteps(IntegrationJobRequest request)
+    {
+        var stepKey = request.UseScopedStepKeys
+            ? new JobStepKey(JobId, JobKey.Scope, JobKey.Namespace)
+            : new JobStepKey(JobId, Scope: string.Empty, Namespace: string.Empty);
+        return Task.FromResult<IImmutableList<JobStepDetails>>(
             request.Items.Select(item => new JobStepDetails(
                 Type: typeof(IIntegrationJobStep),
                 Id: JobStepId.New(),
-                Key: new JobStepKey(JobId, Scope: string.Empty, Namespace: string.Empty),
+                Key: stepKey,
                 Request: item,
                 ResultType: typeof(string))).ToImmutableList());
+    }
 }

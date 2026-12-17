@@ -8,4 +8,11 @@ namespace Cratis.Choreography.Jobs.Integration;
 /// </summary>
 /// <param name="Items">One step runs per item.</param>
 [GenerateSerializer]
-public record IntegrationJobRequest([Id(0)] IReadOnlyList<string> Items) : IJobRequest;
+public record IntegrationJobRequest([Id(0)] IReadOnlyList<string> Items) : IJobRequest
+{
+    /// <summary>
+    /// Gets whether steps use the job's scope and namespace instead of shared storage.
+    /// </summary>
+    [Id(1)]
+    public bool UseScopedStepKeys { get; init; }
+}
