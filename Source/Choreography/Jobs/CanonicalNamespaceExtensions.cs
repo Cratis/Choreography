@@ -22,7 +22,7 @@ internal static class CanonicalNamespaceExtensions
     /// <returns>The stored spelling if it names the same tenant, or the requested namespace.</returns>
     internal static string CanonicalNamespaceFor(this IJobsStorage storage, IServiceProvider services, string scope, string @namespace)
     {
-        if (storage is not ICanonicalNamespaces namespaces)
+        if (string.IsNullOrEmpty(scope) || string.IsNullOrEmpty(@namespace) || storage is not ICanonicalNamespaces namespaces)
         {
             return @namespace;
         }

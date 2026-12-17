@@ -81,15 +81,16 @@ public class MongoDBJobsStorage(
     /// <inheritdoc/>
     public string GetCanonicalNamespace(string scope, string @namespace)
     {
+        if (string.IsNullOrEmpty(scope) || string.IsNullOrEmpty(@namespace))
+        {
+            return @namespace;
+        }
+
         var caches = Volatile.Read(ref _caches);
         var key = (scope, @namespace);
         if (caches.CanonicalByPair.TryGetValue(key, out var spelling))
         {
             return spelling;
-        }
-        if (@namespace.Length == 0)
-        {
-            return @namespace;
         }
 
         var requested = ResolveDatabaseName(scope, @namespace);
