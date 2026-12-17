@@ -71,10 +71,12 @@ public abstract partial class Job<TRequest, TJobState>
         }
         var read = await store.ReadStep(JobId, execution, stepId);
         read.RethrowError();
-        return read.AsT0 is { Outcome: JobStepDispatchOutcome.NotLaunched } record &&
-            record.Attempt == _attemptsToRun.GetValueOrDefault(stepId, 1)
-            ? record
-            : null;
+        if (read.AsT0 is { Outcome: JobStepDispatchOutcome.NotLaunched } record &&
+            record.Attempt == _attemptsToRun.GetValueOrDefault(stepId, 1))
+        {
+            return record;
+        }
+        return null;
     }
 
     async Task<Result<JobError>> AcceptJournaledReport(JobStepId stepId, JobStepDispatchIdentity? identity)
