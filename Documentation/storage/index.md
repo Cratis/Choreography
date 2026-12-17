@@ -49,11 +49,15 @@ successful terminal row deletion. SQL adds two nullable columns without rewritin
 
 Custom providers can implement `IJobStorage.TryReopenFailed` as an update-only check of `Failed` and the expected execution
 ID (null matches only a pre-upgrade row). Without it, Restart reports `StartJobError.Unknown`. To protect reused job IDs,
-override `IJobStorage.RemoveTerminal(jobId, expectedExecutionId, createdBefore)` with a single conditional delete that
-matches the job ID, terminal status, execution ID (null matches only an unstamped row), and exclusive creation cutoff
-when supplied. Return `true` only if the row was deleted and `false` if no row matched. The default reports
-`NotSupportedException`: completion leaves the job uncleared and keeps its referenced plan, and retention logs a warning
-once per jobs manager activation before stopping terminal retention. Do not fall back to an unfenced delete.
+custom providers must implement the conditional `IJobStorage.RemoveTerminal` overloads that take an expected execution ID.
+Use a single conditional delete that matches the job ID, terminal status, execution ID (null matches only an unstamped
+row), exclusive creation cutoff when supplied, and status history count for the overload that takes it. Return `true`
+only if the row was deleted and `false` if no row matched. Do not fall back to an unfenced delete.
+
+The defaults report `NotSupportedException`. Completion leaves the job uncleared and keeps its referenced plan. If the
+provider does not support conditional execution removal, the jobs manager disables finished-job retention for that scope,
+including for legacy jobs without an execution ID, and logs an Error once per activation. Without retention, job tables
+grow without bound.
 
 For step cleanup, implement `RemoveAllForJob` with the step stamp, `RemoveUnstampedForJob(jobId, stepIds)` for
 pre-upgrade leftovers, and `GetJobIdsWithSteps` for orphan discovery. `RemoveUnstampedForJob(jobId, stepIds)` must delete

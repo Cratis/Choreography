@@ -24,6 +24,7 @@ public class with_a_provider_without_stamped_removal : given.the_manager
     async Task Establish()
     {
         _logger.IsEnabled(LogLevel.Warning).Returns(true);
+        _logger.IsEnabled(LogLevel.Error).Returns(true);
         _storedJobs.Add(new JobState
         {
             Id = _id,
@@ -43,10 +44,10 @@ public class with_a_provider_without_stamped_removal : given.the_manager
     }
 
     [Fact]
-    void should_warn_once_that_removal_is_not_supported() => _logger.ReceivedCalls().Count(call =>
-        call.GetMethodInfo().Name == nameof(ILogger.Log) &&
-        call.GetArguments()[0] is LogLevel.Warning &&
-        call.GetArguments()[3] is NotSupportedException).ShouldEqual(1);
+    void should_log_an_error_once_that_removal_is_not_supported() => _logger.ReceivedCalls()
+        .Where(call => call.GetMethodInfo().Name == nameof(ILogger.Log) && call.GetArguments()[3] is NotSupportedException)
+        .Select(call => (LogLevel)call.GetArguments()[0]!)
+        .ShouldEqual<LogLevel>([LogLevel.Error]);
 
     [Fact]
     void should_not_fall_back_to_unfenced_removal()
