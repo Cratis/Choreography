@@ -535,6 +535,7 @@ public abstract partial class JobStep<TRequest, TResult, TState>
             return;
         }
         using var dispatch = run.DispatchIdentity?.Carry();
+
         // Success is persisted before it is reported.
         if ((await WriteStatusChangeUnderGate(run, JobStepStatus.CompletedSuccessfully)).TryGetError(out var errorChangingStatus))
         {
@@ -564,6 +565,7 @@ public abstract partial class JobStep<TRequest, TResult, TState>
     async Task DeliverFailure(JobStepRun run, PerformJobStepError error)
     {
         var outcome = JobStepResult.Failed(error);
+
         // Journal first: a crash after moving to failed would strand an attempt with no journal outcome.
         if (!await WriteDispatchOutcome(run.DispatchIdentity, JobStepDispatchOutcome.Failed, outcome))
         {
@@ -576,6 +578,7 @@ public abstract partial class JobStep<TRequest, TResult, TState>
         }
 
         using var dispatch = run.DispatchIdentity?.Carry();
+
         // Start supplied the parent before dispatching the work that recorded this failure.
         await DeliverUntilAcknowledged(run, () => _job!.OnStepFailed(JobStepId, outcome));
     }
@@ -670,5 +673,6 @@ public abstract partial class JobStep<TRequest, TResult, TState>
     /// </summary>
     /// <param name="JobGrainId">The job that asked for the start.</param>
     /// <param name="Generation">The job's execution generation the start belongs to.</param>
+    /// <param name="DispatchIdentity">The journaled attempt, when dispatch uses the journal.</param>
     sealed record PendingStart(GrainId JobGrainId, long Generation, JobStepDispatchIdentity? DispatchIdentity);
 }

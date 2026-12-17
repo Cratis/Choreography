@@ -70,6 +70,7 @@ public abstract partial class JobStep<TRequest, TResult, TState>
         }
         var read = await store.ReadStep(JobId, dispatch.Execution, JobStepId);
         read.RethrowError();
+
         // The operation may have committed and then lost its acknowledgement. A different outcome or fence loses.
         return read.AsT0 is { } record && record.Attempt == dispatch.Attempt && record.Outcome == outcome;
     }

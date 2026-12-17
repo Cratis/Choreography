@@ -62,10 +62,20 @@ public class JobStepResult(Result<object, PerformJobStepError> result)
         return false;
     }
 
-    internal string SerializeForDispatch(JsonSerializerOptions options) => _result.TryGetResult(out var value)
-        ? JsonSerializer.Serialize(value, options)
-        : JsonSerializer.Serialize(_result.AsT1, options);
+    /// <summary>
+    /// Try to get the error.
+    /// </summary>
+    /// <param name="error">The optional error.</param>
+    /// <returns>True if error, false if not.</returns>
+    public bool TryGetError([NotNullWhen(true)] out PerformJobStepError error) => _result.TryGetError(out error);
 
+    /// <summary>
+    /// Restores a terminal result from the dispatch journal.
+    /// </summary>
+    /// <param name="succeeded">Whether the recorded dispatch succeeded.</param>
+    /// <param name="result">The recorded result, when present.</param>
+    /// <param name="options">The options used to deserialize the result.</param>
+    /// <returns>The result of the journaled step attempt.</returns>
     internal static JobStepResult RestoreFromDispatch(bool succeeded, string? result, JsonSerializerOptions options)
     {
         if (result is null)
@@ -79,9 +89,11 @@ public class JobStepResult(Result<object, PerformJobStepError> result)
     }
 
     /// <summary>
-    /// Try to get the error.
+    /// Serializes the success or failure result for the dispatch journal.
     /// </summary>
-    /// <param name="error">The optional error.</param>
-    /// <returns>True if error, false if not.</returns>
-    public bool TryGetError([NotNullWhen(true)] out PerformJobStepError error) => _result.TryGetError(out error);
+    /// <param name="options">The options used to serialize the result.</param>
+    /// <returns>The serialized result.</returns>
+    internal string SerializeForDispatch(JsonSerializerOptions options) => _result.TryGetResult(out var value)
+        ? JsonSerializer.Serialize(value, options)
+        : JsonSerializer.Serialize(_result.AsT1, options);
 }

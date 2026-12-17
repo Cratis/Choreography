@@ -115,19 +115,6 @@ public abstract partial class Job<TRequest, TJobState>
         }
     }
 
-    async Task<IReadOnlyDictionary<JobStepId, JobStepDispatchRecord>?> GetRetryableDispatches()
-    {
-        if (!DispatchIsJournaled)
-        {
-            return null;
-        }
-        var store = Storage.StepDispatch ?? throw new InvalidOperationException("The step dispatch journal is unavailable.");
-        var read = await store.Read(JobId, State.ExecutionId!.Value);
-        read.RethrowError();
-        return read.AsT0.Where(record => record.Outcome is JobStepDispatchOutcome.Failed or JobStepDispatchOutcome.NotLaunched)
-            .ToDictionary(record => record.StepId);
-    }
-
     /// <summary>
     /// Runs the steps whose backoff has passed as their next attempt.
     /// </summary>
@@ -198,6 +185,19 @@ public abstract partial class Job<TRequest, TJobState>
         var factor = Math.Pow(2, Math.Max(0, failedAttempt - 1));
         var ticks = options.StepRetryBackoff.Ticks * factor;
         return TimeSpan.FromTicks((long)Math.Min(ticks, Math.Max(options.MaxStepRetryBackoff.Ticks, options.StepRetryBackoff.Ticks)));
+    }
+
+    async Task<IReadOnlyDictionary<JobStepId, JobStepDispatchRecord>?> GetRetryableDispatches()
+    {
+        if (!DispatchIsJournaled)
+        {
+            return null;
+        }
+        var store = Storage.StepDispatch ?? throw new InvalidOperationException("The step dispatch journal is unavailable.");
+        var read = await store.Read(JobId, State.ExecutionId!.Value);
+        read.RethrowError();
+        return read.AsT0.Where(record => record.Outcome is JobStepDispatchOutcome.Failed or JobStepDispatchOutcome.NotLaunched)
+            .ToDictionary(record => record.StepId);
     }
 
     bool DecidesToRetry(JobStepId stepId, JobStepResult result, int attempt)

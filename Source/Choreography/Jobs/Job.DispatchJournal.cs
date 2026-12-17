@@ -72,7 +72,9 @@ public abstract partial class Job<TRequest, TJobState>
         var read = await store.ReadStep(JobId, execution, stepId);
         read.RethrowError();
         return read.AsT0 is { Outcome: JobStepDispatchOutcome.NotLaunched } record &&
-            record.Attempt == _attemptsToRun.GetValueOrDefault(stepId, 1) ? record : null;
+            record.Attempt == _attemptsToRun.GetValueOrDefault(stepId, 1)
+            ? record
+            : null;
     }
 
     async Task<Result<JobError>> AcceptJournaledReport(JobStepId stepId, JobStepDispatchIdentity? identity)
@@ -150,6 +152,7 @@ public abstract partial class Job<TRequest, TJobState>
         {
             return;
         }
+
         // The journal, not the step row, established the outcome. Only look up the grain to which a retry can be sent.
         var steps = await GetIdAndGrainReferenceJobSteps(JobStepStatus.CompletedWithFailure, JobStepStatus.Failed);
         _jobStepGrains ??= [];
@@ -230,6 +233,7 @@ public abstract partial class Job<TRequest, TJobState>
                     State.Progress.FailedSteps++;
                 }
                 CountStepOutcomeInStage(stepId, succeeded);
+
                 // The full write includes both the decision and its effects. A partial counter write would
                 // leave a crash window in which the outcome could be counted a second time.
                 var handled = await PerformStepEventHandling(stepId, result);

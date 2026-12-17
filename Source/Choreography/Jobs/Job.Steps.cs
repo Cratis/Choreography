@@ -579,7 +579,7 @@ public abstract partial class Job<TRequest, TJobState>
         }
         if (notLaunched.Count > 0)
         {
-            await RecordJobStepsAsFailed(notLaunched.Select(_ => _.StepId).ToList(), jobStepGrains);
+            await RecordJobStepsAsFailed(notLaunched.ConvertAll(_ => _.StepId), jobStepGrains);
             foreach (var record in notLaunched)
             {
                 _ = await ApplyJournaledOutcome(Storage.StepDispatch!, State.ExecutionId!.Value, record);
