@@ -58,7 +58,8 @@ public interface IJobStepDispatchStorage
     /// <param name="attempt">The attempt that produced the outcome.</param>
     /// <param name="outcome">The terminal outcome.</param>
     /// <param name="result">The opaque serialized result for replay.</param>
-    /// <returns>True if the outcome was recorded; false if there is no matching unsettled dispatch.</returns>
+    /// <returns>True if the requested outcome and payload were recorded; false if there is no matching unsettled dispatch
+    /// or the payload exceeded the store's limit and it recorded <see cref="JobStepDispatchOutcome.ResultTooLarge"/> instead.</returns>
     Task<Catch<bool>> RecordOutcome(JobId jobId, Guid executionId, JobStepId stepId, int attempt, JobStepDispatchOutcome outcome, string? result);
 
     /// <summary>

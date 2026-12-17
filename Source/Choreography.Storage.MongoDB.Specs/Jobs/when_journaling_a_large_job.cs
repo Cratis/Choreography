@@ -48,6 +48,37 @@ public class when_journaling_a_large_job : Specification
         records.All(record => record.Outcome == JobStepDispatchOutcome.Succeeded && record.Result == _payload).ShouldBeTrue();
     }
 
+    [Fact]
+    async Task should_checkpoint_a_terminal_failure_for_a_single_result_over_the_document_limit()
+    {
+        var job = JobId.New();
+        var execution = Guid.NewGuid();
+        var opened = await _journal.SetActiveExecution(job, execution);
+        opened.RethrowError();
+        opened.AsT0.ShouldBeTrue();
+
+        var step = JobStepId.New();
+        var intent = await _journal.RecordDispatch(job, execution, step, 1);
+        intent.RethrowError();
+        intent.AsT0.ShouldBeTrue();
+
+        // The UTF-8 size, not the number of characters, exceeds Mongo's document limit.
+        var oversized = new string('é', (8 * 1024 * 1024) + 1);
+        var written = await _journal.RecordOutcome(job, execution, step, 1, JobStepDispatchOutcome.Succeeded, oversized);
+        written.RethrowError();
+        written.AsT0.ShouldBeFalse();
+
+        var checkpoint = await _journal.RecordCounted(job, execution, step, 1);
+        checkpoint.RethrowError();
+        checkpoint.AsT0.ShouldBeTrue();
+        var read = await _journal.ReadStep(job, execution, step);
+        read.RethrowError();
+        read.AsT0.ShouldNotBeNull();
+        read.AsT0.Counted.ShouldBeTrue();
+        read.AsT0.Outcome.ShouldEqual(JobStepDispatchOutcome.ResultTooLarge);
+        read.AsT0.Result.ShouldBeNull();
+    }
+
     async Task Destroy()
     {
         await _client.DropDatabaseAsync(_databaseName);

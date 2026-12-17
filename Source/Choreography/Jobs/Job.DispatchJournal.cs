@@ -296,7 +296,7 @@ public abstract partial class Job<TRequest, TJobState>
     }
 
     async Task<Result<JobError>> ApplyJournaledOutcome(
-        IJobStepDispatchStorage store, Guid execution, JobStepDispatchRecord record)
+        IJobStepDispatchStorage store, Guid execution, JobStepDispatchRecord record, bool duringDrain = false)
     {
         var (stepId, attempt, _, outcome, payload, counted, stage, _) = record;
         if (outcome is null)
@@ -310,6 +310,10 @@ public abstract partial class Job<TRequest, TJobState>
             RestoreJournaledRetry(decision);
             if (decision?.RetryAt is null && !_pendingRetries.ContainsKey(stepId))
             {
+                if (duringDrain)
+                {
+                    _outcomesCounted.Add(stepId);
+                }
                 await UnsubscribeJobStep(stepId);
                 RemoveTrackedStep(stepId);
                 LeaveWindow(stepId);
@@ -317,18 +321,18 @@ public abstract partial class Job<TRequest, TJobState>
             _uncertainDispatches.Remove(stepId);
             return Result.Success<JobError>();
         }
-        if (decision is null && !AcceptsStepOutcome(stepId))
+        if (decision is null && !duringDrain && !AcceptsStepOutcome(stepId))
         {
             return Result.Success<JobError>();
         }
-        if (decision is null && _accountedByDrain.Contains(stepId))
+        if (decision is null && !duringDrain && _accountedByDrain.Contains(stepId))
         {
             return Result.Success<JobError>();
         }
         if (decision is null)
         {
             var succeeded = outcome == JobStepDispatchOutcome.Succeeded;
-            var result = JobStepResult.RestoreFromDispatch(succeeded, payload, StepPlanSerializerOptions);
+            var result = JobStepResult.RestoreFromDispatch(outcome.Value, payload, StepPlanSerializerOptions);
             var retryAt = outcome == JobStepDispatchOutcome.Failed && DecidesToRetry(stepId, result, attempt)
                 ? DateTimeOffset.UtcNow + GetStepRetryDelay(attempt)
                 : (DateTimeOffset?)null;
@@ -338,7 +342,14 @@ public abstract partial class Job<TRequest, TJobState>
             _acceptedOutcomes.Add((stepId, attempt));
             if (retryAt is null)
             {
-                UncountStopDuringRemoval(stepId);
+                if (duringDrain)
+                {
+                    UncountStop(stepId);
+                }
+                else
+                {
+                    UncountStopDuringRemoval(stepId);
+                }
                 OutcomeCounted(stepId);
                 _attemptsToRun.Remove(stepId);
                 if (succeeded)

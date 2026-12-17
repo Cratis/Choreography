@@ -3,6 +3,7 @@
 
 using System.Diagnostics;
 using System.Runtime.ExceptionServices;
+using Cratis.Choreography.Storage.Jobs;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Orleans.Configuration;
@@ -37,6 +38,9 @@ public abstract partial class Job<TRequest, TJobState>
         using var scope = _logger.BeginJobScope(JobId, JobKey);
         return await Drain(BoundedByResponseTimeout(timeout));
     }
+
+    static bool IsJournaledRunOutcome(JobStepDispatchRecord record) =>
+        record.Outcome is JobStepDispatchOutcome.Succeeded or JobStepDispatchOutcome.Failed or JobStepDispatchOutcome.ResultTooLarge;
 
     /// <summary>
     /// Completes a drain that an earlier activation began and did not settle.
@@ -105,9 +109,10 @@ public abstract partial class Job<TRequest, TJobState>
         // Reports are judged against this activation's tracking only once the drain it builds on is durable.
         _hasLiveStepTracking = true;
 
-        foreach (var (stepId, result) in await DrainEach(_drainTargets!, timeout, elapsed))
+        var drained = await DrainEach(_drainTargets!, timeout, elapsed);
+        if (!await AccountForDrainedSteps(drained))
         {
-            await AccountForDrainedStep(stepId, result);
+            return JobDrainStatus.TimedOut;
         }
         if (_drainTargets!.Count > 0)
         {
@@ -205,6 +210,80 @@ public abstract partial class Job<TRequest, TJobState>
             // A step hosted by a release without drain, or one that cannot be reached, is not drained.
             _logger.FailedDrainingJobStep(ex, stepId);
             return (stepId, null);
+        }
+    }
+
+    async Task<bool> AccountForDrainedSteps(List<(JobStepId StepId, JobStepDrainResult Result)> drained)
+    {
+        if (DispatchIsJournaled)
+        {
+            return await AccountForJournaledDrain(drained);
+        }
+        foreach (var (stepId, result) in drained)
+        {
+            await AccountForDrainedStep(stepId, result);
+        }
+        return true;
+    }
+
+    async Task<bool> AccountForJournaledDrain(List<(JobStepId StepId, JobStepDrainResult Result)> drained)
+    {
+        if (Storage.StepDispatch is not { } store || State.ExecutionId is not { } execution)
+        {
+            return false;
+        }
+
+        try
+        {
+            var read = await store.Read(JobId, execution);
+            read.RethrowError();
+
+            // A successful step may already have removed its row before a cold drain finds its targets.
+            // Only the attempt journal proves and checkpoints a terminal outcome, not the drain reply.
+            var pendingRetries = State.AppliedStepDispatches.Where(_ => _.RetryAt is not null)
+                .ToDictionary(_ => _.StepId, _ => _.Attempt);
+            var terminal = new HashSet<JobStepId>();
+            foreach (var record in read.AsT0.Where(IsJournaledRunOutcome))
+            {
+                if (pendingRetries.GetValueOrDefault(record.StepId) == record.Attempt)
+                {
+                    continue;
+                }
+                if (!(await ApplyJournaledOutcome(store, execution, record, duringDrain: true)).IsSuccess)
+                {
+                    return false;
+                }
+                terminal.Add(record.StepId);
+                UncountStop(record.StepId);
+            }
+
+            foreach (var (stepId, result) in drained)
+            {
+                await AccountForJournaledDrainReply(stepId, result, terminal.Contains(stepId), pendingRetries.ContainsKey(stepId));
+            }
+            return true;
+        }
+        catch (Exception exception)
+        {
+            _logger.Failed(exception);
+            return false;
+        }
+    }
+
+    async Task AccountForJournaledDrainReply(JobStepId stepId, JobStepDrainResult result, bool terminal, bool awaitingRetry)
+    {
+        if (terminal)
+        {
+            _drainTargets!.Remove(stepId);
+        }
+        else if (result.Status is not (JobStepStatus.CompletedSuccessfully or JobStepStatus.CompletedWithFailure or JobStepStatus.Failed))
+        {
+            await AccountForDrainedStep(stepId, result);
+        }
+        else if (awaitingRetry)
+        {
+            // There is no newer run to stop yet. The prior attempt's failure already chose a retry.
+            await AccountForDrainedStep(stepId, new(true, JobStepStatus.Stopped, null));
         }
     }
 

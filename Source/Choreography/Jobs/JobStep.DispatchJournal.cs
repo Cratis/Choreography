@@ -53,11 +53,11 @@ public abstract partial class JobStep<TRequest, TResult, TState>
         return error;
     }
 
-    async Task<bool> PersistDeliveredDispatchOutcome(JobStepRun run, JobStepDispatchOutcome outcome, JobStepResult result)
+    async Task<JobStepResult?> PersistDeliveredDispatchOutcome(JobStepRun run, JobStepDispatchOutcome outcome, JobStepResult result)
     {
         if (run.DispatchIdentity is not { } dispatch)
         {
-            return true;
+            return result;
         }
 
         var payload = SerializeDispatchResult(result);
@@ -66,8 +66,14 @@ public abstract partial class JobStep<TRequest, TResult, TState>
         {
             try
             {
-                // A rejection is authoritative: another attempt, execution or outcome owns the record.
-                return await WriteDispatchOutcome(dispatch, outcome, payload);
+                var recorded = await WriteDispatchOutcome(dispatch, outcome, payload);
+                run.JournaledOutcome = recorded switch
+                {
+                    JobStepDispatchOutcome.ResultTooLarge => JobStepResult.DispatchResultTooLarge(),
+                    { } accepted when accepted == outcome => result,
+                    _ => null
+                };
+                return run.JournaledOutcome;
             }
             catch (Exception exception)
             {
@@ -81,29 +87,29 @@ public abstract partial class JobStep<TRequest, TResult, TState>
             await WaitBeforeRetry(delay);
             delay = NextRetryDelay(delay);
         }
-        return false;
+        return null;
     }
 
     string? SerializeDispatchResult(JobStepResult result) =>
         result.SerializeForDispatch(ServiceProvider.GetService<JsonSerializerOptions>() ?? CratisJsonSerializer.CreateSerializerOptions());
 
-    async Task<bool> WriteDispatchOutcome(JobStepDispatchIdentity dispatch, JobStepDispatchOutcome outcome, string? payload)
+    async Task<JobStepDispatchOutcome?> WriteDispatchOutcome(JobStepDispatchIdentity dispatch, JobStepDispatchOutcome outcome, string? payload)
     {
         if (State.ExecutionStamp != dispatch.Execution)
         {
-            return false;
+            return null;
         }
         var store = DispatchJournal();
         var recorded = await store.RecordOutcome(JobId, dispatch.Execution, JobStepId, dispatch.Attempt, outcome, payload);
         recorded.RethrowError();
         if (recorded.AsT0)
         {
-            return true;
+            return outcome;
         }
         var read = await store.ReadStep(JobId, dispatch.Execution, JobStepId);
         read.RethrowError();
 
-        // The operation may have committed and then lost its acknowledgement. A different outcome or fence loses.
-        return read.AsT0 is { } record && record.Attempt == dispatch.Attempt && record.Outcome == outcome;
+        // The write may have committed without an acknowledgement, or the store may have rejected the payload.
+        return read.AsT0 is { } record && record.Attempt == dispatch.Attempt ? record.Outcome : null;
     }
 }

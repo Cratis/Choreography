@@ -121,6 +121,11 @@ internal sealed class JobStepRun(long id, TaskScheduler scheduler, long? generat
     public JobStepResult? Outcome { get; private set; }
 
     /// <summary>
+    /// Gets or sets the terminal result once the attempt journal is durable. The journal may reject the original payload.
+    /// </summary>
+    public JobStepResult? JournaledOutcome { get; set; }
+
+    /// <summary>
     /// Gets a value indicating whether the delivery of the outcome has been claimed.
     /// </summary>
     public bool DeliveryClaimed { get; private set; }

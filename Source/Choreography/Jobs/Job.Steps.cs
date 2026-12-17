@@ -339,7 +339,8 @@ public abstract partial class Job<TRequest, TJobState>
 
         if (DispatchIsJournaled)
         {
-            CountStopsFrom(countStopped ? steps : []);
+            // A cold drain may have stopped the row of a run whose terminal result was already journaled.
+            CountStopsFrom(countStopped ? steps.Where(step => !OutcomeWasCounted(step.Id.JobStepId)) : []);
             TrackStagesOf(steps);
             return steps;
         }

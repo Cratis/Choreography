@@ -4,6 +4,7 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
 using Cratis.Choreography.Json;
+using Cratis.Choreography.Storage.Jobs;
 using Cratis.Monads;
 
 namespace Cratis.Choreography.Jobs;
@@ -72,12 +73,18 @@ public class JobStepResult(Result<object, PerformJobStepError> result)
     /// <summary>
     /// Restores a terminal result from the dispatch journal.
     /// </summary>
-    /// <param name="succeeded">Whether the recorded dispatch succeeded.</param>
+    /// <param name="outcome">The recorded dispatch outcome.</param>
     /// <param name="result">The recorded result, when present.</param>
     /// <param name="options">The options used to deserialize the result.</param>
     /// <returns>The result of the journaled step attempt.</returns>
-    internal static JobStepResult RestoreFromDispatch(bool succeeded, string? result, JsonSerializerOptions options)
+    internal static JobStepResult RestoreFromDispatch(JobStepDispatchOutcome outcome, string? result, JsonSerializerOptions options)
     {
+        if (outcome == JobStepDispatchOutcome.ResultTooLarge)
+        {
+            return DispatchResultTooLarge();
+        }
+
+        var succeeded = outcome == JobStepDispatchOutcome.Succeeded;
         if (result is null)
         {
             return succeeded ? Succeeded() : Failed();
@@ -87,6 +94,12 @@ public class JobStepResult(Result<object, PerformJobStepError> result)
             ? Succeeded(JsonSerializer.Deserialize<object>(result, options))
             : Failed(JsonSerializer.Deserialize<PerformJobStepError>(result, options)!);
     }
+
+    /// <summary>
+    /// Creates the failure for a result that could not fit in the dispatch journal.
+    /// </summary>
+    /// <returns>The terminal failure without the rejected payload.</returns>
+    internal static JobStepResult DispatchResultTooLarge() => Failed("Job step result exceeds the dispatch journal storage limit.");
 
     /// <summary>
     /// Serializes the success or failure result for the dispatch journal.

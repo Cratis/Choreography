@@ -21,5 +21,10 @@ public enum JobStepDispatchOutcome
     /// <summary>
     /// The step positively confirmed that no work was launched.
     /// </summary>
-    NotLaunched = 2
+    NotLaunched = 2,
+
+    /// <summary>
+    /// The result exceeded the journal's storage limit. This attempt failed permanently, without a payload.
+    /// </summary>
+    ResultTooLarge = 3
 }

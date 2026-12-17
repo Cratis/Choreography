@@ -2,6 +2,7 @@
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
 using System.Collections.Concurrent;
+using System.Text;
 using Cratis.Choreography.Jobs;
 using Cratis.Choreography.Storage.Jobs;
 using Cratis.Monads;
@@ -70,10 +71,25 @@ public partial class JobStepDispatchStorage(IMongoDatabase database, TransientRe
 
     /// <inheritdoc/>
     public Task<Catch<bool>> RecordOutcome(JobId jobId, Guid executionId, JobStepId stepId, int attempt, JobStepDispatchOutcome outcome, string? result) =>
-        Execute("recording step outcome", () => UpdateCurrentStep(
-            new(jobId, executionId, stepId, attempt),
-            _filter.Eq(Outcome, BsonNull.Value),
-            _update.Set(Outcome, (int)outcome).Set(Result, result)));
+        Execute("recording step outcome", async () =>
+        {
+            // The fixed fields in a dispatch document need room alongside the UTF-8 result.
+            const int maxResultBytes = (16 * 1024 * 1024) - 1024;
+            var dispatch = new DispatchAttempt(jobId, executionId, stepId, attempt);
+            if (result is not null && Encoding.UTF8.GetByteCount(result) > maxResultBytes)
+            {
+                await UpdateCurrentStep(
+                    dispatch,
+                    _filter.Eq(Outcome, BsonNull.Value),
+                    _update.Set(Outcome, (int)JobStepDispatchOutcome.ResultTooLarge).Set(Result, (string?)null)).ConfigureAwait(false);
+                return false;
+            }
+
+            return await UpdateCurrentStep(
+                dispatch,
+                _filter.Eq(Outcome, BsonNull.Value),
+                _update.Set(Outcome, (int)outcome).Set(Result, result)).ConfigureAwait(false);
+        });
 
     /// <inheritdoc/>
     public Task<Catch<bool>> RecordCounted(JobId jobId, Guid executionId, JobStepId stepId, int attempt) =>
