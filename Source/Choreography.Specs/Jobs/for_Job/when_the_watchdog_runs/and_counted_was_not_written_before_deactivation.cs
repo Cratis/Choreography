@@ -41,7 +41,7 @@ public class and_counted_was_not_written_before_deactivation : given.the_job
 
     async Task Because()
     {
-        var durable = _job.WrittenStates.Last();
+        var durable = _job.WrittenStates[^1];
         _faulting.RecordCounted(_jobId, _execution, _stepId, 1).Returns(_ => _store.RecordCounted(_jobId, _execution, _stepId, 1));
         var silo = new TestKitSilo();
         silo.AddService(_jobsStorage);

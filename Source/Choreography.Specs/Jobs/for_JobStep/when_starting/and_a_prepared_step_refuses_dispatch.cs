@@ -7,6 +7,7 @@ using Cratis.Choreography.Storage.InMemory;
 using Cratis.Choreography.Storage.Jobs;
 using Cratis.Choreography.Workers;
 using Cratis.Monads;
+using Orleans.TestKit;
 
 namespace Cratis.Choreography.Jobs.for_JobStep.when_starting;
 
@@ -28,6 +29,7 @@ public class and_a_prepared_step_refuses_dispatch : given.a_job_step_left_schedu
         });
         _silo.AddService(storage);
         (await _journal.RecordDispatch(_jobId, _execution, _jobStepId, 1)).AsT0.ShouldBeTrue();
+
         // The worker positively refuses to enqueue a second task; this is not a timed-out dispatch.
         typeof(GrainWithBackgroundTask<given.SomeRequest, JobStepResult>)
             .GetField("_task", BindingFlags.Instance | BindingFlags.NonPublic)!
