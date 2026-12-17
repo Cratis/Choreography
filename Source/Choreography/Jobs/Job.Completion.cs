@@ -16,12 +16,19 @@ public abstract partial class Job<TRequest, TJobState>
 
     static bool IsUnsupportedClear(Exception exception)
     {
-        // Orleans can wrap the storage provider's error before returning it to the grain.
         for (var cause = exception; cause is not null; cause = cause.InnerException)
         {
-            if (cause is NotSupportedException)
+            if (cause is NotSupportedException { InnerException: null })
             {
                 return true;
+            }
+
+            // Only known wrappers are transparent. An aggregate with other failures must still be retried.
+            if (cause is not AggregateException { InnerExceptions.Count: 1 } &&
+                cause.GetType() != typeof(OrleansException) &&
+                cause.GetType() != typeof(JobGrainStorageProviderError))
+            {
+                return false;
             }
         }
         return false;

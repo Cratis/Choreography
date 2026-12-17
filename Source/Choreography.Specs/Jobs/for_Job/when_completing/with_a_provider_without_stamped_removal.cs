@@ -19,6 +19,7 @@ public class with_a_provider_without_stamped_removal : a_job_ready_to_complete
     IJobStorage _legacy;
     bool _rejectNextTerminalWrite;
     bool _wrapClearError;
+    bool _aggregateClearError;
 
     protected override IJobStepPlanStorage CreatePlanStore() => _plans;
 
@@ -54,17 +55,20 @@ public class with_a_provider_without_stamped_removal : a_job_ready_to_complete
             }
             catch (JobGrainStorageProviderError error) when (_wrapClearError)
             {
-                throw new OrleansException("Storage provider failed to clear state", error);
+                var wrapper = new OrleansException("Storage provider failed to clear state", error);
+                throw _aggregateClearError ? new AggregateException(wrapper) : wrapper;
             }
         });
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task should_keep_the_uncleared_job_and_plan_without_a_retry(bool wrap_clear_error)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task should_keep_the_uncleared_job_and_plan_without_a_retry(bool wrap_clear_error, bool aggregate_clear_error)
     {
         _wrapClearError = wrap_clear_error;
+        _aggregateClearError = aggregate_clear_error;
         await _job.Resume();
 
         (await _legacy.GetJob(_jobId)).AsT0.Status.ShouldEqual(JobStatus.CompletedSuccessfully);

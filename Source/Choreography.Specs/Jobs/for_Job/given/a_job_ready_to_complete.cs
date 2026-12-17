@@ -13,6 +13,7 @@ public class a_job_ready_to_complete : the_job
     protected JobStatus _storedStatus = JobStatus.Running;
     protected bool _failWrites;
     protected bool _failClears;
+    protected Exception? _clearFailure;
     protected int _writeAttempts;
     protected int _clearAttempts;
     protected List<JobStatus> _writtenStatuses = [];
@@ -66,7 +67,7 @@ public class a_job_ready_to_complete : the_job
             _clearAttempts++;
             _statusesAtClear.Add(_storedStatus);
             return _failClears
-                ? Task.FromException(new InvalidOperationException("The clear failed"))
+                ? Task.FromException(_clearFailure ?? new InvalidOperationException("The clear failed"))
                 : Task.CompletedTask;
         });
         _silo.Options.StorageFactory = _ => _stateStorage;
