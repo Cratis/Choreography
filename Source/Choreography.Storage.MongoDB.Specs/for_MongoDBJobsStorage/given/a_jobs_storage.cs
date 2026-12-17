@@ -38,8 +38,11 @@ public class a_jobs_storage : Specification
             database.DatabaseNamespace.Returns(new DatabaseNamespace(call.ArgAt<string>(0)));
             return database;
         });
+
+        // Evaluate first: an override that configures its own substitute must not run inside Returns().
+        var tenancy = Tenancy;
         var services = Substitute.For<IServiceProvider>();
-        services.GetService(typeof(ITenancy)).Returns(Tenancy);
+        services.GetService(typeof(ITenancy)).Returns(tenancy);
         _namespaceRecords = new(ExistingRecords, HoldsJobs);
         _logger = new RecordingLogger();
         _storage = new(

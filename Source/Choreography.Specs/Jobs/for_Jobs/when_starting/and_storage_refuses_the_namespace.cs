@@ -15,8 +15,10 @@ public class and_storage_refuses_the_namespace : given.jobs
     {
         var storage = Substitute.For<IJobsStorage, ICanonicalNamespaces, IAsyncJobsStorage>();
         _namespaces = (ICanonicalNamespaces)storage;
+#pragma warning disable CA2012 // Configuring a substitute: the ValueTask is never consumed.
         ((IAsyncJobsStorage)storage).GetForAsync(_key.Scope, _key.Namespace, Arg.Any<CancellationToken>())
             .Returns(_ => ValueTask.FromException<JobsStorage>(_refusal));
+#pragma warning restore CA2012
         return storage;
     }
 
