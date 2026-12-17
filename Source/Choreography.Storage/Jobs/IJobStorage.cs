@@ -102,9 +102,15 @@ public interface IJobStorage
     /// <param name="jobId">The job to remove.</param>
     /// <param name="expectedExecutionId">The selected job's execution ID, or null for a pre-upgrade job.</param>
     /// <param name="createdBefore">An exclusive cutoff, or null to omit the cutoff.</param>
-    /// <returns>Whether the execution was removed. The default returns false without deleting anything.</returns>
+    /// <returns>True if a row was removed, false if no row matched, or an exception if removal failed or is unsupported.</returns>
+    /// <remarks>
+    /// The default reports <see cref="NotSupportedException"/> without deleting anything. Custom providers must
+    /// override this member to enable automatic clear and retention. In one conditional delete, match the job ID,
+    /// terminal status, execution ID (null matches only an unstamped row), and the cutoff when supplied. Do not
+    /// delegate to an overload that omits any of these checks.
+    /// </remarks>
     Task<Catch<bool>> RemoveTerminal(JobId jobId, Guid? expectedExecutionId, DateTimeOffset? createdBefore) =>
-        Task.FromResult(Catch.Success(false));
+        Task.FromResult<Catch<bool>>(new NotSupportedException());
 
     /// <summary>
     /// Conditionally removes the selected terminal execution if its age and status history still match.

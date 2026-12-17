@@ -56,6 +56,7 @@ public partial class JobsManager(
     Task? _rehydration;
     bool _rehydrationActive;
     bool _rehydrationRequested;
+    bool _terminalRemovalUnsupported;
     JobsStorage? _jobsStorageForScope;
     IJobStorage? _jobStorage;
     IJobStepStorage? _jobStepStorage;
@@ -326,7 +327,7 @@ public partial class JobsManager(
         await CleanupOrphanedStepPlans();
         await CleanupOrphanedSteps();
 
-        if (cleanupOptions.TerminalJobRetention == Timeout.InfiniteTimeSpan)
+        if (_terminalRemovalUnsupported || cleanupOptions.TerminalJobRetention == Timeout.InfiniteTimeSpan)
         {
             return;
         }
@@ -375,7 +376,7 @@ public partial class JobsManager(
             }
             query = query with { After = next };
         }
-        while (drainTerminalBacklog);
+        while (drainTerminalBacklog && !_terminalRemovalUnsupported);
         return true;
     }
 
@@ -403,7 +404,7 @@ public partial class JobsManager(
             // GetJobs supports offsets, not the GetJobSummaries cursor. Only surviving rows still occupy a slot.
             skip += terminalJobs.Count - removed;
         }
-        while (drainTerminalBacklog);
+        while (drainTerminalBacklog && !_terminalRemovalUnsupported);
     }
 
     async Task RunScheduledCleanup()
@@ -604,7 +605,7 @@ public partial class JobsManager(
     /// A fresh plan incarnation is persisted in non-terminal job state before any plan documents are saved.
     /// Recheck a candidate immediately before deletion, then delete only the incarnation read from those documents.
     /// Reusing a job id cannot publish that incarnation, even between the final read and deletion.
-    /// An unreadable or non-terminal job keeps its plans.
+    /// An unreadable or non-terminal job keeps its plans; a terminal job keeps a plan it still references.
     /// </remarks>
     /// <returns>Awaitable task.</returns>
     async Task CleanupOrphanedStepPlans()
@@ -623,7 +624,7 @@ public partial class JobsManager(
                 var jobId = plan.JobId;
                 try
                 {
-                    if (!await IsOrphanedPlan(jobId) || !await IsOrphanedPlan(jobId))
+                    if (!await IsOrphanedPlan(plan) || !await IsOrphanedPlan(plan))
                     {
                         continue;
                     }
@@ -646,11 +647,12 @@ public partial class JobsManager(
         }
     }
 
-    async Task<bool> IsOrphanedPlan(JobId jobId)
+    async Task<bool> IsOrphanedPlan(JobStepPlanKey plan)
     {
-        var job = await _jobStorage!.GetJob(jobId);
+        var job = await _jobStorage!.GetJob(plan.JobId);
         return job.Match(
-            state => _terminalStatuses.Contains(state.Status) || (state.Status is JobStatus.Stopped && state.StopFinalized),
+            state => (!state.HasStoredStepPlan || state.StoredStepPlanIncarnation != plan.Incarnation) &&
+                (_terminalStatuses.Contains(state.Status) || (state.Status is JobStatus.Stopped && state.StopFinalized)),
             error => error is Storage.Jobs.JobError.NotFound,
             _ => false);
     }
@@ -710,29 +712,21 @@ public partial class JobsManager(
         // Window failures are stamped with the injected clock, not the creation clock used by the cutoff.
         var withinFailureRetention = job.WasFailedByUnresolvableJobWindow &&
             job.LastStatusChangeOccurred >= _timeProvider.GetUtcNow() - options.Value.TerminalJobRetention;
-        if (withinFailureRetention)
+        if (_terminalRemovalUnsupported || withinFailureRetention)
         {
             return false;
         }
 
         var removeJob = await RemoveObservedTerminal(job, cutoff);
-        var removed = await removeJob.Match(
-            removed =>
-            {
-                if (!removed)
-                {
-                    logger.SkippedTerminalJobRemoval(job.Id);
-                }
-                return Task.FromResult(removed);
-            },
-            exception =>
-            {
-                logger.FailedToRemoveTerminalJob(job.Id, exception);
-                return Task.FromResult(false);
-            });
-
-        if (!removed)
+        if (removeJob.TryGetException(out var exception))
         {
+            ReportTerminalRemovalFailure(job, exception);
+            return false;
+        }
+
+        if (!removeJob.AsT0)
+        {
+            logger.SkippedTerminalJobRemoval(job.Id);
             return false;
         }
 
@@ -743,6 +737,20 @@ public partial class JobsManager(
             await RemoveExecutionSteps(job.Id, executionId);
         }
         return true;
+    }
+
+    void ReportTerminalRemovalFailure(JobSummary job, Exception exception)
+    {
+        // Window failures require a stronger fence that may be unsupported even where ordinary retention works.
+        if (exception is not NotSupportedException || job.WasFailedByUnresolvableJobWindow)
+        {
+            logger.FailedToRemoveTerminalJob(job.Id, exception);
+        }
+        else if (!_terminalRemovalUnsupported)
+        {
+            _terminalRemovalUnsupported = true;
+            logger.TerminalJobRemovalUnsupported(_jobStorage!.GetType().Name, exception);
+        }
     }
 
     async Task<Catch<bool>> RemoveObservedTerminal(JobSummary job, DateTimeOffset cutoff)
