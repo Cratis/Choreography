@@ -29,9 +29,9 @@ public class MongoDBJobsStorage(
     ICustomSerializers customSerializers,
     IOptions<MongoDBJobsStorageOptions> options) : IJobsStorage
 {
-    Caches _caches = new();
     readonly ILoggerFactory _loggerFactory = NullLoggerFactory.Instance;
     readonly ILogger<MongoDBJobsStorage> _logger = NullLogger<MongoDBJobsStorage>.Instance;
+    Caches _caches = new();
 
     /// <summary>
     /// Initializes a new instance of the <see cref="MongoDBJobsStorage"/> class with logging.
@@ -128,7 +128,10 @@ public class MongoDBJobsStorage(
 
     sealed class Caches
     {
-        // Keyed by the pair itself: a combined string key lets ("org#west", "acme") and ("org", "west#acme") collide.
+        /// <summary>
+        /// Gets the storage per pair. Keyed by the pair itself: a combined string key lets ("org#west", "acme") and
+        /// ("org", "west#acme") collide.
+        /// </summary>
         public ConcurrentDictionary<(string Scope, string Namespace), JobsStorage> StorageByPair { get; } = new();
 
         public ConcurrentDictionary<string, Lazy<OpenedDatabase>> StorageByDatabase { get; } = new(DatabaseNameComparer.Instance);

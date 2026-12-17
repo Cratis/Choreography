@@ -8,7 +8,7 @@ namespace Cratis.Choreography.Storage.MongoDB;
 /// </summary>
 /// <remarks>
 /// MongoDB refuses a database whose name differs from an existing one only by the case of ASCII letters. Letters
-/// outside ASCII are compared exactly, so <c>Café</c> and <c>CafÉ</c> are two databases. A comparer that folds all
+/// outside ASCII are compared exactly, so the names Café and CafÉ are two databases. A comparer that folds all
 /// of Unicode, such as <see cref="StringComparer.OrdinalIgnoreCase"/>, would merge them and share one tenant's
 /// storage with another.
 /// </remarks>
