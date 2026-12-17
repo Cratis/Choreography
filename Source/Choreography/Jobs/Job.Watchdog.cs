@@ -63,6 +63,19 @@ public abstract partial class Job<TRequest, TJobState>
 
         if (!ShouldWatchRunningJob)
         {
+            if (DispatchIsJournaled && State.AppliedStepDispatches.Count != 0)
+            {
+                // Completion may have been persisted just before a checkpoint write failed.
+                try
+                {
+                    await ReconcileDispatchJournal();
+                }
+                catch (Exception exception)
+                {
+                    _logger.WatchdogFailed(exception);
+                    return;
+                }
+            }
             DisposeWatchdog();
             return;
         }
@@ -70,6 +83,24 @@ public abstract partial class Job<TRequest, TJobState>
         using var scope = _logger.BeginJobScope(JobId, JobKey);
         try
         {
+            if (DispatchIsJournaled)
+            {
+                await ReconcileDispatchJournal();
+                if (!ShouldWatchRunningJob || await HoldDispatchUntilResumeHookSucceeds())
+                {
+                    return;
+                }
+                if (State.Progress.IsCompleted && _pendingRetries.Count == 0 && _uncertainDispatches.Count == 0)
+                {
+                    _ = await HandleCompletionResult(await HandleCompletion());
+                    return;
+                }
+                await RetryStepsWhoseResumeStartThrew();
+                await RestartStepsWhoseOwnerIsGone();
+                await FillWindow();
+                return;
+            }
+
             var counted = await Storage.JobSteps.CountByStatus(JobId);
             if (!TryGetCounts(counted, out var counts))
             {
@@ -77,8 +108,9 @@ public abstract partial class Job<TRequest, TJobState>
                 return;
             }
 
+            await SettleDispatchesFromStorage();
             var notDone = counts.Where(_ => !IsDone(_.Key)).Sum(_ => _.Value);
-            if (notDone == 0 && _pendingRetries.Count == 0)
+            if (notDone == 0 && _pendingRetries.Count == 0 && _uncertainDispatches.Count == 0)
             {
                 await FinalizeJobWhoseStepsAreAllDone(counts);
                 return;
@@ -169,21 +201,95 @@ public abstract partial class Job<TRequest, TJobState>
     {
         _watchdogTimer?.Dispose();
         _watchdogTimer = null;
-        _resumeStartFailures.Clear();
+        _uncertainDispatches.Clear();
         _resumeHookFailures = 0;
         _resumeRetryTicksToSkip = 0;
     }
 
-    async Task RetryStepsWhoseResumeStartThrew()
+    /// <summary>
+    /// Settles from storage what a lost reply left open: a failed attempt that is durable is accepted as the outcome the
+    /// report would have been, and a step whose row is gone stops holding a place in the window.
+    /// </summary>
+    /// <returns>A task representing the operation.</returns>
+    async Task SettleDispatchesFromStorage()
     {
-        var tracked = StepsInCurrentStage();
-        _resumeStartFailures.RemoveWhere(id => !tracked.ContainsKey(id));
-        if (_resumeStartFailures.Count == 0)
+        foreach (var stepId in _uncertainDispatches.ToList())
+        {
+            if (await ReadStoredStep(stepId) is not { } stored)
+            {
+                continue;
+            }
+
+            var sent = _attemptsToRun.GetValueOrDefault(stepId, 1);
+            if (stored.Status is JobStepStatus.CompletedWithFailure &&
+                stored.ExecutionStamp == State.ExecutionId &&
+                stored.Attempt >= sent &&
+                !_acceptedOutcomes.Contains((stepId, stored.Attempt)))
+            {
+                _logger.AcceptingDurableFailure(stepId, stored.Attempt);
+                _uncertainDispatches.Remove(stepId);
+                var messages = stored.StatusChanges.LastOrDefault()?.ExceptionMessages?.ToArray() ?? [];
+                _ = await AcceptStepFailure(stepId, stored.Attempt, JobStepResult.Failed(messages));
+            }
+        }
+
+        await ReleasePlacesOfStepsThatAreGone();
+    }
+
+    async Task ReleasePlacesOfStepsThatAreGone()
+    {
+        if (EffectiveMaxActiveSteps is null || _jobStepGrains is null)
         {
             return;
         }
 
-        var retryable = tracked.Where(step => _resumeStartFailures.Contains(step.Key))
+        var window = WindowForCurrentStage();
+        if (window.Waiting.Count == 0)
+        {
+            return;
+        }
+
+        foreach (var stepId in window.Active.ToList())
+        {
+            var read = await TryReadStep(stepId);
+            if (read?.TryGetError(out var error) == true && error is Cratis.Choreography.Storage.Jobs.JobStepError.NotFound)
+            {
+                // A step that succeeded has its row removed. Its report still counts it; the place is free meanwhile.
+                _logger.ReleasingSettledWindowPlace(stepId);
+                _settledInStorage.Add(stepId);
+                _uncertainDispatches.Remove(stepId);
+                window.Active.Remove(stepId);
+            }
+        }
+    }
+
+    async Task<Catch<JobStepState, Cratis.Choreography.Storage.Jobs.JobStepError>?> TryReadStep(JobStepId stepId)
+    {
+        // A step that cannot be read is unknown, and what depends on it waits for the next tick.
+        try
+        {
+            return await Storage.JobSteps.Read<JobStepState>(JobId, stepId);
+        }
+        catch (Exception ex)
+        {
+            _logger.WatchdogFailed(ex);
+            return null;
+        }
+    }
+
+    async Task<JobStepState?> ReadStoredStep(JobStepId stepId) =>
+        await TryReadStep(stepId) is { } read && read.IsSuccess && read.TryGetResult(out var stored) ? stored : null;
+
+    async Task RetryStepsWhoseResumeStartThrew()
+    {
+        var tracked = StepsInCurrentStage();
+        _uncertainDispatches.RemoveWhere(id => !tracked.ContainsKey(id));
+        if (_uncertainDispatches.Count == 0)
+        {
+            return;
+        }
+
+        var retryable = tracked.Where(step => _uncertainDispatches.Contains(step.Key))
             .ToDictionary(step => step.Key, step => step.Value);
         _ = await ResumeCurrentStage(retryable, reportAlreadyRunning: false);
     }
@@ -198,7 +304,7 @@ public abstract partial class Job<TRequest, TJobState>
     /// </remarks>
     async Task CountStepsFromStorageAfterActivation()
     {
-        if (State.Status is not JobStatus.Running || IsStaged)
+        if (DispatchIsJournaled || State.Status is not JobStatus.Running || IsStaged)
         {
             return;
         }

@@ -795,6 +795,12 @@ public partial class JobsManager(
                 logger.FailedToRemoveTerminalJobStepEvidence(jobId, evidenceException);
             }
         }
+
+        if (_jobsStorageForScope is { } storage && executionId is { } dispatchExecution)
+        {
+            // Only remove the observed execution: the job ID may already have been reused.
+            await JobGrainStorageProvider.RemoveDispatchJournal(logger, storage, jobId, dispatchExecution);
+        }
     }
 
     async Task RunBounded<T>(IReadOnlyCollection<T> jobs, int maxConcurrency, Func<T, Task> action, CancellationToken cancellationToken = default)

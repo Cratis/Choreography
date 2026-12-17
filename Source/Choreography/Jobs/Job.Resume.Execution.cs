@@ -30,6 +30,12 @@ public abstract partial class Job<TRequest, TJobState>
             _jobStepGrains = await GetIdAndGrainReferenceForNonCompletedJobSteps();
         }
 
+        if (DispatchIsJournaled)
+        {
+            // Terminal rows may be absent even though a journal outcome is still awaiting application.
+            return null;
+        }
+
         // A prepared job with nothing left to start cannot make progress on its own, so resuming it only puts
         // it back into Running for the next resume to find. That is the same permanent wedge as the state
         // above, reached when the progress for a completed step was never persisted (#3944). The steps
@@ -82,6 +88,20 @@ public abstract partial class Job<TRequest, TJobState>
         // _outcomesCounted is kept, backed by the durable record across activations, so an earlier-counted outcome cannot count twice.
         _accountedByDrain.Clear();
         ResetWindow();
+        if (DispatchIsJournaled)
+        {
+            await EnsureDispatchHook();
+            await RestoreJournaledRetryTracking(_jobStepGrains ??= []);
+            await ReconcileDispatchJournal();
+            if (State.Status is not JobStatus.Running)
+            {
+                return ResumeJobSuccess.JobIsCompleted;
+            }
+            if (State.Progress.IsCompleted || await PrepareStagesForResume())
+            {
+                return await FinalizeInsteadOfResuming();
+            }
+        }
         return await ResumeCurrentStage(StepsInCurrentStage(), reportAlreadyRunning: false);
     }
 

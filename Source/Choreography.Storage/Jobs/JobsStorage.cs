@@ -27,6 +27,11 @@ public record JobsStorage(IJobStorage Jobs, IJobStepStorage JobSteps)
     public IJobStepEvidenceStorage? StepEvidence { get; init; }
 
     /// <summary>
+    /// Gets the optional durable step dispatch journal for the scope.
+    /// </summary>
+    public IJobStepDispatchStorage? StepDispatch { get; init; }
+
+    /// <summary>
     /// Gets the optional storage capability for the unresolvable job window.
     /// </summary>
     public IJobWindowStorage? JobWindow { get; init; }

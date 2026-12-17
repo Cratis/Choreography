@@ -31,7 +31,18 @@ public class a_running_job_with_steps : the_job
         return _job.OnStepFailed(_stepIds[index], JobStepResult.Failed("failed"));
     }
 
+    protected Result<StartJobError> _startResult;
+
     protected static void RequestWasReportedAs(int attempt) => RequestContext.Set(JobStepAttempt.Key, attempt);
+
+    /// <summary>
+    /// Lets a specification arrange how a step answers before the job starts it.
+    /// </summary>
+    /// <param name="index">The index of the step.</param>
+    /// <param name="step">The step.</param>
+    protected virtual void Arrange(int index, Mock<ISomeJobStep> step)
+    {
+    }
 
     async Task Establish()
     {
@@ -44,8 +55,9 @@ public class a_running_job_with_steps : the_job
             step.Setup(_ => _.Start(It.IsAny<GrainId>())).ReturnsAsync(StartJobStepError.AlreadyStarted);
             step.Setup(_ => _.Retry(It.IsAny<GrainId>(), It.IsAny<int>())).ReturnsAsync(Result<StartJobStepError>.Success());
             _steps.Add(step);
+            Arrange(index, step);
         }
-        await _job.Start(new());
+        _startResult = await _job.Start(new());
         foreach (var id in _stepIds)
         {
             StoredJobStep(id).Status = JobStepStatus.Running;

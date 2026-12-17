@@ -209,12 +209,20 @@ public abstract partial class Job<TRequest, TJobState>
     /// </remarks>
     void UncountStopDuringRemoval(JobStepId stepId)
     {
-        if (State.Status is not JobStatus.Removing || !State.StoppedStepsCounted.Remove(stepId))
+        if (State.Status is JobStatus.Removing && UncountStop(stepId))
         {
-            return;
+            _logger.UncountingStopOfEarlierExecution(stepId);
+        }
+    }
+
+    bool UncountStop(JobStepId stepId)
+    {
+        if (!State.StoppedStepsCounted.Remove(stepId))
+        {
+            return false;
         }
         State.Progress.StoppedSteps--;
-        _logger.UncountingStopOfEarlierExecution(stepId);
+        return true;
     }
 
     bool IsDuplicateOutcome(JobStepId stepId, int attempt) =>

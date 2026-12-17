@@ -54,12 +54,14 @@ public partial class JobGrainStorageProvider(IJobsStorage jobsStorage) : IGrainS
                 {
                     await RemoveCompletedExecutionSteps(_logger, jobStepStorage, jobId, stamp);
                     await RemoveEvidence(_logger, storage, jobId, stamp);
+                    await RemoveDispatchJournal(_logger, storage, jobId, stamp);
                 }
             }
             else
             {
                 await HandleCatch(jobStepStorage.RemoveAllForJob(jobId), type, nameof(ClearStateAsync));
                 await RemoveEvidence(_logger, storage, jobId, null);
+                await RemoveDispatchJournal(_logger, storage, jobId, null);
                 await HandleCatch(jobStorage.Remove(jobId), type, nameof(ClearStateAsync));
             }
 
@@ -143,6 +145,31 @@ public partial class JobGrainStorageProvider(IJobsStorage jobsStorage) : IGrainS
         }
     }
 
+    /// <summary>
+    /// Removes the dispatch records for a retired execution or job, logging any removal failure.
+    /// </summary>
+    /// <param name="logger">The logger for cleanup failures.</param>
+    /// <param name="storage">The storage of the job's scope and namespace.</param>
+    /// <param name="jobId">The job ID.</param>
+    /// <param name="executionId">The execution ID, or null to remove all dispatch records for the job.</param>
+    /// <returns>A task that completes after the removal attempt.</returns>
+    internal static async Task RemoveDispatchJournal(ILogger logger, JobsStorage storage, JobId jobId, Guid? executionId)
+    {
+        if (storage.StepDispatch is not { } dispatch)
+        {
+            return;
+        }
+        try
+        {
+            var removed = await (executionId is { } execution ? dispatch.RemoveForExecution(jobId, execution) : dispatch.RemoveForJob(jobId));
+            removed.RethrowError();
+        }
+        catch (Exception exception)
+        {
+            FailedRemovingStepDispatch(logger, exception);
+        }
+    }
+
     static async Task RemoveEvidence(ILogger<JobGrainStorageProvider> logger, JobsStorage storage, JobId jobId, Guid? executionId)
     {
         if (storage.StepEvidence is not { } evidence)
@@ -166,6 +193,9 @@ public partial class JobGrainStorageProvider(IJobsStorage jobsStorage) : IGrainS
 
     [LoggerMessage(LogLevel.Warning, "Could not remove the steps of the removed job {JobId}; they are left for orphan cleanup")]
     static partial void FailedRemovingCompletedExecutionSteps(ILogger<JobGrainStorageProvider> logger, JobId jobId, Exception exception);
+
+    [LoggerMessage(LogLevel.Warning, "Could not remove the step dispatch journal of the removed job")]
+    static partial void FailedRemovingStepDispatch(ILogger logger, Exception exception);
 
     [LoggerMessage(LogLevel.Warning, "Could not remove the step success evidence of the removed job; it stays until the job's execution is cleaned up")]
     static partial void FailedRemovingStepEvidence(ILogger<JobGrainStorageProvider> logger, Exception exception);

@@ -39,6 +39,8 @@ public class the_job : Specification
 
     protected virtual IJobStepEvidenceStorage? CreateEvidenceStore() => null;
 
+    protected virtual IJobStepDispatchStorage? CreateDispatchStore() => null;
+
     /// <summary>
     /// Gets whether every silo of the cluster writes success markers - false stands for a mixed-version cluster mid-upgrade.
     /// </summary>
@@ -63,6 +65,19 @@ public class the_job : Specification
     /// Makes storage fail counting the steps.
     /// </summary>
     protected void StorageCannotCountSteps() => _countingStepStorage.Counts = null;
+
+    /// <summary>
+    /// Makes reading a step answer from the stored steps, as storage does: a step that was removed is not found.
+    /// </summary>
+    protected void ReadAnswersFromStoredSteps() =>
+        _jobStepStorage.Read<JobStepState>(Arg.Any<JobId>(), Arg.Any<JobStepId>()).Returns(call =>
+        {
+            var id = call.ArgAt<JobStepId>(1);
+            var stored = _storedJobStepStates.Find(_ => _.Id.JobStepId == id);
+            return Task.FromResult(stored is null
+                ? Catch<JobStepState, Storage.Jobs.JobStepError>.Failed(Storage.Jobs.JobStepError.NotFound)
+                : Catch<JobStepState, Storage.Jobs.JobStepError>.Success(stored));
+        });
 
     protected int StoredJobStepsWith(JobStepStatus status) => _storedJobStepStates.Count(state => state.Status == status);
 
@@ -162,7 +177,7 @@ public class the_job : Specification
         _jobTypes = Substitute.For<IJobTypes>();
         _countingStepStorage = new(_jobStepStorage);
         _evidenceStore = CreateEvidenceStore();
-        _jobsStorage.GetFor(Arg.Any<string>(), Arg.Any<string>()).Returns(new JobsStorage(_jobStorage, _countingStepStorage) { StepPlans = CreatePlanStore(), StepEvidence = _evidenceStore });
+        _jobsStorage.GetFor(Arg.Any<string>(), Arg.Any<string>()).Returns(new JobsStorage(_jobStorage, _countingStepStorage) { StepPlans = CreatePlanStore(), StepEvidence = _evidenceStore, StepDispatch = CreateDispatchStore() });
         _planStorageSupport = CreatePlanStorageSupport();
 
         // Filtered by status the way the real storage filters, so a step that already completed is not handed back as

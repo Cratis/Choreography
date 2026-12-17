@@ -24,6 +24,17 @@ public class ClusterManifestJobStepSuccessEvidenceSupport(IClusterManifestProvid
 
     /// <inheritdoc/>
     public JobStepSuccessEvidenceSupportState GetSupport(GrainType jobGrainType, IReadOnlyCollection<Type> stepTypes)
+        => GetSupport(jobGrainType, stepTypes, JobStepSuccessEvidenceSupportAttribute.PropertyName, JobStepSuccessEvidenceSupportAttribute.PropertyValue);
+
+    /// <summary>
+    /// Determines whether all silos hosting the given grain types advertise a capability.
+    /// </summary>
+    /// <param name="jobGrainType">The grain type of the job.</param>
+    /// <param name="stepTypes">The step interfaces used by the job.</param>
+    /// <param name="propertyName">The manifest property advertising the capability.</param>
+    /// <param name="propertyValue">The value that indicates support for the capability.</param>
+    /// <returns>The observed support state.</returns>
+    internal JobStepSuccessEvidenceSupportState GetSupport(GrainType jobGrainType, IReadOnlyCollection<Type> stepTypes, string propertyName, string propertyValue)
     {
         // A silo that hosts a step class but not the job class can still remove a step row without a marker,
         // so the step grain types are checked as well. A type that cannot be resolved cannot be proven.
@@ -59,8 +70,8 @@ public class ClusterManifestJobStepSuccessEvidenceSupport(IClusterManifestProvid
                 }
 
                 hosting++;
-                if (!properties.Properties.TryGetValue(JobStepSuccessEvidenceSupportAttribute.PropertyName, out var value) ||
-                    value != JobStepSuccessEvidenceSupportAttribute.PropertyValue)
+                if (!properties.Properties.TryGetValue(propertyName, out var value) ||
+                    value != propertyValue)
                 {
                     return JobStepSuccessEvidenceSupportState.Unsupported;
                 }

@@ -28,6 +28,11 @@ public static class WellKnownTableNames
     public const string JobStepEvidence = "JobStepEvidence";
 
     /// <summary>
+    /// The table holding durable step dispatch records.
+    /// </summary>
+    public const string JobStepDispatch = "JobStepDispatch";
+
+    /// <summary>
     /// The table holding the records of applied patches.
     /// </summary>
     public const string Patches = "Patches";
@@ -36,4 +41,9 @@ public static class WellKnownTableNames
     /// The table holding the versions patching keeps - how far patches have come and which host last patched.
     /// </summary>
     public const string PatchVersions = "PatchVersions";
+
+    /// <summary>
+    /// The name of the table storing each job's dispatch execution fence.
+    /// </summary>
+    public const string JobDispatchExecutions = "JobDispatchExecutions";
 }
