@@ -34,6 +34,11 @@ public static class WellKnownCollectionNames
     public const string JobStepEvidence = "job-step-evidence";
 
     /// <summary>
+    /// The name of the collection holding durable step dispatch records.
+    /// </summary>
+    public const string JobStepDispatch = "job-step-dispatch";
+
+    /// <summary>
     /// The name of the collection holding the records of applied patches.
     /// </summary>
     public const string Patches = "patches";

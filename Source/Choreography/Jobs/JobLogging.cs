@@ -140,6 +140,9 @@ public static partial class JobLogMessages
     [LoggerMessage(LogLevel.Warning, "Job failed starting job step {JobStepId}")]
     public static partial void FailedStartingJobStep(this ILogger<IJob> logger, Exception ex, JobStepId jobStepId);
 
+    [LoggerMessage(LogLevel.Warning, "Job could not tell whether job step {JobStepId} took its start or retry; it keeps its place and the same attempt is sent again")]
+    public static partial void KeepingUncertainDispatch(this ILogger<IJob> logger, Exception ex, JobStepId jobStepId);
+
     [LoggerMessage(LogLevel.Debug, "Job step {JobStepId} was already started. Outcome: {Outcome}")]
     public static partial void JobStepWasAlreadyStarted(this ILogger<IJob> logger, JobStepId jobStepId, StartJobStepError outcome);
 
@@ -229,6 +232,12 @@ public static partial class JobLogMessages
 
     [LoggerMessage(LogLevel.Debug, "Ignoring an outcome of step {StepId} attempt {Attempt} that was already accounted for")]
     internal static partial void IgnoringDuplicateOutcome(this ILogger<IJob> logger, JobStepId stepId, int attempt);
+
+    [LoggerMessage(LogLevel.Information, "Job accepts the failure of attempt {Attempt} of job step {JobStepId} from storage")]
+    internal static partial void AcceptingDurableFailure(this ILogger<IJob> logger, JobStepId jobStepId, int attempt);
+
+    [LoggerMessage(LogLevel.Information, "Job frees the window place of job step {JobStepId}, which is settled in storage")]
+    internal static partial void ReleasingSettledWindowPlace(this ILogger<IJob> logger, JobStepId jobStepId);
 
     [LoggerMessage(LogLevel.Debug, "Ignoring a stop of step {StepId} that was already counted")]
     internal static partial void IgnoringStopAlreadyCounted(this ILogger<IJob> logger, JobStepId stepId);

@@ -1,6 +1,8 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
+using Cratis.Choreography.Jobs.Placement;
+using Cratis.Choreography.Storage.Jobs;
 using Cratis.Monads;
 
 namespace Cratis.Choreography.Jobs;
@@ -44,25 +46,34 @@ public abstract partial class Job<TRequest, TJobState>
                 return Result.Failed<int, RetryFailedStepsError>(RetryFailedStepsError.CouldNotPersist);
             }
 
-            var getFailed = await Storage.JobSteps.GetForJob(JobId, JobStepStatus.CompletedWithFailure);
+            var journal = await GetRetryableDispatches();
+            var getFailed = journal is null
+                ? await Storage.JobSteps.GetForJob(JobId, JobStepStatus.CompletedWithFailure)
+                : await Storage.JobSteps.GetForJob(JobId);
             getFailed.RethrowError();
-            var failed = getFailed.AsT0;
+            var failed = journal is null ? getFailed.AsT0 : getFailed.AsT0.RemoveAll(step => !journal.ContainsKey(step.Id.JobStepId));
             if (failed.Count == 0)
             {
                 return Result.Success<int, RetryFailedStepsError>(0);
             }
 
-            var counted = (Progress: State.Progress with { }, Outcomes: State.CompletedStepsCounted.ToList());
+            var counted = (Progress: State.Progress with { }, Outcomes: State.CompletedStepsCounted.ToList(), Dispatches: State.AppliedStepDispatches);
             var written = await WriteOrUndo(
                 () =>
                 {
                     UncountFailures(failed);
+                    if (journal is not null)
+                    {
+                        var retryAt = DateTimeOffset.UtcNow;
+                        var retryDecisions = failed.Select(step => new AppliedJobStepDispatch(step.Id.JobStepId, journal[step.Id.JobStepId].Attempt, retryAt));
+                        State.AppliedStepDispatches = [.. State.AppliedStepDispatches.Where(_ => !journal.ContainsKey(_.StepId)), .. retryDecisions];
+                    }
                     StatusChanged(JobStatus.Running);
                 },
                 JobStatus.CompletedWithFailures);
             if (written.TryGetException(out _))
             {
-                (State.Progress, State.CompletedStepsCounted) = counted;
+                (State.Progress, State.CompletedStepsCounted, State.AppliedStepDispatches) = counted;
                 DeactivateOnIdleDuringShutdown();
                 return Result.Failed<int, RetryFailedStepsError>(RetryFailedStepsError.CouldNotPersist);
             }
@@ -74,15 +85,28 @@ public abstract partial class Job<TRequest, TJobState>
             {
                 var stepId = step.Id.JobStepId;
                 _jobStepGrains[stepId] = GetJobStepGrain(step);
-                _attemptsToRun[stepId] = step.Attempt + 1;
+                _attemptsToRun[stepId] = (journal?.GetValueOrDefault(stepId)?.Attempt ?? step.Attempt) + 1;
                 _acceptedOutcomes.RemoveWhere(_ => _.StepId == stepId);
             }
             TrackStagesOf(failed);
             _countsFromStorage = false;
 
             var window = SelectWindow(failed.ToDictionary(step => step.Id.JobStepId, step => _jobStepGrains[step.Id.JobStepId]));
-            _ = await StartAndSubscribeToJobSteps(this.GetGrainId(), window);
-            return Result.Success<int, RetryFailedStepsError>(failed.Count);
+            var started = await StartAndSubscribeToJobSteps(this.GetGrainId(), window);
+            if (started.IsSuccess && !(DispatchIsJournaled && window.Keys.Any(_uncertainDispatches.Contains)))
+            {
+                return Result.Success<int, RetryFailedStepsError>(failed.Count);
+            }
+
+            // The failed starts freed window slots. Dispatch waiting retries before checking for completion so they
+            // can proceed even without a watchdog or another step reporting an outcome.
+            foreach (var stepId in window.Keys)
+            {
+                await AdvanceStagesAfter(stepId);
+            }
+            await FillWindow();
+            _ = await HandleCompletionResult(await HandleCompletion());
+            return Result.Failed<int, RetryFailedStepsError>(RetryFailedStepsError.CouldNotStart);
         }
         catch (Exception ex)
         {
@@ -163,6 +187,19 @@ public abstract partial class Job<TRequest, TJobState>
         return TimeSpan.FromTicks((long)Math.Min(ticks, Math.Max(options.MaxStepRetryBackoff.Ticks, options.StepRetryBackoff.Ticks)));
     }
 
+    async Task<IReadOnlyDictionary<JobStepId, JobStepDispatchRecord>?> GetRetryableDispatches()
+    {
+        if (!DispatchIsJournaled)
+        {
+            return null;
+        }
+        var store = Storage.StepDispatch ?? throw new InvalidOperationException("The step dispatch journal is unavailable.");
+        var read = await store.Read(JobId, State.ExecutionId!.Value);
+        read.RethrowError();
+        return read.AsT0.Where(record => record.Outcome is JobStepDispatchOutcome.Failed or JobStepDispatchOutcome.NotLaunched)
+            .ToDictionary(record => record.StepId);
+    }
+
     bool DecidesToRetry(JobStepId stepId, JobStepResult result, int attempt)
     {
         if (State.Status is not (JobStatus.Running or JobStatus.StartingSteps) || _jobStepGrains?.ContainsKey(stepId) != true)
@@ -184,17 +221,27 @@ public abstract partial class Job<TRequest, TJobState>
     async Task RetryStep(JobStepId stepId, IJobStep step, int attempt)
     {
         Result<StartJobStepError> started;
+        _attemptsToRun[stepId] = attempt;
         try
         {
             using (JobExecutionGeneration.Carry(ExecutionGeneration()))
             {
-                started = await step.Retry(this.GetGrainId(), attempt);
+                started = await SendDispatch(stepId, step, this.GetGrainId(), attempt);
             }
         }
         catch (Exception ex)
         {
-            _logger.FailedStartingJobStep(ex, stepId);
-            await CountFailureOfRetryThatCouldNotStart(stepId);
+            if (!DispatchIsJournaled && (ex is NoEligibleJobWorker || !WatchdogIsEnabled))
+            {
+                _logger.FailedStartingJobStep(ex, stepId);
+                await CountFailureOfRetryThatCouldNotStart(stepId, attempt);
+                return;
+            }
+
+            // The retry may have reached the step despite the exception: the step keeps its place and the watchdog
+            // sends the same attempt again.
+            _logger.KeepingUncertainDispatch(ex, stepId);
+            _uncertainDispatches.Add(stepId);
             return;
         }
 
@@ -209,8 +256,14 @@ public abstract partial class Job<TRequest, TJobState>
             return;
         }
 
+        if (DispatchIsJournaled)
+        {
+            // Only a journaled terminal outcome settles this retry. An RPC error is not an outcome.
+            _uncertainDispatches.Add(stepId);
+            return;
+        }
         _logger.FailedStartingJobStep(stepId, error);
-        await CountFailureOfRetryThatCouldNotStart(stepId);
+        await CountFailureOfRetryThatCouldNotStart(stepId, attempt);
     }
 
     void ScheduleStepRetry(JobStepId stepId, int failedAttempt)
@@ -241,8 +294,10 @@ public abstract partial class Job<TRequest, TJobState>
             });
     }
 
-    async Task CountFailureOfRetryThatCouldNotStart(JobStepId stepId)
+    async Task CountFailureOfRetryThatCouldNotStart(JobStepId stepId, int attempt)
     {
+        // The failed row the attempt leaves behind is this outcome; it is not counted again from storage.
+        _acceptedOutcomes.Add((stepId, attempt));
         OutcomeCounted(stepId);
         State.Progress.FailedSteps++;
         CountStepOutcomeInStage(stepId, succeeded: false);

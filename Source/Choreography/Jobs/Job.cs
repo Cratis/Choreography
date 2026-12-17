@@ -22,6 +22,7 @@ namespace Cratis.Choreography.Jobs;
 [ResourceOptimizedPlacement]
 [JobStepPlanStorageSupport]
 [JobStepSuccessEvidenceSupport]
+[JobStepDispatchSupport]
 public abstract partial class Job<TRequest, TJobState> : Grain<TJobState>, IJob<TRequest>, IJobDrain
     where TRequest : class, IJobRequest
     where TJobState : JobState
@@ -143,12 +144,17 @@ public abstract partial class Job<TRequest, TJobState> : Grain<TJobState>, IJob<
         if (JobIsPrepared())
         {
             _jobStepGrains = await GetIdAndGrainReferenceForNonCompletedJobSteps();
+            if (DispatchIsJournaled)
+            {
+                await RestoreJournaledRetryTracking(_jobStepGrains);
+            }
             await CountStepsFromStorageAfterActivation();
         }
 
         // Only a watchdog can settle a cold activation's hook; without one, dispatch keeps today's behavior.
         _resumeHookOwed = JobIsRunning() && WatchdogIsEnabled;
-        if (State.Status is JobStatus.Running || IsStartupWhoseResumeHookIsOwed)
+        if (State.Status is JobStatus.Running || IsStartupWhoseResumeHookIsOwed ||
+            (DispatchIsJournaled && State.AppliedStepDispatches.Count != 0))
         {
             EnsureWatchdog(WatchdogStartupDelay);
         }

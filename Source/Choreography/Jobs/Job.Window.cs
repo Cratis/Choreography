@@ -11,6 +11,7 @@ public abstract partial class Job<TRequest, TJobState>
 {
     readonly HashSet<JobStepId> _started = [];
     readonly HashSet<JobStepId> _inFlight = [];
+    readonly HashSet<JobStepId> _settledInStorage = [];
     StepWindow? _stepWindow;
 
     /// <summary>
@@ -42,6 +43,9 @@ public abstract partial class Job<TRequest, TJobState>
         }
 
         var room = max - WindowForCurrentStage().Active.Count;
+        candidates = candidates
+            .Where(candidate => !_settledInStorage.Contains(candidate.Key))
+            .ToDictionary(candidate => candidate.Key, candidate => candidate.Value);
         var selected = candidates
             .Where(candidate => HoldsWindowPlace(candidate.Key))
             .ToDictionary(candidate => candidate.Key, candidate => candidate.Value);
@@ -87,6 +91,7 @@ public abstract partial class Job<TRequest, TJobState>
         _stepWindow?.Active.Remove(stepId);
         _started.Remove(stepId);
         _inFlight.Remove(stepId);
+        _settledInStorage.Remove(stepId);
     }
 
     void ClearTrackedSteps()
@@ -100,6 +105,7 @@ public abstract partial class Job<TRequest, TJobState>
         _stepWindow = null;
         _started.Clear();
         _inFlight.Clear();
+        _settledInStorage.Clear();
     }
 
     StepWindow WindowForCurrentStage()
@@ -124,7 +130,10 @@ public abstract partial class Job<TRequest, TJobState>
         {
             if (HoldsWindowPlace(stepId))
             {
-                window.Active.Add(stepId);
+                if (!_settledInStorage.Contains(stepId))
+                {
+                    window.Active.Add(stepId);
+                }
             }
             else if (!_pendingRetries.ContainsKey(stepId) && IsInWindowStage(stepId, scope.Stage, scope.IsStaged))
             {

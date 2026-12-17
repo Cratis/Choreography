@@ -11,6 +11,7 @@
     </PropertyGroup>
     <ItemGroup>
         <Compile Include="../Choreography.Storage.Specs/Jobs/given/execution_fencing.cs" Link="Jobs/given/execution_fencing.cs" />
+        <Compile Include="../Choreography.Storage.Specs/Jobs/given/step_dispatch_contract.cs" Link="Jobs/given/step_dispatch_contract.cs" />
         <Compile Include="../Choreography.Storage.Specs/Jobs/given/step_evidence_contract.cs" Link="Jobs/given/step_evidence_contract.cs" />
         <ProjectReference Include="../Choreography/Choreography.csproj" />
         <ProjectReference Include="../Choreography.Storage/Choreography.Storage.csproj" />

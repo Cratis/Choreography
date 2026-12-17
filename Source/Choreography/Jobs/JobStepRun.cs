@@ -24,6 +24,7 @@ internal sealed class JobStepRun(long id, TaskScheduler scheduler, long? generat
     readonly TaskCompletionSource _startup = new(TaskCreationOptions.RunContinuationsAsynchronously);
     readonly CancellationTokenSource _admissionClosed = new();
     readonly TaskCompletionSource _stopClaimed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    readonly TaskCompletionSource _journalPersistenceSettled = new(TaskCreationOptions.RunContinuationsAsynchronously);
     int _admittedCallbacks;
     TaskCompletionSource? _callbacksSettled;
 
@@ -52,6 +53,11 @@ internal sealed class JobStepRun(long id, TaskScheduler scheduler, long? generat
     /// started by a job that does not send one.
     /// </summary>
     public long? Generation { get; } = generation;
+
+    /// <summary>
+    /// Gets the fenced journal record owned by this run, if its dispatch was journaled.
+    /// </summary>
+    public JobStepDispatchIdentity? DispatchIdentity { get; init; }
 
     /// <summary>
     /// Gets the token the run's work is cancelled through.
@@ -94,6 +100,11 @@ internal sealed class JobStepRun(long id, TaskScheduler scheduler, long? generat
     public Task DeliverySettled { get; set; } = Task.CompletedTask;
 
     /// <summary>
+    /// Gets the task that finishes when delivery has settled the journal write, before it reports to the job.
+    /// </summary>
+    public Task JournalPersistenceSettled => _journalPersistenceSettled.Task;
+
+    /// <summary>
     /// Gets or sets the task that finishes a stop of the run: it waits for the work, claims the outcome, delivers
     /// it and removes the step if its job is removed. Null until the run is stopped; there is only ever one.
     /// </summary>
@@ -114,6 +125,11 @@ internal sealed class JobStepRun(long id, TaskScheduler scheduler, long? generat
     /// Gets the outcome of the run, once recorded. It is recorded once and never replaced.
     /// </summary>
     public JobStepResult? Outcome { get; private set; }
+
+    /// <summary>
+    /// Gets or sets the terminal result once the attempt journal is durable. The journal may reject the original payload.
+    /// </summary>
+    public JobStepResult? JournaledOutcome { get; set; }
 
     /// <summary>
     /// Gets a value indicating whether the delivery of the outcome has been claimed.
@@ -157,6 +173,11 @@ internal sealed class JobStepRun(long id, TaskScheduler scheduler, long? generat
     /// Records that a stop has claimed the outcome, or that there is nothing for it to claim.
     /// </summary>
     public void Claimed() => _stopClaimed.TrySetResult();
+
+    /// <summary>
+    /// Records that delivery persisted the journal or will not write to it again.
+    /// </summary>
+    public void JournalPersistenceFinished() => _journalPersistenceSettled.TrySetResult();
 
     /// <summary>
     /// Records that the run's work has been launched and owns its outcome.
