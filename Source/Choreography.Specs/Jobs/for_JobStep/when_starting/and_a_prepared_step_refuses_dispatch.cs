@@ -21,13 +21,17 @@ public class and_a_prepared_step_refuses_dispatch : given.a_job_step_left_schedu
     async Task Establish()
     {
         _persistedState.Status = JobStepStatus.Unknown;
-        _persistedState.ExecutionStamp = _execution;
         var storage = Substitute.For<IJobsStorage>();
         storage.GetFor("event-store", "namespace").Returns(new JobsStorage(Substitute.For<IJobStorage>(), Substitute.For<IJobStepStorage>())
         {
             StepDispatch = _journal
         });
-        _silo.AddService(storage);
+        _silo.ServiceProvider.AddService(storage);
+        _silo.ServiceProvider.AddService(Serialization.CratisJsonSerializer.CreateSerializerOptions());
+        using (JobExecutionStamp.Carry(_execution))
+        {
+            (await _jobStep.Prepare(new given.SomeRequest())).IsSuccess.ShouldBeTrue();
+        }
         (await _journal.RecordDispatch(_jobId, _execution, _jobStepId, 1)).AsT0.ShouldBeTrue();
 
         // The worker positively refuses to enqueue a second task; this is not a timed-out dispatch.

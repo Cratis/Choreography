@@ -22,7 +22,7 @@ public class and_measuring_dispatch_journal_writes : given.the_job
         for (var index = 0; index < StepCount; index++)
         {
             var step = AddJobStep(JobStepId.New());
-            step.Setup(_ => _.Start(It.IsAny<GrainId>())).ReturnsAsync(Result<StartJobStepError>.Success());
+            step.Setup(_ => _.Start(It.IsAny<GrainId>())).ReturnsAsync(StartJobStepError.AlreadyStarted);
         }
         _job.BeforeDispatching = _ =>
         {
@@ -41,7 +41,7 @@ public class and_measuring_dispatch_journal_writes : given.the_job
     [Fact]
     void should_write_one_intent_and_one_confirmation_for_each_dispatched_step()
     {
-        _started.IsSuccess.ShouldBeTrue();
+        _started.ShouldEqual(Result<StartJobError>.Success());
         var intents = _store.ReceivedCalls().Count(call => call.GetMethodInfo().Name == nameof(IJobStepDispatchStorage.RecordDispatch));
         var confirmations = _store.ReceivedCalls().Count(call => call.GetMethodInfo().Name == nameof(IJobStepDispatchStorage.RecordConfirmed));
         TestContext.Current.TestOutputHelper?.WriteLine($"{StepCount} steps: {intents} dispatch intents, {confirmations} confirmations, {Writes} full job writes.");

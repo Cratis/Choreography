@@ -13,7 +13,7 @@ public class and_the_step_confirmed_it_never_launched : given.a_job_with_a_journ
     async Task Establish()
     {
         await RecordNotLaunched(1);
-        _failed.Setup(_ => _.Retry(It.IsAny<GrainId>(), 2)).ReturnsAsync(Result<StartJobStepError>.Success());
+        _failed.Setup(_ => _.Retry(It.IsAny<GrainId>(), 2)).ReturnsAsync(StartJobStepError.AlreadyStarted);
     }
 
     async Task Because() => _result = await _job.RetryFailed();
@@ -21,7 +21,7 @@ public class and_the_step_confirmed_it_never_launched : given.a_job_with_a_journ
     [Fact]
     void should_reopen_and_run_the_confirmed_non_start()
     {
-        _result.AsT0.ShouldEqual(1);
+        _result.ShouldEqual(Result.Success<int, RetryFailedStepsError>(1));
         _job.CurrentState.Status.ShouldEqual(JobStatus.Running);
         _failed.Verify(_ => _.Retry(It.IsAny<GrainId>(), 2), Times.Once);
     }
