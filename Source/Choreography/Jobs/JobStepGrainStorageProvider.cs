@@ -66,7 +66,7 @@ public class JobStepGrainStorageProvider(IJobsStorage jobsStorage, TimeSpan writ
         if (grainId.TryGetGuidKey(out var jobStepId, out var keyExtension))
         {
             var key = (JobStepKey)keyExtension!;
-            var jobStepStorage = jobsStorage.GetFor(key.Scope, key.Namespace).JobSteps;
+            var jobStepStorage = (await jobsStorage.ResolveAsync(key.Scope, key.Namespace)).JobSteps;
 
             var readStateResult = await jobStepStorage.Read<T>(key.JobId, jobStepId);
 

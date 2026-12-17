@@ -67,7 +67,7 @@ public partial class JobsManager(
     IGrainTimer? _cleanupTimer;
 
     /// <inheritdoc/>
-    public override Task OnActivateAsync(CancellationToken cancellationToken)
+    public override async Task OnActivateAsync(CancellationToken cancellationToken)
     {
         this.GetPrimaryKeyLong(out var key);
         _key = key!;
@@ -77,13 +77,12 @@ public partial class JobsManager(
         var applicationLifetime = ServiceProvider.GetRequiredService<IHostApplicationLifetime>();
         _rehydrationCancellation = CancellationTokenSource.CreateLinkedTokenSource(applicationLifetime.ApplicationStopping);
 
-        _jobsStorageForScope = jobsStorage.GetFor(_key.Scope, _key.Namespace);
+        _jobsStorageForScope = await jobsStorage.ResolveAsync(_key.Scope, _key.Namespace, cancellationToken);
         _jobStorage = _jobsStorageForScope.Jobs;
         _jobStepStorage = _jobsStorageForScope.JobSteps;
 
         var cleanupCadence = options.Value.CleanupCadence;
         _cleanupTimer = this.RegisterGrainTimer(_ => RunScheduledCleanup(), new GrainTimerCreationOptions(cleanupCadence, cleanupCadence));
-        return Task.CompletedTask;
     }
 
     /// <inheritdoc/>

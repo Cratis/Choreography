@@ -14,6 +14,11 @@ public static class WellKnownCollectionNames
     public const string Jobs = "jobs";
 
     /// <summary>
+    /// The name of the collection holding the namespaces that use the database.
+    /// </summary>
+    public const string Namespaces = "namespaces";
+
+    /// <summary>
     /// The name of the collection holding job step state.
     /// </summary>
     public const string JobSteps = "job-steps";

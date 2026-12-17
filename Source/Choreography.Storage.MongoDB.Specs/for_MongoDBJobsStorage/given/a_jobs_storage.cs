@@ -3,6 +3,7 @@
 
 using Cratis.Choreography.Jobs;
 using Cratis.Choreography.Storage.MongoDB.Serialization;
+using Cratis.Choreography.Tenancy;
 using Microsoft.Extensions.Options;
 using MongoDB.Driver;
 
@@ -14,26 +15,51 @@ public class a_jobs_storage : Specification
     protected RecordingLogger _logger;
     protected MongoDBJobsStorage _storage;
 
+    private protected InMemoryNamespaceRecords _namespaceRecords;
+
     protected virtual IReadOnlyList<string> ExistingDatabases => ["admin"];
 
     protected virtual Func<string, string, string>? Resolver => null;
 
+    protected virtual ITenancy? Tenancy => null;
+
+    protected virtual bool HoldsJobs => false;
+
+    private protected virtual IReadOnlyList<NamespaceRecord> ExistingRecords => [];
+
     void Establish()
     {
         _client = Substitute.For<IMongoClient>();
-        _client.ListDatabaseNames(Arg.Any<CancellationToken>()).Returns(_ =>
+        _client.ListDatabaseNames(Arg.Any<CancellationToken>()).Returns(_ => DatabaseNamesCursor());
+        _client.ListDatabaseNamesAsync(Arg.Any<CancellationToken>()).Returns(_ => DatabaseNamesCursor());
+        _client.GetDatabase(Arg.Any<string>(), Arg.Any<MongoDatabaseSettings>()).Returns(call =>
         {
-            var cursor = Substitute.For<IAsyncCursor<string>>();
-            cursor.MoveNext(Arg.Any<CancellationToken>()).Returns(true, false);
-            cursor.Current.Returns(ExistingDatabases);
-            return cursor;
+            var database = Substitute.For<IMongoDatabase>();
+            database.DatabaseNamespace.Returns(new DatabaseNamespace(call.ArgAt<string>(0)));
+            return database;
         });
+        var services = Substitute.For<IServiceProvider>();
+        services.GetService(typeof(ITenancy)).Returns(Tenancy);
+        _namespaceRecords = new(ExistingRecords, HoldsJobs);
         _logger = new RecordingLogger();
         _storage = new(
             _client,
             Substitute.For<IJobTypes>(),
             Substitute.For<ICustomSerializers>(),
             Options.Create(new MongoDBJobsStorageOptions { DatabaseNameResolver = Resolver }),
-            _logger);
+            _logger,
+            services)
+        {
+            NamespaceRecordsFor = database => _namespaceRecords.For(database.DatabaseNamespace.DatabaseName)
+        };
+    }
+
+    protected IAsyncCursor<string> DatabaseNamesCursor()
+    {
+        var cursor = Substitute.For<IAsyncCursor<string>>();
+        cursor.MoveNext(Arg.Any<CancellationToken>()).Returns(true, false);
+        cursor.MoveNextAsync(Arg.Any<CancellationToken>()).Returns(true, false);
+        cursor.Current.Returns(ExistingDatabases);
+        return cursor;
     }
 }

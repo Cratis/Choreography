@@ -13,6 +13,19 @@ namespace Cratis.Choreography.Jobs;
 internal static class CanonicalNamespaceExtensions
 {
     /// <summary>
+    /// Resolves jobs storage asynchronously when the implementation supports it.
+    /// </summary>
+    /// <param name="storage">The jobs storage.</param>
+    /// <param name="scope">The storage scope.</param>
+    /// <param name="namespace">The requested namespace.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The storage for the scope and namespace.</returns>
+    internal static ValueTask<JobsStorage> ResolveAsync(this IJobsStorage storage, string scope, string @namespace, CancellationToken cancellationToken = default) =>
+        storage is IAsyncJobsStorage asyncStorage
+            ? asyncStorage.GetForAsync(scope, @namespace, cancellationToken)
+            : new(storage.GetFor(scope, @namespace));
+
+    /// <summary>
     /// Gets the storage-provided spelling when available.
     /// </summary>
     /// <param name="storage">The jobs storage.</param>
