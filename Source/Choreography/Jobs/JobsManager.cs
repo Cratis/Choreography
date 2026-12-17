@@ -734,7 +734,7 @@ public partial class JobsManager(
         // Clear only the legacy steps observed before the job ID was released.
         if (unstampedSteps.Count > 0)
         {
-            await RemoveTerminalJobSteps(job.Id, _jobStepStorage!.RemoveUnstampedForJob(job.Id, unstampedSteps));
+            await RemoveTerminalJobSteps(job.Id, UnstampedStepRemoval.Remove(logger, _jobStepStorage!, job.Id, unstampedSteps));
         }
         if (job.ExecutionId is { } executionId)
         {
