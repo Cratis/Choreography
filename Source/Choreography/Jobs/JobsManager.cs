@@ -57,6 +57,7 @@ public partial class JobsManager(
     bool _rehydrationActive;
     bool _rehydrationRequested;
     bool _terminalRemovalUnsupported;
+    bool _forwardingLogged;
     JobsStorage? _jobsStorageForScope;
     IJobStorage? _jobStorage;
     IJobStepStorage? _jobStepStorage;
@@ -115,22 +116,36 @@ public partial class JobsManager(
     public Task<Result<JobId, StartJobError>> Start<TJob, TRequest>(TRequest request)
         where TJob : IJob<TRequest>
         where TRequest : class, IJobRequest
-        => Start<TJob, TRequest>(JobId.New(), request);
+    {
+        if (CanonicalManager() is { } canonical)
+        {
+            return canonical.Start<TJob, TRequest>(request);
+        }
+
+        return StartJob<TJob, TRequest>(JobId.New(), request);
+    }
 
     /// <inheritdoc/>
-    public async Task<Result<JobId, StartJobError>> Start<TJob, TRequest>(JobId jobId, TRequest request)
+    public Task<Result<JobId, StartJobError>> Start<TJob, TRequest>(JobId jobId, TRequest request)
         where TJob : IJob<TRequest>
         where TRequest : class, IJobRequest
     {
-        using var scope = logger.BeginJobsManagerScope(_key);
-        logger.StartingJob(jobId);
+        if (CanonicalManager() is { } canonical)
+        {
+            return canonical.Start<TJob, TRequest>(jobId, request);
+        }
 
-        return await JobStarter.Start<TJob, TRequest>(GrainFactory, new JobKey(_key.Scope, _key.Namespace), jobId, request);
+        return StartJob<TJob, TRequest>(jobId, request);
     }
 
     /// <inheritdoc/>
     public async Task<bool> Resume(JobId jobId)
     {
+        if (CanonicalManager() is { } canonical)
+        {
+            return await canonical.Resume(jobId);
+        }
+
         using var scope = logger.BeginJobsManagerScope(_key);
 
         logger.ResumingJob(jobId);
@@ -141,6 +156,11 @@ public partial class JobsManager(
     /// <inheritdoc/>
     public async Task<Result<ResumeJobSuccess, ResumeJobError>> ResumeIfRunning(JobId jobId)
     {
+        if (CanonicalManager() is { } canonical)
+        {
+            return await canonical.ResumeIfRunning(jobId);
+        }
+
         using var scope = logger.BeginJobsManagerScope(_key);
 
         logger.ResumingJobIfRunning(jobId);
@@ -161,6 +181,11 @@ public partial class JobsManager(
     /// <inheritdoc/>
     public Task Rehydrate()
     {
+        if (CanonicalManager() is { } canonical)
+        {
+            return canonical.Rehydrate();
+        }
+
         // This grain is reentrant: share both preparation and the background drain, but never make callers
         // wait for a backlog which can take longer than their grain response timeout.
         if (_rehydrationPreparation?.IsCompleted == false)
@@ -178,6 +203,11 @@ public partial class JobsManager(
     /// <inheritdoc/>
     public async Task<Cratis.Monads.Result<StopJobError>> Stop(JobId jobId)
     {
+        if (CanonicalManager() is { } canonical)
+        {
+            return await canonical.Stop(jobId);
+        }
+
         using var scope = logger.BeginJobsManagerScope(_key);
 
         logger.StoppingJob(jobId);
@@ -197,6 +227,11 @@ public partial class JobsManager(
     /// <inheritdoc/>
     public async Task<Result<int, RetryFailedStepsError>> RetryFailedSteps(JobId jobId)
     {
+        if (CanonicalManager() is { } canonical)
+        {
+            return await canonical.RetryFailedSteps(jobId);
+        }
+
         using var scope = logger.BeginJobsManagerScope(_key);
 
         logger.RetryingFailedSteps(jobId);
@@ -207,6 +242,12 @@ public partial class JobsManager(
     /// <inheritdoc/>
     public async Task Delete(JobId jobId)
     {
+        if (CanonicalManager() is { } canonical)
+        {
+            await canonical.Delete(jobId);
+            return;
+        }
+
         using var scope = logger.BeginJobsManagerScope(_key);
 
         logger.DeletingJob(jobId);
@@ -232,6 +273,11 @@ public partial class JobsManager(
         where TJob : IJob<TRequest>
         where TRequest : class, IJobRequest
     {
+        if (CanonicalManager() is { } canonical)
+        {
+            return await canonical.GetJobsOfType<TJob, TRequest>();
+        }
+
         var getJobs = await _jobStorage!.GetJobs<TJob, JobState>();
         return await getJobs.Match(
             Task.FromResult,
@@ -250,6 +296,11 @@ public partial class JobsManager(
     /// <inheritdoc/>
     public async Task<IImmutableList<JobState>> GetJobs(JobQuery query)
     {
+        if (CanonicalManager() is { } canonical)
+        {
+            return await canonical.GetJobs(query);
+        }
+
         var getJobs = await _jobStorage!.GetJobs(query);
         return await getJobs.Match(
             Task.FromResult,
@@ -263,6 +314,11 @@ public partial class JobsManager(
     /// <inheritdoc/>
     public async Task<IImmutableList<JobState>> GetAllJobs()
     {
+        if (CanonicalManager() is { } canonical)
+        {
+            return await canonical.GetAllJobs();
+        }
+
         var getJobs = await _jobStorage!.GetJobs();
         return await getJobs.Match(
             Task.FromResult,
@@ -274,7 +330,15 @@ public partial class JobsManager(
     }
 
     /// <inheritdoc/>
-    public Task CleanupDeadJobs() => CleanupDeadJobs(drainTerminalBacklog: true);
+    public Task CleanupDeadJobs()
+    {
+        if (CanonicalManager() is { } canonical)
+        {
+            return canonical.CleanupDeadJobs();
+        }
+
+        return CleanupDeadJobs(drainTerminalBacklog: true);
+    }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     static IDisposable ObserveDeactivation(IGrainContext grainContext, CancellationTokenSource cancellation)
@@ -407,9 +471,41 @@ public partial class JobsManager(
         while (drainTerminalBacklog && !_terminalRemovalUnsupported);
     }
 
+    IJobsManager? CanonicalManager()
+    {
+        var canonical = jobsStorage.CanonicalNamespaceFor(_key.Scope, _key.Namespace);
+        if (string.Equals(canonical, _key.Namespace, StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        if (!_forwardingLogged)
+        {
+            _forwardingLogged = true;
+            logger.ForwardingToCanonicalNamespace(_key.Scope, _key.Namespace, canonical);
+        }
+
+        return GrainFactory.GetJobsManager(_key.Scope, canonical);
+    }
+
+    async Task<Result<JobId, StartJobError>> StartJob<TJob, TRequest>(JobId jobId, TRequest request)
+        where TJob : IJob<TRequest>
+        where TRequest : class, IJobRequest
+    {
+        using var scope = logger.BeginJobsManagerScope(_key);
+        logger.StartingJob(jobId);
+
+        return await JobStarter.Start<TJob, TRequest>(GrainFactory, new JobKey(_key.Scope, _key.Namespace), jobId, request);
+    }
+
     async Task RunScheduledCleanup()
     {
-        await CleanupDeadJobs();
+        if (CanonicalManager() is not null)
+        {
+            return;
+        }
+
+        await CleanupDeadJobs(drainTerminalBacklog: true);
         await CleanupUnresolvableJobs(options.Value);
     }
 

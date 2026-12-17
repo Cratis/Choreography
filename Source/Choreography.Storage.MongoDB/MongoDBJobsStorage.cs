@@ -15,9 +15,10 @@ namespace Cratis.Choreography.Storage.MongoDB;
 /// Represents a <see cref="IJobsStorage"/> implementation for MongoDB.
 /// </summary>
 /// <remarks>
-/// Database names that differ only by case are one database in MongoDB, so they share one storage and a warning
-/// is logged. A <see cref="MongoDBJobsStorageOptions.DatabaseNameResolver"/> can keep such namespaces apart by
-/// returning names that differ by more than case.
+/// Database names that differ only by ASCII letter case are one database in MongoDB, so they share one storage and a
+/// warning is logged. A <see cref="MongoDBJobsStorageOptions.DatabaseNameResolver"/> can keep such namespaces apart by
+/// returning distinct database names. When the existing database identifies a stable spelling for the namespace, jobs
+/// use that spelling for their keys.
 /// </remarks>
 /// <param name="client">The <see cref="IMongoClient"/> to resolve databases from.</param>
 /// <param name="jobTypes"><see cref="IJobTypes"/> that knows about the job type associations.</param>
@@ -27,7 +28,7 @@ public class MongoDBJobsStorage(
     IMongoClient client,
     IJobTypes jobTypes,
     ICustomSerializers customSerializers,
-    IOptions<MongoDBJobsStorageOptions> options) : IJobsStorage
+    IOptions<MongoDBJobsStorageOptions> options) : IJobsStorage, ICanonicalNamespaces
 {
     readonly ILoggerFactory _loggerFactory = NullLoggerFactory.Instance;
     readonly ILogger<MongoDBJobsStorage> _logger = NullLogger<MongoDBJobsStorage>.Instance;
@@ -64,8 +65,7 @@ public class MongoDBJobsStorage(
             return storage;
         }
 
-        var databaseName = options.Value.DatabaseNameResolver?.Invoke(scope, @namespace)
-            ?? DatabaseNames.ForJobs(scope, @namespace);
+        var databaseName = ResolveDatabaseName(scope, @namespace);
         var spelling = caches.Spelling.For(client, databaseName);
         var cached = caches.StorageByDatabase.GetOrAdd(spelling, static (name, owner) => new Lazy<OpenedDatabase>(() => owner.OpenDatabase(name)), this);
         var opened = GetOpenedDatabase(caches, spelling, cached);
@@ -76,6 +76,35 @@ public class MongoDBJobsStorage(
         }
 
         return caches.StorageByPair.GetValueOrDefault(key, opened.Storage);
+    }
+
+    /// <inheritdoc/>
+    public string GetCanonicalNamespace(string scope, string @namespace)
+    {
+        var caches = Volatile.Read(ref _caches);
+        var key = (scope, @namespace);
+        if (caches.CanonicalByPair.TryGetValue(key, out var spelling))
+        {
+            return spelling;
+        }
+        if (@namespace.Length == 0)
+        {
+            return @namespace;
+        }
+
+        var requested = ResolveDatabaseName(scope, @namespace);
+        var existing = caches.Spelling.For(client, requested);
+        if (string.Equals(existing, requested, StringComparison.Ordinal))
+        {
+            // A missing database also returns the requested name. Check again after the listing's backoff.
+            return @namespace;
+        }
+
+        var candidate = NamespaceInDatabaseName(@namespace, requested, existing);
+        var canonical = string.Equals(candidate, @namespace, StringComparison.Ordinal) || IsStableSpelling(scope, candidate, existing)
+            ? candidate
+            : @namespace;
+        return caches.CanonicalByPair.GetOrAdd(key, canonical);
     }
 
     /// <inheritdoc/>
@@ -97,6 +126,38 @@ public class MongoDBJobsStorage(
             caches.StorageByDatabase.TryRemove(KeyValuePair.Create(spelling, cached));
             throw;
         }
+    }
+
+    static string NamespaceInDatabaseName(string @namespace, string requested, string existing)
+    {
+        var at = requested.LastIndexOf(@namespace, StringComparison.Ordinal);
+        if (at < 0 || existing.Length != requested.Length)
+        {
+            return @namespace;
+        }
+
+        var candidate = existing.Substring(at, @namespace.Length);
+        return DatabaseNameComparer.Instance.Equals(candidate, @namespace) ? candidate : @namespace;
+    }
+
+    string ResolveDatabaseName(string scope, string @namespace) =>
+        options.Value.DatabaseNameResolver?.Invoke(scope, @namespace) ?? DatabaseNames.ForJobs(scope, @namespace);
+
+    bool IsStableSpelling(string scope, string candidate, string existing)
+    {
+        string requested;
+        try
+        {
+            requested = ResolveDatabaseName(scope, candidate);
+        }
+        catch (Exception)
+        {
+            // A custom resolver may reject a spelling the caller did not ask for.
+            return false;
+        }
+
+        return DatabaseNameComparer.Instance.Equals(requested, existing) &&
+            string.Equals(NamespaceInDatabaseName(candidate, requested, existing), candidate, StringComparison.Ordinal);
     }
 
     OpenedDatabase OpenDatabase(string spelling)
@@ -133,6 +194,11 @@ public class MongoDBJobsStorage(
         /// ("org", "west#acme") collide.
         /// </summary>
         public ConcurrentDictionary<(string Scope, string Namespace), JobsStorage> StorageByPair { get; } = new();
+
+        /// <summary>
+        /// Gets the namespace spellings determined from existing databases, keyed by the original scope and namespace.
+        /// </summary>
+        public ConcurrentDictionary<(string Scope, string Namespace), string> CanonicalByPair { get; } = new();
 
         public ConcurrentDictionary<string, Lazy<OpenedDatabase>> StorageByDatabase { get; } = new(DatabaseNameComparer.Instance);
 

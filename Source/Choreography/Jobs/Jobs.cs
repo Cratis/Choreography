@@ -39,6 +39,7 @@ public class Jobs(
         where TJob : IJob<TRequest>
         where TRequest : class, IJobRequest
     {
+        key = jobsStorage.Canonical(key);
         var managerKey = new JobsManagerKey(key.Scope, key.Namespace);
         if (_keys.Remember(managerKey))
         {
@@ -127,6 +128,7 @@ public class Jobs(
 
     async Task<Result<IJob, JobType?>> ResolveJob(JobKey key, JobId jobId)
     {
+        key = jobsStorage.Canonical(key);
         var storedType = await jobsStorage.GetFor(key.Scope, key.Namespace).Jobs.GetJobType(jobId);
         if (storedType.TryGetError(out var error) && error == Storage.Jobs.JobError.NotFound)
         {

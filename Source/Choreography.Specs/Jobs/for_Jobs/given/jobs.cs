@@ -25,6 +25,8 @@ public class jobs : Specification
     protected readonly SomeJobRequest _request = new(42);
     ServiceProvider _services;
 
+    protected virtual IJobsStorage CreateStorage() => Substitute.For<IJobsStorage>();
+
     void Establish()
     {
         _factory = Substitute.For<IGrainFactory>();
@@ -42,7 +44,7 @@ public class jobs : Specification
         _job.Start(_request).Returns(Task.FromResult(Result.Success<StartJobError>()));
         _job.Stop().Returns(Task.FromResult(Result.Success<StopJobError>()));
         _job.Remove().Returns(Task.FromResult(Result.Success<RemoveJobError>()));
-        var storage = Substitute.For<IJobsStorage>();
+        var storage = CreateStorage();
         storage.GetFor(_key.Scope, _key.Namespace).Returns(new JobsStorage(_storage, Substitute.For<IJobStepStorage>()));
         _services = new ServiceCollection().AddSingleton(_keys).BuildServiceProvider();
         _jobs = new(_factory, storage, _types, NullLogger<Jobs>.Instance, _services);
