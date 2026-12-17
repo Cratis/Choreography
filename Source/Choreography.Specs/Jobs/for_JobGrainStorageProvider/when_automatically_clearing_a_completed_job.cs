@@ -1,6 +1,7 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
+using Cratis.Choreography.Jobs.for_JobStep.given;
 using Cratis.Choreography.Storage;
 using Cratis.Choreography.Storage.Jobs;
 using JobStorageError = Cratis.Choreography.Storage.Jobs.JobError;
@@ -18,7 +19,7 @@ public class when_automatically_clearing_a_completed_job : Specification
         RemoveOnlyStepsOwnedByTheCompletedExecution(JobStatus.CompletedWithFailures, true);
 
     [Fact]
-    public Task should_remove_every_step_of_a_completed_job_without_an_execution_stamp() =>
+    public Task should_remove_the_completed_job_but_leave_steps_when_the_execution_is_unstamped() =>
         RemoveOnlyStepsOwnedByTheCompletedExecution(JobStatus.CompletedSuccessfully, false);
 
     static async Task RemoveOnlyStepsOwnedByTheCompletedExecution(JobStatus status, bool has_execution_stamp)
@@ -28,12 +29,21 @@ public class when_automatically_clearing_a_completed_job : Specification
         var grainId = GrainId.Create(GrainType.Create("job"), GrainIdKeyExtensions.CreateGuidKey(jobId, key));
         var executionId = Guid.NewGuid();
         var earlierExecution = Guid.NewGuid();
-        var completed = new JobState { Id = jobId, Status = status, ExecutionId = has_execution_stamp ? executionId : null };
+        var incarnation = Guid.NewGuid();
+        var completed = new JobState
+        {
+            Id = jobId,
+            Status = status,
+            ExecutionId = has_execution_stamp ? executionId : null,
+            StoredStepPlanIncarnation = incarnation,
+            HasStoredStepPlan = true
+        };
         var storage = new InMemoryJobsStorage(Substitute.For<IJobTypes>());
         var jobs = storage.GetFor(key.Scope, key.Namespace);
         var grainState = Substitute.For<IGrainState<JobState>>();
         grainState.State.Returns(completed);
 
+        (await jobs.StepPlans!.Save(jobId, incarnation, [new(JobStepId.New(), new JobStepType("step"), new(0), "type", "{}")])).IsSuccess.ShouldBeTrue();
         (await jobs.Jobs.Save(jobId, completed)).IsSuccess.ShouldBeTrue();
         await SaveStep(jobs.JobSteps, jobId, executionId, JobStepStatus.Running);
         await SaveStep(jobs.JobSteps, jobId, executionId, JobStepStatus.Failed);
@@ -43,30 +53,58 @@ public class when_automatically_clearing_a_completed_job : Specification
         await new JobGrainStorageProvider(storage).ClearStateAsync("state", grainId, grainState);
 
         (await jobs.Jobs.GetJob(jobId)).AsT1.ShouldEqual(JobStorageError.NotFound);
+        (await jobs.StepPlans.GetForJob(jobId, incarnation)).AsT0.ShouldBeEmpty();
         var remaining = (await jobs.JobSteps.GetForJob(jobId)).AsT0;
         remaining.Count.ShouldEqual(has_execution_stamp ? 2 : 4);
         remaining.Select(step => step.ExecutionStamp).Distinct().ShouldContainOnly(has_execution_stamp ? [earlierExecution, null] : [executionId, earlierExecution, null]);
     }
 
-    [Fact]
-    public async Task should_keep_a_replacement_job_when_clearing_a_stale_completed_job()
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task should_keep_the_row_and_plan_when_the_conditional_delete_does_not_remove_it(bool supports_stamped_removal, bool has_execution_stamp)
     {
         var key = new JobKey("scope", "namespace");
         var jobId = JobId.New();
         var grainId = GrainId.Create(GrainType.Create("job"), GrainIdKeyExtensions.CreateGuidKey(jobId, key));
-        var completed = new JobState { Id = jobId, Type = new("original"), Status = JobStatus.CompletedSuccessfully, ExecutionId = Guid.NewGuid() };
-        var replacement = new JobState { Id = jobId, Type = new("replacement"), Status = JobStatus.CompletedSuccessfully, ExecutionId = Guid.NewGuid() };
-        var storage = new InMemoryJobsStorage(Substitute.For<IJobTypes>());
-        var jobs = storage.GetFor(key.Scope, key.Namespace).Jobs;
+        var incarnation = Guid.NewGuid();
+        var completed = new JobState
+        {
+            Id = jobId,
+            Status = JobStatus.CompletedSuccessfully,
+            ExecutionId = has_execution_stamp ? Guid.NewGuid() : null,
+            StoredStepPlanIncarnation = incarnation,
+            HasStoredStepPlan = true
+        };
+        var stored = new JobState
+        {
+            Id = jobId,
+            Status = completed.Status,
+            ExecutionId = supports_stamped_removal ? Guid.NewGuid() : completed.ExecutionId,
+            StoredStepPlanIncarnation = incarnation,
+            HasStoredStepPlan = true
+        };
         var grainState = Substitute.For<IGrainState<JobState>>();
         grainState.State.Returns(completed);
+        var builtIn = new InMemoryJobsStorage(Substitute.For<IJobTypes>()).GetFor(key.Scope, key.Namespace);
+        var plan = new PlannedJobStep(JobStepId.New(), new JobStepType("step"), new(0), "type", "{}");
+        (await builtIn.StepPlans!.Save(jobId, incarnation, [plan])).IsSuccess.ShouldBeTrue();
+        (await builtIn.Jobs.Save(jobId, stored)).IsSuccess.ShouldBeTrue();
+        var storage = Substitute.For<IJobsStorage>();
+        var jobs = supports_stamped_removal ? builtIn.Jobs : new job_storage_without_metadata(builtIn.Jobs);
+        storage.GetFor(key.Scope, key.Namespace).Returns(new JobsStorage(jobs, builtIn.JobSteps) { StepPlans = builtIn.StepPlans });
 
-        // Retention has removed the original row, but the original grain still holds its completed state.
-        (await jobs.Save(jobId, replacement)).IsSuccess.ShouldBeTrue();
+        var error = await Record.ExceptionAsync(() => new JobGrainStorageProvider(storage).ClearStateAsync("state", grainId, grainState));
 
-        await new JobGrainStorageProvider(storage).ClearStateAsync("state", grainId, grainState);
-
-        (await jobs.GetJob(jobId)).AsT0.ExecutionId.ShouldEqual(replacement.ExecutionId);
+        (await builtIn.Jobs.GetJob(jobId)).AsT0.ExecutionId.ShouldEqual(stored.ExecutionId);
+        (await builtIn.StepPlans.GetForJob(jobId, incarnation)).AsT0.ShouldEqual<PlannedJobStep>([plan]);
+        var clearError = Assert.IsType<JobGrainStorageProviderError>(error, exactMatch: false);
+        if (!supports_stamped_removal)
+        {
+            clearError.InnerException.ShouldBeOfExactType<NotSupportedException>();
+        }
     }
 
     static async Task SaveStep(IJobStepStorage steps, JobId jobId, Guid? executionId, JobStepStatus status)

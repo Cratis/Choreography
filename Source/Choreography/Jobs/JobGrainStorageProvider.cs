@@ -52,15 +52,8 @@ public partial class JobGrainStorageProvider(IJobsStorage jobsStorage) : IGrainS
                 {
                     await HandleCatch(jobStepStorage.RemoveAllForJob(jobId, executionId), type, nameof(ClearStateAsync));
                     await RemoveEvidence(_logger, storage, jobId, executionId);
-                    var removed = await jobStorage.RemoveTerminal(jobId, executionId, null);
-                    await removed.Match(
-                        _ => Task.CompletedTask,
-                        error => Task.FromException(new JobGrainStorageProviderError(type, error, nameof(ClearStateAsync))));
                 }
-                else
-                {
-                    await HandleCatch(jobStorage.Remove(jobId), type, nameof(ClearStateAsync));
-                }
+                await RemoveCompletedExecution(jobStorage, jobId, completed.ExecutionId, type);
             }
             else
             {
@@ -120,6 +113,19 @@ public partial class JobGrainStorageProvider(IJobsStorage jobsStorage) : IGrainS
             var state = (grainState.State as JobState)!;
             state.Id = jobId;
             await HandleCatchNone(jobStorage.Save(jobId, grainState.State), type, nameof(WriteStateAsync));
+        }
+    }
+
+    static async Task RemoveCompletedExecution(IJobStorage storage, JobId jobId, Guid? executionId, Type type)
+    {
+        var removed = await storage.RemoveTerminal(jobId, executionId, null);
+        if (removed.TryGetException(out var error))
+        {
+            throw new JobGrainStorageProviderError(type, error, nameof(ClearStateAsync));
+        }
+        if (!removed.AsT0)
+        {
+            throw new JobGrainStorageProviderError(type, new InvalidOperationException("The terminal execution was not removed."), nameof(ClearStateAsync));
         }
     }
 

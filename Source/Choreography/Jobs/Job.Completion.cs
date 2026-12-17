@@ -18,7 +18,8 @@ public abstract partial class Job<TRequest, TJobState>
     {
         if (!_completionStateWritten)
         {
-            if ((await WriteState()).TryGetException(out _))
+            // An automatic clear can remove the plan only after it wins the conditional row delete.
+            if ((await WriteState(null, removeStoredStepPlan: !_clearCompletedState)).TryGetException(out _))
             {
                 ScheduleCompletionRetry();
                 return JobError.PersistStateError;
@@ -39,13 +40,14 @@ public abstract partial class Job<TRequest, TJobState>
             catch (Exception exception)
             {
                 _logger.FailedClearingCompletedState(exception, _completionClearAttempts);
-                if (_completionClearAttempts < 2)
+                if (_completionClearAttempts < 2 &&
+                    exception is not (NotSupportedException or JobGrainStorageProviderError { InnerException: NotSupportedException }))
                 {
                     ScheduleCompletionRetry();
                     return JobError.PersistStateError;
                 }
 
-                // The terminal status is already durable; retention can remove any record left behind.
+                // The terminal status is already durable. Leave the record for retention where supported.
             }
         }
 

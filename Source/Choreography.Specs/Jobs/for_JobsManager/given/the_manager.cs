@@ -53,7 +53,7 @@ public class the_manager : Specification
         _jobTypes = Substitute.For<IJobTypes>();
         _jobTypeCoverage = Substitute.For<IJobTypeCoverage>();
         _jobTypeCoverage.IsAdvertised(Arg.Any<JobType>()).Returns((bool?)null);
-        _jobsStorage.GetFor(Arg.Any<string>(), Arg.Any<string>()).Returns(new JobsStorage(_jobStorage, _jobStepStorage)
+        _jobsStorage.GetFor(Arg.Any<string>(), Arg.Any<string>()).Returns(new JobsStorage(ProvideJobStorage(_jobStorage), _jobStepStorage)
         {
             StepPlans = CreatePlanStore(),
             JobWindow = HasWindowStorage ? _windowStorage : null
@@ -180,6 +180,8 @@ public class the_manager : Specification
         public abstract Task<Catch<None, Storage.Jobs.JobError>> Save<TJobState>(JobId jobId, TJobState state);
         public abstract Task<Catch<IImmutableList<TJobState>, Storage.Jobs.JobError>> GetJobs<TJobType, TJobState>(params JobStatus[] statuses);
     }
+
+    protected virtual IJobStorage ProvideJobStorage(IJobStorage storage) => storage;
 
     protected virtual JobsOptions CreateOptions() => new();
 
