@@ -125,7 +125,7 @@ public abstract partial class Job<TRequest, TJobState>
     async Task<Result<JobError>> ApplyJournaledOutcome(
         IJobStepDispatchStorage store, Guid execution, JobStepDispatchRecord record, JobStepResult? reportedResult = null)
     {
-        var (stepId, attempt, _, outcome, payload, counted, stage) = record;
+        var (stepId, attempt, _, outcome, payload, counted, stage, _) = record;
         if (outcome is null)
         {
             return JobError.PersistStateError;

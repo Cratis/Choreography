@@ -28,6 +28,7 @@ public class v1_3_0 : Migration
             Stage = table.NumberColumn<int>(migrationBuilder),
             Confirmed = table.BoolColumn(migrationBuilder),
             Outcome = table.Column<int>(nullable: true),
+            PreviousOutcome = table.Column<int>(nullable: true),
             Result = table.Column<string>(nullable: true),
             Counted = table.BoolColumn(migrationBuilder),
         },

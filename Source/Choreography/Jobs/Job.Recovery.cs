@@ -69,7 +69,7 @@ public abstract partial class Job<TRequest, TJobState>
             : await GetIdAndGrainReferenceJobSteps(JobStepStatus.Scheduled, JobStepStatus.Running, JobStepStatus.Unknown);
         if (DispatchIsJournaled)
         {
-            var retrySteps = await GetIdAndGrainReferenceJobSteps(JobStepStatus.CompletedWithFailure, JobStepStatus.Failed);
+            var retrySteps = await GetIdAndGrainReferenceJobSteps(JobStepStatus.CompletedWithFailure, JobStepStatus.Failed, JobStepStatus.Scheduled);
             foreach (var decision in State.AppliedStepDispatches.Where(_ => _.RetryAt is not null))
             {
                 if (retrySteps.TryGetValue(decision.StepId, out var step))

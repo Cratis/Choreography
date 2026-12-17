@@ -74,12 +74,12 @@ public class JobStepDispatchStorage(Func<JobsDbContext> contextFactory) : IJobSt
     /// <inheritdoc/>
     public Task<Catch<IReadOnlyList<JobStepDispatchRecord>>> Read(JobId jobId, Guid executionId) =>
         Execute<IReadOnlyList<JobStepDispatchRecord>>(async context => await Execution(context, jobId, executionId)
-            .Select(_ => new JobStepDispatchRecord(new JobStepId(_.StepId), _.Attempt, _.Confirmed, _.Outcome, _.Result, _.Counted, _.Stage)).ToListAsync());
+            .Select(_ => new JobStepDispatchRecord(new JobStepId(_.StepId), _.Attempt, _.Confirmed, _.Outcome, _.Result, _.Counted, _.Stage, _.PreviousOutcome)).ToListAsync());
 
     /// <inheritdoc/>
     public Task<Catch<JobStepDispatchRecord?>> ReadStep(JobId jobId, Guid executionId, JobStepId stepId) =>
         Execute<JobStepDispatchRecord?>(context => Step(context, jobId, executionId, stepId)
-            .Select(_ => new JobStepDispatchRecord(new JobStepId(_.StepId), _.Attempt, _.Confirmed, _.Outcome, _.Result, _.Counted, _.Stage)).SingleOrDefaultAsync());
+            .Select(_ => new JobStepDispatchRecord(new JobStepId(_.StepId), _.Attempt, _.Confirmed, _.Outcome, _.Result, _.Counted, _.Stage, _.PreviousOutcome)).SingleOrDefaultAsync());
 
     /// <inheritdoc/>
     public Task<Catch> RemoveForExecution(JobId jobId, Guid executionId) =>
@@ -102,6 +102,7 @@ public class JobStepDispatchStorage(Func<JobsDbContext> contextFactory) : IJobSt
         row.Where(_ => _.Attempt < attempt).ExecuteUpdateAsync(update => update
             .SetProperty(_ => _.Attempt, attempt)
             .SetProperty(_ => _.Confirmed, false)
+            .SetProperty(_ => _.PreviousOutcome, _ => _.Outcome)
             .SetProperty(_ => _.Outcome, (JobStepDispatchOutcome?)null)
             .SetProperty(_ => _.Result, (string?)null)
             .SetProperty(_ => _.Counted, false));

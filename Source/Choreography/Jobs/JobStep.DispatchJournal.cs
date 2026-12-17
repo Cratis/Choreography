@@ -31,6 +31,18 @@ public abstract partial class JobStep<TRequest, TResult, TState>
         return read.AsT0 is { Outcome: null } record && record.Attempt == identity.Attempt;
     }
 
+    async Task<bool> CanRetryFromFailed(JobStepDispatchIdentity? identity)
+    {
+        if (identity is not { } dispatch || State.ExecutionStamp != dispatch.Execution)
+        {
+            return false;
+        }
+        var read = await DispatchJournal().ReadStep(JobId, dispatch.Execution, JobStepId);
+        read.RethrowError();
+        return read.AsT0 is { Outcome: null, PreviousOutcome: JobStepDispatchOutcome.NotLaunched or JobStepDispatchOutcome.Failed } record &&
+            record.Attempt == dispatch.Attempt;
+    }
+
     async Task<Result<StartJobStepError>> RecordNotLaunched(JobStepDispatchIdentity? identity, StartJobStepError error)
     {
         _ = await WriteDispatchOutcome(identity, JobStepDispatchOutcome.NotLaunched, JobStepResult.Failed(error.ToString()));

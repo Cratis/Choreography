@@ -14,6 +14,7 @@ internal class JobStepDispatch
     public int Stage { get; set; }
     public bool Confirmed { get; set; }
     public JobStepDispatchOutcome? Outcome { get; set; }
+    public JobStepDispatchOutcome? PreviousOutcome { get; set; }
     public string? Result { get; set; }
     public bool Counted { get; set; }
 }

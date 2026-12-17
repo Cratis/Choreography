@@ -25,6 +25,7 @@ public class JobStepDispatchStorage(IMongoDatabase database, TransientRetry retr
     const string Attempt = "attempt";
     const string Confirmed = "confirmed";
     const string Outcome = "outcome";
+    const string PreviousOutcome = "previousOutcome";
     const string Result = "result";
     const string Counted = "counted";
 
@@ -47,6 +48,7 @@ public class JobStepDispatchStorage(IMongoDatabase database, TransientRetry retr
                 { Attempt, WhenNewer(Attempt, attempt) },
                 { Stage, WhenNewer(Stage, stage) },
                 { Confirmed, WhenNewer(Confirmed, false) },
+                { PreviousOutcome, WhenNewer(PreviousOutcome, new BsonDocument("$ifNull", new BsonArray { $"${Outcome}", BsonNull.Value })) },
                 { Outcome, WhenNewer(Outcome, BsonNull.Value) },
                 { Result, WhenNewer(Result, BsonNull.Value) },
                 { Counted, WhenNewer(Counted, false) }
@@ -115,7 +117,8 @@ public class JobStepDispatchStorage(IMongoDatabase database, TransientRetry retr
         row[Outcome].IsBsonNull ? null : (JobStepDispatchOutcome)row[Outcome].AsInt32,
         row[Result].IsBsonNull ? null : row[Result].AsString,
         row[Counted].AsBoolean,
-        row[Stage].AsInt32);
+        row[Stage].AsInt32,
+        row[PreviousOutcome].IsBsonNull ? null : (JobStepDispatchOutcome)row[PreviousOutcome].AsInt32);
 
     static FilterDefinition<BsonDocument> ForExecution(JobId jobId, Guid executionId) =>
         _filter.Eq(Job, jobId.Value.ToString("N")) & _filter.Eq(Execution, executionId.ToString("N"));

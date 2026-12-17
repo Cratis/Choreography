@@ -23,7 +23,7 @@ public class JobStepDispatchStorage : IJobStepDispatchStorage
             var key = (jobId, executionId, stepId);
             if (!_records.TryGetValue(key, out var record) || record.Attempt < attempt)
             {
-                _records[key] = new(stepId, attempt, false, null, null, false, stage);
+                _records[key] = new(stepId, attempt, false, null, null, false, stage, record?.Outcome);
                 return Task.FromResult(Catch<bool>.Success(true));
             }
 

@@ -84,7 +84,7 @@ public abstract class step_dispatch_contract : Specification
     {
         _staleAttempt.ShouldBeFalse();
         _unknownExecution.ShouldBeFalse();
-        _retry.ShouldEqual(new JobStepDispatchRecord(_step, 2, false, null, null, false));
+        _retry.ShouldEqual(new JobStepDispatchRecord(_step, 2, false, null, null, false, PreviousOutcome: JobStepDispatchOutcome.Failed));
     }
 
     [Fact]

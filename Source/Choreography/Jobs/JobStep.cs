@@ -289,7 +289,8 @@ public abstract partial class JobStep<TRequest, TResult, TState>(
         }
 
         // An attempt the step is already on - or past - is not run again; asking is the same as starting it.
-        if (State.Status is not JobStepStatus.CompletedWithFailure || attempt <= State.Attempt)
+        if (attempt <= State.Attempt || (State.Status is not JobStepStatus.CompletedWithFailure &&
+            !(State.Status is JobStepStatus.Failed && await CanRetryFromFailed(dispatch))))
         {
             return await StartRun(jobGrainId, generation, dispatch);
         }
