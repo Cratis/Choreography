@@ -75,7 +75,7 @@ public abstract partial class Job<TRequest, TJobState>
             record.Attempt == _attemptsToRun.GetValueOrDefault(stepId, 1) ? record : null;
     }
 
-    async Task<Result<JobError>> AcceptJournaledReport(JobStepId stepId, JobStepDispatchIdentity? identity, JobStepResult result)
+    async Task<Result<JobError>> AcceptJournaledReport(JobStepId stepId, JobStepDispatchIdentity? identity)
     {
         _ = JobStepAttempt.TakeReported();
         _ = JobExecutionGeneration.TakeReported();
@@ -94,7 +94,7 @@ public abstract partial class Job<TRequest, TJobState>
             return JobError.PersistStateError;
         }
         return read.AsT0 is { } record && record.Attempt == reported.Attempt
-            ? await ApplyJournaledOutcome(store, reported.Execution, record, result)
+            ? await ApplyJournaledOutcome(store, reported.Execution, record)
             : Result.Success<JobError>();
     }
 
@@ -176,7 +176,7 @@ public abstract partial class Job<TRequest, TJobState>
     }
 
     async Task<Result<JobError>> ApplyJournaledOutcome(
-        IJobStepDispatchStorage store, Guid execution, JobStepDispatchRecord record, JobStepResult? reportedResult = null)
+        IJobStepDispatchStorage store, Guid execution, JobStepDispatchRecord record)
     {
         var (stepId, attempt, _, outcome, payload, counted, stage, _) = record;
         if (outcome is null)
@@ -208,9 +208,7 @@ public abstract partial class Job<TRequest, TJobState>
         if (decision is null)
         {
             var succeeded = outcome == JobStepDispatchOutcome.Succeeded;
-            var result = reportedResult is not null && reportedResult.TryGetError(out _) != succeeded
-                ? reportedResult
-                : JobStepResult.RestoreFromDispatch(succeeded, payload, StepPlanSerializerOptions);
+            var result = JobStepResult.RestoreFromDispatch(succeeded, payload, StepPlanSerializerOptions);
             var retryAt = outcome == JobStepDispatchOutcome.Failed && DecidesToRetry(stepId, result, attempt)
                 ? DateTimeOffset.UtcNow + GetStepRetryDelay(attempt)
                 : (DateTimeOffset?)null;
