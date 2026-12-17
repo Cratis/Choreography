@@ -35,17 +35,21 @@ public class Jobs(
         where TRequest : class, IJobRequest => Start<TJob, TRequest>(key, JobId.New(), request);
 
     /// <inheritdoc/>
-    public Task<Result<JobId, StartJobError>> Start<TJob, TRequest>(JobKey key, JobId jobId, TRequest request)
+    public async Task<Result<JobId, StartJobError>> Start<TJob, TRequest>(JobKey key, JobId jobId, TRequest request)
         where TJob : IJob<TRequest>
         where TRequest : class, IJobRequest
     {
+        if (jobsStorage is IAsyncJobsStorage)
+        {
+            await jobsStorage.ResolveAsync(key.Scope, key.Namespace);
+        }
         key = jobsStorage.Canonical(serviceProvider, key);
         var managerKey = new JobsManagerKey(key.Scope, key.Namespace);
         if (_keys.Remember(managerKey))
         {
             _ = TouchManager(managerKey);
         }
-        return JobStarter.Start<TJob, TRequest>(grainFactory, key, jobId, request);
+        return await JobStarter.Start<TJob, TRequest>(grainFactory, key, jobId, request);
     }
 
     /// <inheritdoc/>
@@ -128,8 +132,13 @@ public class Jobs(
 
     async Task<Result<IJob, JobType?>> ResolveJob(JobKey key, JobId jobId)
     {
+        if (jobsStorage is IAsyncJobsStorage)
+        {
+            await jobsStorage.ResolveAsync(key.Scope, key.Namespace);
+        }
         key = jobsStorage.Canonical(serviceProvider, key);
-        var storedType = await jobsStorage.GetFor(key.Scope, key.Namespace).Jobs.GetJobType(jobId);
+        var storage = await jobsStorage.ResolveAsync(key.Scope, key.Namespace);
+        var storedType = await storage.Jobs.GetJobType(jobId);
         if (storedType.TryGetError(out var error) && error == Storage.Jobs.JobError.NotFound)
         {
             return Result<IJob, JobType?>.Failed(null);

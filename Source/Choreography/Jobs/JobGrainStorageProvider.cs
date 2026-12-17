@@ -93,7 +93,7 @@ public partial class JobGrainStorageProvider(IJobsStorage jobsStorage) : IGrainS
         {
             var key = (JobKey)keyExtension!;
 
-            var jobStorage = jobsStorage.GetFor(key.Scope, key.Namespace).Jobs;
+            var jobStorage = (await jobsStorage.ResolveAsync(key.Scope, key.Namespace)).Jobs;
             var readStateResult = await jobStorage.Read<T>(jobId);
             await readStateResult.Match(
                 state =>
