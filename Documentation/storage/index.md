@@ -37,7 +37,9 @@ the same database as the silo that started it.
 A jobs storage provider can implement `ICanonicalNamespaces` to return the spelling it stores a namespace under within a
 scope. A job then sees that spelling in `JobKey.Namespace`. With its default name rule, MongoDB reads the spelling of the
 existing database. If storage does not implement the capability, as with SQL and in-memory storage, each spelling keeps
-its own job and jobs manager keys.
+its own job and jobs manager keys. If the host uses `ITenancy`, both spellings must also resolve to the same
+host tenant. A host that treats the spellings as different tenants keeps separate job and jobs manager keys even if
+storage reports one spelling.
 
 Custom providers should return a different spelling only when both spellings resolve to the same storage and looking up
 the returned spelling returns it unchanged. If the provider cannot determine a spelling, return the requested one unchanged.

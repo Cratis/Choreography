@@ -17,7 +17,7 @@ public class when_a_namespace_is_reached_in_two_casings : Specification
     IntegrationJobStopSignals _signals;
     IImmutableList<JobState> _listed;
     StopJobResult _stopResult;
-    JobStatus _storedStatus;
+    JobState _storedState;
     int _activations;
 
     string Database => $"{JobsClusterFixture.DatabaseName}-{_key.Namespace}";
@@ -35,7 +35,18 @@ public class when_a_namespace_is_reached_in_two_casings : Specification
     async Task Because()
     {
         var jobs = _fixture.Services.GetRequiredService<IJobs>();
-        (await jobs.Start<IIntegrationJob, IntegrationJobRequest>(_key, _id, new(["held"]))).AsT0.ShouldEqual(_id);
+        var started = await jobs.Start<IIntegrationJob, IntegrationJobRequest>(_key, _id, new(["held"]));
+        var storage = _fixture.Services.GetRequiredService<IJobsStorage>().GetFor(_key.Scope, _key.Namespace);
+        if (started.TryGetError(out var error))
+        {
+            var state = await storage.Jobs.GetJob(_id);
+            var details = state.TryGetResult(out var job)
+                ? string.Join("; ", job.StatusChanges.SelectMany(change => change.ExceptionMessages))
+                : state.ToString();
+            throw new InvalidOperationException($"Job did not start: {error}. {details}");
+        }
+
+        started.AsT0.ShouldEqual(_id);
         await _signals.WorkEntered.Task.WaitAsync(_deadline, TimeProvider.System);
 
         var other = _key with { Namespace = _key.Namespace.ToLowerInvariant() };
@@ -47,14 +58,27 @@ public class when_a_namespace_is_reached_in_two_casings : Specification
         var management = _fixture.GrainFactory.GetGrain<IManagementGrain>(0);
         _activations = (await management.GetDetailedGrainStatistics())
             .Count(statistic => statistic.GrainId.TryGetGuidKey(out var id, out _) && id == _id.Value);
-        var storage = _fixture.Services.GetRequiredService<IJobsStorage>().GetFor(_key.Scope, _key.Namespace);
-        _storedStatus = (await storage.Jobs.GetJob(_id)).AsT0.Status;
+        _storedState = (await storage.Jobs.GetJob(_id)).AsT0;
+        if (_stopResult is StopJobResult.Stopped)
+        {
+            _signals.ContinueWork.TrySetResult();
+            using var deadline = new CancellationTokenSource(_deadline);
+            while (!_storedState.StopFinalized)
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(25), deadline.Token);
+                _storedState = (await storage.Jobs.GetJob(_id).WaitAsync(deadline.Token)).AsT0;
+            }
+        }
     }
 
     [Fact] void should_list_the_job_under_the_other_spelling() => _listed.Select(job => job.Id).ShouldEqual([_id]);
     [Fact] void should_stop_the_same_job() => _stopResult.ShouldEqual(new StopJobResult.Stopped(_id));
     [Fact] void should_have_only_one_job_activation() => _activations.ShouldEqual(1);
-    [Fact] void should_persist_the_stop() => _storedStatus.ShouldEqual(JobStatus.Stopped);
+    [Fact] void should_persist_the_stop()
+    {
+        _storedState.Status.ShouldEqual(JobStatus.Stopped);
+        _storedState.StopFinalized.ShouldBeTrue();
+    }
 
     async Task Destroy()
     {

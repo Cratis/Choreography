@@ -101,10 +101,17 @@ public class MongoDBJobsStorage(
         }
 
         var candidate = NamespaceInDatabaseName(@namespace, requested, existing);
-        var canonical = string.Equals(candidate, @namespace, StringComparison.Ordinal) || IsStableSpelling(scope, candidate, existing)
-            ? candidate
-            : @namespace;
-        return caches.CanonicalByPair.GetOrAdd(key, canonical);
+        if (string.Equals(candidate, @namespace, StringComparison.Ordinal))
+        {
+            return caches.CanonicalByPair.GetOrAdd(key, @namespace);
+        }
+
+        return IsStableSpelling(scope, candidate, existing) switch
+        {
+            true => caches.CanonicalByPair.GetOrAdd(key, candidate),
+            false => caches.CanonicalByPair.GetOrAdd(key, @namespace),
+            null => @namespace
+        };
     }
 
     /// <inheritdoc/>
@@ -143,7 +150,7 @@ public class MongoDBJobsStorage(
     string ResolveDatabaseName(string scope, string @namespace) =>
         options.Value.DatabaseNameResolver?.Invoke(scope, @namespace) ?? DatabaseNames.ForJobs(scope, @namespace);
 
-    bool IsStableSpelling(string scope, string candidate, string existing)
+    bool? IsStableSpelling(string scope, string candidate, string existing)
     {
         string requested;
         try
@@ -152,8 +159,8 @@ public class MongoDBJobsStorage(
         }
         catch (Exception)
         {
-            // A custom resolver may reject a spelling the caller did not ask for.
-            return false;
+            // A custom resolver may reject a spelling the caller did not ask for. Retry on the next lookup.
+            return null;
         }
 
         return DatabaseNameComparer.Instance.Equals(requested, existing) &&

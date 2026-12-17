@@ -35,6 +35,8 @@ public partial class JobsManager(
     IOptions<JobsOptions> options,
     ILogger<JobsManager> logger) : Grain, IJobsManager
 {
+    const string ForwardedCallKey = "Cratis.Choreography.Jobs.ForwardedManagerCall";
+
     static readonly JobStatus[] _interruptedStatuses = [JobStatus.Running, JobStatus.PreparingJob, JobStatus.PreparingSteps, JobStatus.StartingSteps];
     static readonly JobStatus[] _stoppingStatuses = [JobStatus.Stopped, JobStatus.Removing];
     static readonly JobStatus[] _rehydratedStatuses = [.. _interruptedStatuses, .. _stoppingStatuses];
@@ -119,7 +121,7 @@ public partial class JobsManager(
     {
         if (CanonicalManager() is { } canonical)
         {
-            return canonical.Start<TJob, TRequest>(request);
+            return Forward(() => canonical.Start<TJob, TRequest>(request));
         }
 
         return StartJob<TJob, TRequest>(JobId.New(), request);
@@ -132,7 +134,7 @@ public partial class JobsManager(
     {
         if (CanonicalManager() is { } canonical)
         {
-            return canonical.Start<TJob, TRequest>(jobId, request);
+            return Forward(() => canonical.Start<TJob, TRequest>(jobId, request));
         }
 
         return StartJob<TJob, TRequest>(jobId, request);
@@ -143,7 +145,7 @@ public partial class JobsManager(
     {
         if (CanonicalManager() is { } canonical)
         {
-            return await canonical.Resume(jobId);
+            return await Forward(() => canonical.Resume(jobId));
         }
 
         using var scope = logger.BeginJobsManagerScope(_key);
@@ -158,7 +160,7 @@ public partial class JobsManager(
     {
         if (CanonicalManager() is { } canonical)
         {
-            return await canonical.ResumeIfRunning(jobId);
+            return await Forward(() => canonical.ResumeIfRunning(jobId));
         }
 
         using var scope = logger.BeginJobsManagerScope(_key);
@@ -183,7 +185,7 @@ public partial class JobsManager(
     {
         if (CanonicalManager() is { } canonical)
         {
-            return canonical.Rehydrate();
+            return Forward(canonical.Rehydrate);
         }
 
         // This grain is reentrant: share both preparation and the background drain, but never make callers
@@ -205,7 +207,7 @@ public partial class JobsManager(
     {
         if (CanonicalManager() is { } canonical)
         {
-            return await canonical.Stop(jobId);
+            return await Forward(() => canonical.Stop(jobId));
         }
 
         using var scope = logger.BeginJobsManagerScope(_key);
@@ -229,7 +231,7 @@ public partial class JobsManager(
     {
         if (CanonicalManager() is { } canonical)
         {
-            return await canonical.RetryFailedSteps(jobId);
+            return await Forward(() => canonical.RetryFailedSteps(jobId));
         }
 
         using var scope = logger.BeginJobsManagerScope(_key);
@@ -244,7 +246,7 @@ public partial class JobsManager(
     {
         if (CanonicalManager() is { } canonical)
         {
-            await canonical.Delete(jobId);
+            await Forward(() => canonical.Delete(jobId));
             return;
         }
 
@@ -275,7 +277,7 @@ public partial class JobsManager(
     {
         if (CanonicalManager() is { } canonical)
         {
-            return await canonical.GetJobsOfType<TJob, TRequest>();
+            return await Forward(canonical.GetJobsOfType<TJob, TRequest>);
         }
 
         var getJobs = await _jobStorage!.GetJobs<TJob, JobState>();
@@ -298,7 +300,7 @@ public partial class JobsManager(
     {
         if (CanonicalManager() is { } canonical)
         {
-            return await canonical.GetJobs(query);
+            return await Forward(() => canonical.GetJobs(query));
         }
 
         var getJobs = await _jobStorage!.GetJobs(query);
@@ -316,7 +318,7 @@ public partial class JobsManager(
     {
         if (CanonicalManager() is { } canonical)
         {
-            return await canonical.GetAllJobs();
+            return await Forward(canonical.GetAllJobs);
         }
 
         var getJobs = await _jobStorage!.GetJobs();
@@ -334,10 +336,23 @@ public partial class JobsManager(
     {
         if (CanonicalManager() is { } canonical)
         {
-            return canonical.CleanupDeadJobs();
+            return Forward(canonical.CleanupDeadJobs);
         }
 
         return CleanupDeadJobs(drainTerminalBacklog: true);
+    }
+
+    static T Forward<T>(Func<T> call)
+    {
+        RequestContext.Set(ForwardedCallKey, true);
+        try
+        {
+            return call();
+        }
+        finally
+        {
+            RequestContext.Remove(ForwardedCallKey);
+        }
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -473,7 +488,14 @@ public partial class JobsManager(
 
     IJobsManager? CanonicalManager()
     {
-        var canonical = jobsStorage.CanonicalNamespaceFor(_key.Scope, _key.Namespace);
+        if (RequestContext.Get(ForwardedCallKey) is true)
+        {
+            // Consume the marker so the destination handles this call locally without marking unrelated calls.
+            RequestContext.Remove(ForwardedCallKey);
+            return null;
+        }
+
+        var canonical = CanonicalNamespace();
         if (string.Equals(canonical, _key.Namespace, StringComparison.Ordinal))
         {
             return null;
@@ -488,6 +510,8 @@ public partial class JobsManager(
         return GrainFactory.GetJobsManager(_key.Scope, canonical);
     }
 
+    string CanonicalNamespace() => jobsStorage.CanonicalNamespaceFor(ServiceProvider, _key.Scope, _key.Namespace);
+
     async Task<Result<JobId, StartJobError>> StartJob<TJob, TRequest>(JobId jobId, TRequest request)
         where TJob : IJob<TRequest>
         where TRequest : class, IJobRequest
@@ -500,7 +524,7 @@ public partial class JobsManager(
 
     async Task RunScheduledCleanup()
     {
-        if (CanonicalManager() is not null)
+        if (!string.Equals(CanonicalNamespace(), _key.Namespace, StringComparison.Ordinal))
         {
             return;
         }

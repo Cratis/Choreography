@@ -9,6 +9,7 @@ namespace Cratis.Choreography.Jobs.for_Jobs.given;
 public class jobs_in_a_storage_with_another_spelling : jobs
 {
     protected readonly JobKey _otherSpelling = new("studio", "TENANT-A");
+    protected INullJobWithSomeRequest _otherJob;
 
     protected override IJobsStorage CreateStorage()
     {
@@ -22,11 +23,11 @@ public class jobs_in_a_storage_with_another_spelling : jobs
 
     void Establish()
     {
-        var otherJob = Substitute.For<INullJobWithSomeRequest>();
-        otherJob.Start(_request).Returns(Task.FromResult(Result.Success<StartJobError>()));
-        otherJob.Stop().Returns(Task.FromResult(Result.Failed(StopJobError.JobIsNotRunning)));
-        _factory.GetGrain<INullJobWithSomeRequest>(_id, _otherSpelling).Returns(otherJob);
-        _factory.GetGrain(typeof(INullJobWithSomeRequest), _id, _otherSpelling).Returns(otherJob);
+        _otherJob = Substitute.For<INullJobWithSomeRequest>();
+        _otherJob.Start(_request).Returns(Task.FromResult(Result.Success<StartJobError>()));
+        _otherJob.Stop().Returns(Task.FromResult(Result.Failed(StopJobError.JobIsNotRunning)));
+        _factory.GetGrain<INullJobWithSomeRequest>(_id, _otherSpelling).Returns(_otherJob);
+        _factory.GetGrain(typeof(INullJobWithSomeRequest), _id, _otherSpelling).Returns(_otherJob);
         _factory.ClearReceivedCalls();
     }
 }

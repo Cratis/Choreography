@@ -27,6 +27,10 @@ public class jobs : Specification
 
     protected virtual IJobsStorage CreateStorage() => Substitute.For<IJobsStorage>();
 
+    protected virtual void ConfigureServices(IServiceCollection services)
+    {
+    }
+
     void Establish()
     {
         _factory = Substitute.For<IGrainFactory>();
@@ -46,7 +50,9 @@ public class jobs : Specification
         _job.Remove().Returns(Task.FromResult(Result.Success<RemoveJobError>()));
         var storage = CreateStorage();
         storage.GetFor(_key.Scope, _key.Namespace).Returns(new JobsStorage(_storage, Substitute.For<IJobStepStorage>()));
-        _services = new ServiceCollection().AddSingleton(_keys).BuildServiceProvider();
+        var services = new ServiceCollection().AddSingleton(_keys);
+        ConfigureServices(services);
+        _services = services.BuildServiceProvider();
         _jobs = new(_factory, storage, _types, NullLogger<Jobs>.Instance, _services);
     }
 

@@ -12,9 +12,6 @@ namespace Cratis.Choreography.Jobs;
 
 public static partial class JobsManagerLogMessages
 {
-    [LoggerMessage(LogLevel.Information, "Jobs manager for scope '{Scope}' and namespace '{Namespace}' forwards to namespace '{CanonicalNamespace}', the spelling its storage holds it under")]
-    internal static partial void ForwardingToCanonicalNamespace(this ILogger<JobsManager> logger, string scope, string @namespace, string canonicalNamespace);
-
     [LoggerMessage(LogLevel.Debug, "Rehydrating jobs system")]
     public static partial void Rehydrating(this ILogger<JobsManager> logger);
 
@@ -182,6 +179,9 @@ public static partial class JobsManagerLogMessages
 
     [LoggerMessage(LogLevel.Debug, "The jobs manager activation is already invalid; its rehydration keep-alive no longer needs releasing")]
     internal static partial void RehydrationKeepAliveAlreadyReleased(this ILogger<JobsManager> logger, Exception exception);
+
+    [LoggerMessage(LogLevel.Information, "Jobs manager for scope '{Scope}' and namespace '{Namespace}' forwards to namespace '{CanonicalNamespace}', the spelling its storage holds it under")]
+    internal static partial void ForwardingToCanonicalNamespace(this ILogger<JobsManager> logger, string scope, string @namespace, string canonicalNamespace);
 }
 
 public static class JobsManagerScopes
