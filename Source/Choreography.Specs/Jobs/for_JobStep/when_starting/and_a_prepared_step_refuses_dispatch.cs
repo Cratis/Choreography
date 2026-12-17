@@ -2,10 +2,10 @@
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
 using System.Reflection;
+using Cratis.Choreography.Jobs.Stages;
 using Cratis.Choreography.Storage;
 using Cratis.Choreography.Storage.InMemory;
 using Cratis.Choreography.Storage.Jobs;
-using Cratis.Choreography.Storage.Jobs.Stages;
 using Cratis.Choreography.Workers;
 using Cratis.Monads;
 
