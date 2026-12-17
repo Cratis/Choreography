@@ -136,6 +136,27 @@ public class JobStepStorage(IMongoDatabase database, TransientRetry retry) : IJo
     }
 
     /// <inheritdoc/>
+    public async Task<Catch<IReadOnlyCollection<JobStepId>>> GetUnstampedStepIds(JobId jobId)
+    {
+        try
+        {
+            await EnsureIndexes().ConfigureAwait(false);
+            var filter = GetJobIdFilter<JobStepState>(jobId) & ExecutionStampFilter(null);
+            var stepIds = await retry.Execute($"getting unstamped step IDs of job {jobId}", async () =>
+            {
+                var active = await ReadStepIds(Collection, filter).ConfigureAwait(false);
+                var failed = await ReadStepIds(FailedCollection, filter).ConfigureAwait(false);
+                return active.Concat(failed).ToArray();
+            }).ConfigureAwait(false);
+            return Catch.Success<IReadOnlyCollection<JobStepId>>(stepIds);
+        }
+        catch (Exception exception)
+        {
+            return exception;
+        }
+    }
+
+    /// <inheritdoc/>
     public async Task<Catch<int>> CountForJob(JobId jobId, params JobStepStatus[] statuses)
     {
         try
@@ -327,6 +348,14 @@ public class JobStepStorage(IMongoDatabase database, TransientRetry retry) : IJo
     {
         using var owners = await collection.DistinctAsync(new StringFieldDefinition<JobStepState, Guid>("_id.jobId"), Builders<JobStepState>.Filter.Empty).ConfigureAwait(false);
         return (await owners.ToListAsync().ConfigureAwait(false)).Select(id => (JobId)id);
+    }
+
+    static async Task<IEnumerable<JobStepId>> ReadStepIds(IMongoCollection<JobStepState> collection, FilterDefinition<JobStepState> filter)
+    {
+        var documents = await collection.Find(filter)
+            .Project(Builders<JobStepState>.Projection.Include("_id.jobStepId"))
+            .ToListAsync().ConfigureAwait(false);
+        return documents.Select(document => (JobStepId)document["_id"]["jobStepId"].AsBsonBinaryData.ToGuid(GuidRepresentation.Standard));
     }
 
     static Task<DeleteResult> DeleteAllForJob(IMongoCollection<JobStepState> collection, JobId jobId) =>

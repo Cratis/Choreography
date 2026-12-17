@@ -158,9 +158,9 @@ public partial class JobGrainStorageProvider(IJobsStorage jobsStorage) : IGrainS
     {
         try
         {
-            var steps = await storage.GetForJob(jobId);
-            steps.RethrowError();
-            return steps.AsT0.Where(step => step.ExecutionStamp is null).Select(step => step.Id.JobStepId).ToArray();
+            var stepIds = await storage.GetUnstampedStepIds(jobId);
+            stepIds.RethrowError();
+            return stepIds.AsT0;
         }
         catch (Exception exception)
         {

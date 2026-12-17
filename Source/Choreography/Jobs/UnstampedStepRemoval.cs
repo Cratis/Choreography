@@ -1,7 +1,6 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
-using System.Collections.Concurrent;
 using Cratis.Choreography.Storage.Jobs;
 using Cratis.Monads;
 using Microsoft.Extensions.Logging;
@@ -18,7 +17,7 @@ namespace Cratis.Choreography.Jobs;
 /// </remarks>
 internal static partial class UnstampedStepRemoval
 {
-    static readonly ConcurrentDictionary<Type, bool> _checked = new();
+    static readonly StepStorageDefaultWarning _warning = new(nameof(IJobStepStorage.RemoveUnstampedForJob), 2, ConditionalRemovalNotImplemented);
 
     /// <summary>
     /// Removes the captured steps that are still unstamped.
@@ -30,21 +29,8 @@ internal static partial class UnstampedStepRemoval
     /// <returns>The result of the removal.</returns>
     public static Task<Catch> Remove(ILogger logger, IJobStepStorage storage, JobId jobId, IReadOnlyCollection<JobStepId> stepIds)
     {
-        var type = storage.GetType();
-        if (!_checked.ContainsKey(type) && _checked.TryAdd(type, true) && UsesDefault(type))
-        {
-            ConditionalRemovalNotImplemented(logger, type.FullName ?? type.Name);
-        }
-
+        _warning.WarnIfDefault(logger, storage);
         return storage.RemoveUnstampedForJob(jobId, stepIds);
-    }
-
-    static bool UsesDefault(Type type)
-    {
-        var map = type.GetInterfaceMap(typeof(IJobStepStorage));
-        var index = Array.FindIndex(map.InterfaceMethods, method =>
-            method.Name == nameof(IJobStepStorage.RemoveUnstampedForJob) && method.GetParameters().Length == 2);
-        return index >= 0 && map.TargetMethods[index].DeclaringType == typeof(IJobStepStorage);
     }
 
     [LoggerMessage(LogLevel.Warning, "Job step storage {StorageType} does not implement RemoveUnstampedForJob(jobId, stepIds); steps of jobs from before the upgrade are no longer removed when a finished job is cleared")]

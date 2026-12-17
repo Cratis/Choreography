@@ -101,7 +101,7 @@ public abstract partial class Job<TRequest, TJobState>
                 return;
             }
 
-            var counted = await Storage.JobSteps.CountByStatus(JobId, State.ExecutionId);
+            var counted = await CountStoredStepsByStatus();
             if (!TryGetCounts(counted, out var counts))
             {
                 _logger.WatchdogCouldNotCountSteps();
@@ -184,6 +184,13 @@ public abstract partial class Job<TRequest, TJobState>
 
     static bool LeaseOwnerIsGone(JobStepState step, ISet<string>? activeSilos) =>
         step.Lease is null || activeSilos?.Contains(step.Lease.Owner) == false;
+
+    Task<Catch<IReadOnlyDictionary<JobStepStatus, int>>> CountStoredStepsByStatus()
+    {
+        var storage = Storage.JobSteps;
+        StepStorageDefaultWarning.ExecutionCounts.WarnIfDefault(_logger, storage);
+        return storage.CountByStatus(JobId, State.ExecutionId);
+    }
 
     void EnsureWatchdog(TimeSpan dueTime)
     {
@@ -311,7 +318,7 @@ public abstract partial class Job<TRequest, TJobState>
 
         try
         {
-            if (!TryGetCounts(await Storage.JobSteps.CountByStatus(JobId, State.ExecutionId), out var counts))
+            if (!TryGetCounts(await CountStoredStepsByStatus(), out var counts))
             {
                 return;
             }

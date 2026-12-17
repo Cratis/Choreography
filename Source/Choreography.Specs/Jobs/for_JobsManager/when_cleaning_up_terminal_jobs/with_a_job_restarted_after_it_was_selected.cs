@@ -1,7 +1,6 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
-using System.Collections.Immutable;
 using Cratis.Choreography.Storage.Jobs;
 using Catch = Cratis.Monads.Catch;
 
@@ -23,8 +22,7 @@ public class with_a_job_restarted_after_it_was_selected : given.the_manager
     {
         _storedJobs.Add(new JobState { Id = _id, ExecutionId = _executionId, Status = JobStatus.Failed, Created = DateTimeOffset.UtcNow.AddHours(-4) });
 
-        _jobStepStorage.GetForJob(_id).Returns(Task.FromResult(Catch.Success<IImmutableList<JobStepState>>(
-            [new() { Id = new(_id, JobStepId.New()) }])));
+        _jobStepStorage.GetUnstampedStepIds(_id).Returns(Task.FromResult(Catch.Success<IReadOnlyCollection<JobStepId>>([JobStepId.New()])));
 
         // The conditional removal refuses because the job was restarted and is no longer terminal.
         _jobStorage.RemoveTerminal(_id, _executionId, Arg.Any<DateTimeOffset?>()).Returns(Task.FromResult(Catch.Success(false)));

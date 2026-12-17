@@ -50,6 +50,7 @@ public class the_manager : Specification
         _windowStorage.Capabilities.Returns(WindowCapabilities);
         _windowStorage.GetSummaries(Arg.Any<JobQuery>()).Returns(call => ReadSummaries(call.Arg<JobQuery>()));
         _jobStepStorage = Substitute.For<step_storage>();
+        _jobStepStorage.GetUnstampedStepIds(Arg.Any<JobId>()).Returns(Task.FromResult(Catch.Success<IReadOnlyCollection<JobStepId>>([])));
         _jobTypes = Substitute.For<IJobTypes>();
         _jobTypeCoverage = Substitute.For<IJobTypeCoverage>();
         _jobTypeCoverage.IsAdvertised(Arg.Any<JobType>()).Returns((bool?)null);
@@ -151,6 +152,7 @@ public class the_manager : Specification
         public abstract Task<Catch> RemoveUnstampedForJob(JobId jobId);
         public abstract Task<Catch> RemoveUnstampedForJob(JobId jobId, IReadOnlyCollection<JobStepId> stepIds);
         public abstract Task<Catch<IReadOnlyCollection<JobId>>> GetJobIdsWithSteps();
+        public abstract Task<Catch<IReadOnlyCollection<JobStepId>>> GetUnstampedStepIds(JobId jobId);
         public abstract Task<Catch> RemoveAllNonFailedForJob(JobId jobId);
         public abstract Task<Catch> Remove(JobId jobId, JobStepId jobStepId);
         public abstract Task<Catch<IImmutableList<JobStepState>>> GetForJob(JobId jobId, params JobStepStatus[] statuses);
