@@ -308,7 +308,7 @@ public abstract class StateMachine<TStoredState> : Grain<TStoredState>, IStateMa
         await OnBeforeLeavingState(_currentState);
         cancellationToken.ThrowIfCancellationRequested();
         State = await _currentState.OnLeave(State);
-        await ExecuteActions(_currentState, StateActionPhase.Exit);
+        await ExecuteActions(_currentState, StateActionPhase.Exit, cancellationToken);
         await OnAfterLeavingState(_currentState);
         _isLeaving = false;
         cancellationToken.ThrowIfCancellationRequested();
@@ -321,7 +321,7 @@ public abstract class StateMachine<TStoredState> : Grain<TStoredState>, IStateMa
         State = await _currentState.OnEnter(State);
         if (runEntryActions)
         {
-            await ExecuteActions(_currentState, StateActionPhase.Entry);
+            await ExecuteActions(_currentState, StateActionPhase.Entry, cancellationToken);
         }
 
         cancellationToken.ThrowIfCancellationRequested();
@@ -343,10 +343,10 @@ public abstract class StateMachine<TStoredState> : Grain<TStoredState>, IStateMa
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        await ExecuteActions(_currentState, StateActionPhase.Running);
+        await ExecuteActions(_currentState, StateActionPhase.Running, cancellationToken);
     }
 
-    async Task ExecuteActions(IState<TStoredState> state, StateActionPhase phase)
+    async Task ExecuteActions(IState<TStoredState> state, StateActionPhase phase, CancellationToken cancellationToken)
     {
         if (state is not IStateActions stateActions)
         {
@@ -363,13 +363,14 @@ public abstract class StateMachine<TStoredState> : Grain<TStoredState>, IStateMa
         _control ??= new(this);
         foreach (var action in actions)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var context = new ActionContext(Identity, ServiceProvider)
             {
                 StateMachine = _control,
                 State = State
             };
 
-            var result = await action.Execute(context, CancellationToken.None);
+            var result = await action.Execute(context, cancellationToken);
             if (!result.IsSuccess)
             {
                 throw new StateActionFailed(state.GetType(), phase, result.Reason);
