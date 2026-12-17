@@ -15,8 +15,8 @@ namespace Cratis.Choreography.Storage.InMemory;
 /// </summary>
 public sealed class JobStepStorage : IJobStepStorage
 {
-    readonly ConcurrentDictionary<JobStepIdentifier, JobStepState> _steps = new();
-    readonly ConcurrentDictionary<JobStepIdentifier, JobStepState> _failedSteps = new();
+    readonly ConcurrentDictionary<JobStepIdentifier, StoredStep> _steps = new();
+    readonly ConcurrentDictionary<JobStepIdentifier, StoredStep> _failedSteps = new();
 
     /// <inheritdoc/>
     public Task<Catch> RemoveAllForJob(JobId jobId) => Attempt(() =>
@@ -30,6 +30,17 @@ public sealed class JobStepStorage : IJobStepStorage
 
     /// <inheritdoc/>
     public Task<Catch> RemoveUnstampedForJob(JobId jobId) => RemoveForStamp(jobId, null);
+
+    /// <inheritdoc/>
+    public Task<Catch> RemoveUnstampedForJob(JobId jobId, IReadOnlyCollection<JobStepId> stepIds) => Attempt(() =>
+    {
+        foreach (var stepId in stepIds)
+        {
+            var key = new JobStepIdentifier(jobId, stepId);
+            RemoveIfUnstamped(_steps, key);
+            RemoveIfUnstamped(_failedSteps, key);
+        }
+    });
 
     /// <inheritdoc/>
     public Task<Catch<IReadOnlyCollection<JobId>>> GetJobIdsWithSteps() =>
@@ -95,21 +106,11 @@ public sealed class JobStepStorage : IJobStepStorage
     }
 
     /// <inheritdoc/>
-    public Task<Catch<IReadOnlyDictionary<JobStepStatus, int>>> CountByStatus(JobId jobId)
-    {
-        try
-        {
-            IReadOnlyDictionary<JobStepStatus, int> counts = ForJob(_steps, jobId, [])
-                .Concat(ForJob(_failedSteps, jobId, []))
-                .GroupBy(_ => _.Status)
-                .ToDictionary(_ => _.Key, _ => _.Count());
-            return Task.FromResult(Catch<IReadOnlyDictionary<JobStepStatus, int>>.Success(counts));
-        }
-        catch (Exception ex)
-        {
-            return Task.FromResult<Catch<IReadOnlyDictionary<JobStepStatus, int>>>(ex);
-        }
-    }
+    public Task<Catch<IReadOnlyDictionary<JobStepStatus, int>>> CountByStatus(JobId jobId) => CountByStatusCore(jobId, null);
+
+    /// <inheritdoc/>
+    public Task<Catch<IReadOnlyDictionary<JobStepStatus, int>>> CountByStatus(JobId jobId, Guid? executionId) =>
+        executionId is null ? CountByStatus(jobId) : CountByStatusCore(jobId, executionId);
 
     /// <inheritdoc/>
     public Catch<IObservable<IEnumerable<JobStepState>>> ObserveForJob(JobId jobId)
@@ -135,14 +136,14 @@ public sealed class JobStepStorage : IJobStepStorage
             }
 
             var key = new JobStepIdentifier(jobId, jobStepId);
-            if (_steps.TryGetValue(key, out var step) && step is TJobStepState)
+            if (_steps.TryGetValue(key, out var step) && step.State is TJobStepState)
             {
-                return Task.FromResult<Catch<TJobStepState, JobStepError>>((TJobStepState)(object)step.CopyForStorage());
+                return Task.FromResult<Catch<TJobStepState, JobStepError>>((TJobStepState)(object)step.State.CopyForStorage());
             }
 
-            if (_failedSteps.TryGetValue(key, out var failedStep) && failedStep is TJobStepState)
+            if (_failedSteps.TryGetValue(key, out var failedStep) && failedStep.State is TJobStepState)
             {
-                return Task.FromResult<Catch<TJobStepState, JobStepError>>((TJobStepState)(object)failedStep.CopyForStorage());
+                return Task.FromResult<Catch<TJobStepState, JobStepError>>((TJobStepState)(object)failedStep.State.CopyForStorage());
             }
 
             return Task.FromResult<Catch<TJobStepState, JobStepError>>(JobStepError.NotFound);
@@ -167,11 +168,11 @@ public sealed class JobStepStorage : IJobStepStorage
             var actualState = (state as JobStepState)!.CopyForStorage();
             if (ShouldBeStoredInFailedCollection(actualState.Status))
             {
-                _failedSteps[key] = actualState;
+                _failedSteps[key] = new(actualState);
             }
             else
             {
-                _steps[key] = actualState;
+                _steps[key] = new(actualState);
 
                 // A step that runs again after it failed leaves the failed collection.
                 _failedSteps.TryRemove(key, out _);
@@ -196,7 +197,7 @@ public sealed class JobStepStorage : IJobStepStorage
             }
 
             var key = new JobStepIdentifier(jobId, jobStepId);
-            _failedSteps[key] = (jobStepState as JobStepState)!.CopyForStorage();
+            _failedSteps[key] = new((jobStepState as JobStepState)!.CopyForStorage());
             _steps.TryRemove(key, out _);
             return Task.FromResult<Catch<None, JobStepError>>(default(None));
         }
@@ -221,18 +222,26 @@ public sealed class JobStepStorage : IJobStepStorage
         }
     }
 
-    static void RemoveForStamp(ConcurrentDictionary<JobStepIdentifier, JobStepState> collection, JobId jobId, Guid? executionId)
+    static void RemoveForStamp(ConcurrentDictionary<JobStepIdentifier, StoredStep> collection, JobId jobId, Guid? executionId)
     {
         foreach (var entry in collection)
         {
-            if (entry.Key.JobId == jobId && entry.Value.ExecutionStamp == executionId)
+            if (entry.Key.JobId == jobId && entry.Value.State.ExecutionStamp == executionId)
             {
                 collection.TryRemove(entry);
             }
         }
     }
 
-    static void RemoveAll(ConcurrentDictionary<JobStepIdentifier, JobStepState> collection, JobId jobId)
+    static void RemoveIfUnstamped(ConcurrentDictionary<JobStepIdentifier, StoredStep> collection, JobStepIdentifier key)
+    {
+        if (collection.TryGetValue(key, out var entry) && entry.State.ExecutionStamp is null)
+        {
+            collection.TryRemove(KeyValuePair.Create(key, entry));
+        }
+    }
+
+    static void RemoveAll(ConcurrentDictionary<JobStepIdentifier, StoredStep> collection, JobId jobId)
     {
         foreach (var key in collection.Keys.Where(_ => _.JobId == jobId).ToArray())
         {
@@ -240,10 +249,31 @@ public sealed class JobStepStorage : IJobStepStorage
         }
     }
 
-    static IEnumerable<JobStepState> ForJob(ConcurrentDictionary<JobStepIdentifier, JobStepState> collection, JobId jobId, JobStepStatus[] statuses)
+    static IEnumerable<JobStepState> ForJob(ConcurrentDictionary<JobStepIdentifier, StoredStep> collection, JobId jobId, JobStepStatus[] statuses)
     {
-        var steps = collection.Where(_ => _.Key.JobId == jobId).Select(_ => _.Value);
+        var steps = collection.Where(_ => _.Key.JobId == jobId).Select(_ => _.Value.State);
         return statuses.Length == 0 ? steps : steps.Where(_ => statuses.Contains(_.Status));
+    }
+
+    Task<Catch<IReadOnlyDictionary<JobStepStatus, int>>> CountByStatusCore(JobId jobId, Guid? executionId)
+    {
+        try
+        {
+            var steps = ForJob(_steps, jobId, []).Concat(ForJob(_failedSteps, jobId, []));
+            if (executionId is { } stamp)
+            {
+                steps = steps.Where(step => step.ExecutionStamp is null || step.ExecutionStamp == stamp);
+            }
+
+            IReadOnlyDictionary<JobStepStatus, int> counts = steps
+                .GroupBy(_ => _.Status)
+                .ToDictionary(_ => _.Key, _ => _.Count());
+            return Task.FromResult(Catch<IReadOnlyDictionary<JobStepStatus, int>>.Success(counts));
+        }
+        catch (Exception ex)
+        {
+            return Task.FromResult<Catch<IReadOnlyDictionary<JobStepStatus, int>>>(ex);
+        }
     }
 
     Task<Catch> RemoveForStamp(JobId jobId, Guid? executionId) => Attempt(() =>
@@ -251,4 +281,13 @@ public sealed class JobStepStorage : IJobStepStorage
         RemoveForStamp(_steps, jobId, executionId);
         RemoveForStamp(_failedSteps, jobId, executionId);
     });
+
+    /// <summary>
+    /// Compares stored entries by reference even if a derived <see cref="JobStepState"/> overrides equality.
+    /// </summary>
+    /// <param name="state">The stored step state.</param>
+    sealed class StoredStep(JobStepState state)
+    {
+        public JobStepState State { get; } = state;
+    }
 }

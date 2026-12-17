@@ -49,24 +49,36 @@ the returned spelling returns it unchanged. If the provider cannot determine a s
 Each Start or Restart stores a new `JobState.ExecutionId`. Prepared steps carry that ID in `JobStepState.ExecutionStamp`.
 When Restart checks whether steps may have run, it counts all steps if the job has no execution stamp. Otherwise it
 ignores steps stamped for a different execution but still counts unstamped steps because their ownership is unknown.
-The watchdog and recovery read steps by job ID, regardless of stamp.
+Recovery, watchdog counts, lease restarts and failed-step retries use only steps stamped for the current execution
+and unstamped steps. They ignore steps stamped for another execution until the orphan sweep removes them. If the job
+has no execution ID, all of its steps are included.
 
 Terminal retention checks the selected execution and age before deleting a job. Only after deleting the row does it
-remove both that execution's steps and any remaining unstamped pre-upgrade steps for the job ID. Steps stamped for a
-replacement execution are left alone. Later sweeps retry deletes for orphaned stamped steps, but do not delete
-unstamped steps without a successful terminal row deletion. SQL adds two nullable columns without rewriting existing rows.
+remove both that execution's steps and any remaining unstamped pre-upgrade steps for the job ID. Automatic clear
+also removes unstamped steps after deleting the completed job's row. Steps stamped for a replacement execution are
+left alone. Later sweeps retry deletes for orphaned stamped steps, but do not delete unstamped steps without a
+successful terminal row deletion. SQL adds two nullable columns without rewriting existing rows.
 
 Custom providers can implement `IJobStorage.TryReopenFailed` as an update-only check of `Failed` and the expected execution
 ID (null matches only a pre-upgrade row). Without it, Restart reports `StartJobError.Unknown`. To protect reused job IDs,
-override `IJobStorage.RemoveTerminal(jobId, expectedExecutionId, createdBefore)` with a single conditional delete that
-matches the job ID, terminal status, execution ID (null matches only an unstamped row), and exclusive creation cutoff
-when supplied. Return `true` only if the row was deleted and `false` if no row matched. The default reports
-`NotSupportedException`: completion leaves the job uncleared and keeps its referenced plan, and retention logs a warning
-once per jobs manager activation before stopping terminal retention. Do not fall back to an unfenced delete.
+custom providers must implement the conditional `IJobStorage.RemoveTerminal` overloads that take an expected execution ID.
+Use a single conditional delete that matches the job ID, terminal status, execution ID (null matches only an unstamped
+row), exclusive creation cutoff when supplied, and status history count for the overload that takes it. Return `true`
+only if the row was deleted and `false` if no row matched. Do not fall back to an unfenced delete.
 
-For step cleanup, implement `RemoveAllForJob` with the step stamp, `RemoveUnstampedForJob` for pre-upgrade leftovers,
-and `GetJobIdsWithSteps` for orphan discovery. The default step deletes remove nothing, and the default owner discovery
-returns no IDs.
+The defaults report `NotSupportedException`. Completion leaves the job uncleared and keeps its referenced plan. If the
+provider does not support conditional execution removal, the jobs manager disables finished-job retention for that scope,
+including for legacy jobs without an execution ID, and logs an Error once per activation. Without retention, job tables
+grow without bound.
+
+For step cleanup, implement `RemoveAllForJob` with the step stamp, `RemoveUnstampedForJob(jobId, stepIds)` for
+pre-upgrade leftovers, and `GetJobIdsWithSteps` for orphan discovery. `RemoveUnstampedForJob(jobId, stepIds)` must delete
+only the listed steps of that job that still have no execution stamp, in one conditional delete: the job ID may already
+belong to a new execution. Clearing a finished job and retention call only this overload, so a provider that implements
+just the older `RemoveUnstampedForJob(jobId)` no longer removes pre-upgrade steps and logs a warning once per provider
+type. The default step deletes remove nothing, and the default owner discovery returns no IDs. Override
+`CountByStatus(jobId, executionId)` with a query that filters and groups in storage. The default for a specified
+execution reads every step of the job.
 
 ## What the pair means is yours
 

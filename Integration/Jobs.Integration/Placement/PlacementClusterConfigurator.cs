@@ -1,10 +1,11 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
+using System.Collections;
 using Cratis.Choreography.Hosting;
-using Cratis.Choreography.Jobs.Integration.Recovery;
 using Cratis.Choreography.Setup;
 using Cratis.Choreography.Storage;
+using Cratis.Types;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
@@ -32,9 +33,9 @@ public sealed class PlacementClusterConfigurator : ISiloConfigurator, IClientBui
         siloBuilder.Services.AddCratisChoreographySerializers();
         siloBuilder.Services.AddSingleton(signals);
 
-        // The recovery integration fixtures share this assembly, so its keys are type-discovered here as well.
-        siloBuilder.Services.AddSingleton(new RecoverySignals(signals.Database));
-        siloBuilder.Services.AddSingleton<PlacementManagerKeys>();
+        // Only this catalog owns the fixture database. Assembly-wide discovery would let other
+        // fixtures' managers rehydrate the same job rows under different grain keys.
+        siloBuilder.Services.AddSingleton<IInstancesOf<IJobsManagerKeys>>(new PlacementRecoveryCatalog(new PlacementManagerKeys(signals)));
         siloBuilder.Services.AddSingleton<ITypes>(_ => new Cratis.Types.Types());
         siloBuilder.Services.AddSingleton<IJobTypes, JobTypes>();
         siloBuilder.Services.AddSingleton<IJobs, Jobs>();
@@ -59,5 +60,15 @@ public sealed class PlacementClusterConfigurator : ISiloConfigurator, IClientBui
             options.TableRefreshTimeout = TimeSpan.FromSeconds(1);
             options.DeathVoteExpirationTimeout = TimeSpan.FromSeconds(10);
         });
+    }
+
+    sealed class PlacementRecoveryCatalog(IJobsManagerKeys keys) : IInstancesOf<IJobsManagerKeys>
+    {
+        public IEnumerator<IJobsManagerKeys> GetEnumerator()
+        {
+            yield return keys;
+        }
+
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
     }
 }

@@ -47,9 +47,12 @@ public partial class JobGrainStorageProvider(IJobsStorage jobsStorage) : IGrainS
 
             if (grainState.State is JobState { Status: JobStatus.CompletedSuccessfully or JobStatus.CompletedWithFailures } completed)
             {
-                // Win the row delete before removing anything the execution still needs.
                 var executionId = completed.ExecutionId;
+
+                // Capture legacy steps before the row delete releases the ID for reuse, but do not remove them yet.
+                var unstampedSteps = await CaptureUnstampedSteps(_logger, jobStepStorage, jobId);
                 await RemoveCompletedExecution(jobStorage, jobId, executionId, type);
+                await RemoveUnstamped(_logger, jobStepStorage, jobId, unstampedSteps);
                 if (executionId is { } stamp)
                 {
                     await RemoveCompletedExecutionSteps(_logger, jobStepStorage, jobId, stamp);
@@ -144,6 +147,28 @@ public partial class JobGrainStorageProvider(IJobsStorage jobsStorage) : IGrainS
         }
     }
 
+    /// <summary>
+    /// Captures legacy step IDs before a terminal job row is removed, skipping legacy cleanup if the read fails.
+    /// </summary>
+    /// <param name="logger">The logger for read failures.</param>
+    /// <param name="storage">The step storage of the job's scope and namespace.</param>
+    /// <param name="jobId">The job ID.</param>
+    /// <returns>The observed unstamped step IDs.</returns>
+    internal static async Task<IReadOnlyCollection<JobStepId>> CaptureUnstampedSteps(ILogger logger, IJobStepStorage storage, JobId jobId)
+    {
+        try
+        {
+            var steps = await storage.GetForJob(jobId);
+            steps.RethrowError();
+            return steps.AsT0.Where(step => step.ExecutionStamp is null).Select(step => step.Id.JobStepId).ToArray();
+        }
+        catch (Exception exception)
+        {
+            FailedReadingUnstampedSteps(logger, jobId, exception);
+            return [];
+        }
+    }
+
     static async Task RemoveCompletedExecution(IJobStorage storage, JobId jobId, Guid? executionId, Type type)
     {
         var removed = await storage.RemoveTerminal(jobId, executionId, null);
@@ -154,6 +179,23 @@ public partial class JobGrainStorageProvider(IJobsStorage jobsStorage) : IGrainS
         if (!removed.AsT0)
         {
             throw new JobGrainStorageProviderError(type, new InvalidOperationException("The terminal execution was not removed."), nameof(ClearStateAsync));
+        }
+    }
+
+    static async Task RemoveUnstamped(ILogger<JobGrainStorageProvider> logger, IJobStepStorage storage, JobId jobId, IReadOnlyCollection<JobStepId> stepIds)
+    {
+        if (stepIds.Count == 0)
+        {
+            return;
+        }
+
+        try
+        {
+            (await UnstampedStepRemoval.Remove(logger, storage, jobId, stepIds)).RethrowError();
+        }
+        catch (Exception exception)
+        {
+            FailedRemovingUnstampedSteps(logger, jobId, exception);
         }
     }
 
@@ -190,6 +232,12 @@ public partial class JobGrainStorageProvider(IJobsStorage jobsStorage) : IGrainS
             FailedRemovingStepEvidence(logger, exception);
         }
     }
+
+    [LoggerMessage(LogLevel.Warning, "Failed reading unstamped steps before removing terminal job {JobId}")]
+    static partial void FailedReadingUnstampedSteps(ILogger logger, JobId jobId, Exception exception);
+
+    [LoggerMessage(LogLevel.Warning, "Failed removing unstamped steps of the removed job {JobId}")]
+    static partial void FailedRemovingUnstampedSteps(ILogger<JobGrainStorageProvider> logger, JobId jobId, Exception exception);
 
     [LoggerMessage(LogLevel.Warning, "Could not remove the steps of the removed job {JobId}; they are left for orphan cleanup")]
     static partial void FailedRemovingCompletedExecutionSteps(ILogger<JobGrainStorageProvider> logger, JobId jobId, Exception exception);

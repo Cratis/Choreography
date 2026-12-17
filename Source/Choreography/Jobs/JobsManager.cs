@@ -837,6 +837,7 @@ public partial class JobsManager(
             return false;
         }
 
+        var unstampedSteps = await JobGrainStorageProvider.CaptureUnstampedSteps(logger, _jobStepStorage!, job.Id);
         var removeJob = await RemoveObservedTerminal(job, cutoff);
         if (removeJob.TryGetException(out var exception))
         {
@@ -850,8 +851,11 @@ public partial class JobsManager(
             return false;
         }
 
-        // Clear legacy leftovers only after winning the row delete. New executions stamp their steps.
-        await RemoveExecutionSteps(job.Id, null);
+        // Clear only the legacy steps observed before the job ID was released.
+        if (unstampedSteps.Count > 0)
+        {
+            await RemoveTerminalJobSteps(job.Id, UnstampedStepRemoval.Remove(logger, _jobStepStorage!, job.Id, unstampedSteps));
+        }
         if (job.ExecutionId is { } executionId)
         {
             await RemoveExecutionSteps(job.Id, executionId);
@@ -897,29 +901,32 @@ public partial class JobsManager(
         return store?.Capabilities.HasFlag(capability) is true ? store : null;
     }
 
-    async Task RemoveExecutionSteps(JobId jobId, Guid? executionId)
+    async Task RemoveTerminalJobSteps(JobId jobId, Task<Catch> removal)
     {
-        var removed = executionId is { } stamp
-            ? await _jobStepStorage!.RemoveAllForJob(jobId, stamp)
-            : await _jobStepStorage!.RemoveUnstampedForJob(jobId);
+        var removed = await removal;
         if (removed.TryGetException(out var exception))
         {
             logger.FailedToRemoveTerminalJobSteps(jobId, exception);
         }
+    }
 
-        if (executionId is { } evidenceExecution && _jobsStorageForScope?.StepEvidence is { } evidence)
+    async Task RemoveExecutionSteps(JobId jobId, Guid executionId)
+    {
+        await RemoveTerminalJobSteps(jobId, _jobStepStorage!.RemoveAllForJob(jobId, executionId));
+
+        if (_jobsStorageForScope?.StepEvidence is { } evidence)
         {
-            var evidenceRemoved = await evidence.RemoveForExecution(jobId, evidenceExecution);
+            var evidenceRemoved = await evidence.RemoveForExecution(jobId, executionId);
             if (evidenceRemoved.TryGetException(out var evidenceException))
             {
                 logger.FailedToRemoveTerminalJobStepEvidence(jobId, evidenceException);
             }
         }
 
-        if (_jobsStorageForScope is { } storage && executionId is { } dispatchExecution)
+        if (_jobsStorageForScope is { } storage)
         {
             // Only remove the observed execution: the job ID may already have been reused.
-            await JobGrainStorageProvider.RemoveDispatchJournal(logger, storage, jobId, dispatchExecution);
+            await JobGrainStorageProvider.RemoveDispatchJournal(logger, storage, jobId, executionId);
         }
     }
 

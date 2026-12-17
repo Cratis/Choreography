@@ -295,9 +295,25 @@ public abstract partial class Job<TRequest, TJobState>
             details => details.Id,
             details => new JobStepGrainAndRequest(GetJobStepGrain(details), details.Request)).AsReadOnly();
 
+    /// <summary>
+    /// Checks whether a step row belongs to the current execution. A reused job ID can still have rows of an earlier execution whose cleanup failed.
+    /// </summary>
+    /// <param name="step">The step row to check.</param>
+    /// <returns>True when the row belongs to this execution or carries no stamp.</returns>
+    bool BelongsToThisExecution(JobStepState step) =>
+        State.ExecutionId is not { } current || step.ExecutionStamp is not { } stamp || stamp == current;
+
+    async Task<Catch<IImmutableList<JobStepState>>> GetStepsOfThisExecution(params JobStepStatus[] statuses)
+    {
+        var steps = await Storage.JobSteps.GetForJob(JobId, statuses);
+        return steps.TryGetException(out var exception)
+            ? exception
+            : Catch<IImmutableList<JobStepState>>.Success(steps.AsT0.RemoveAll(step => !BelongsToThisExecution(step)));
+    }
+
     async Task<Dictionary<JobStepId, IJobStep>> GetIdAndGrainReferenceJobSteps(params JobStepStatus[] statuses)
     {
-        var getJobSteps = await Storage.JobSteps.GetForJob(JobId, statuses);
+        var getJobSteps = await GetStepsOfThisExecution(statuses);
         getJobSteps.RethrowError();
         var jobSteps = getJobSteps.AsT0;
         TrackStagesOf(jobSteps);
@@ -315,7 +331,7 @@ public abstract partial class Job<TRequest, TJobState>
     /// Recount the job's progress from the persisted state of its steps.
     /// </summary>
     /// <param name="countStopped">Whether stopped steps count as stopped, as they do when a stop settles, rather than as left to resume.</param>
-    /// <param name="preloaded">Every step of the job when the caller has already read them, which saves reading them again.</param>
+    /// <param name="preloaded">The steps of this execution when the caller has already read them, which saves reading them again.</param>
     /// <returns>The steps the progress was recounted from, or null when they could not be read.</returns>
     /// <remarks>
     /// The progress is maintained by counting step outcomes as they are reported, so an outcome that never reached
@@ -327,7 +343,7 @@ public abstract partial class Job<TRequest, TJobState>
         var steps = preloaded;
         if (steps is null)
         {
-            var getJobSteps = await Storage.JobSteps.GetForJob(JobId);
+            var getJobSteps = await GetStepsOfThisExecution();
             if (getJobSteps.TryGetException(out var exception))
             {
                 _logger.FailedReconcilingProgressFromJobSteps(exception);

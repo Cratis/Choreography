@@ -464,8 +464,8 @@ public class JobStorage(IMongoDatabase database, IJobTypes jobTypes) : IJobStora
     {
         try
         {
-            var deleted = await _retry.Execute($"removing terminal job {jobId}", () => Collection.DeleteOneAsync(
-                GetIdFilter<JobState>(jobId) & terminal)).ConfigureAwait(false);
+            // Use the driver's retryable write, not an application retry which could report a miss after an acknowledged-lost hit.
+            var deleted = await Collection.DeleteOneAsync(GetIdFilter<JobState>(jobId) & terminal).ConfigureAwait(false);
             return deleted.DeletedCount == 1;
         }
         catch (Exception ex)
