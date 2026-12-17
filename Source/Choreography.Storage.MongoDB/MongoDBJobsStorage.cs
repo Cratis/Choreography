@@ -76,6 +76,7 @@ public class MongoDBJobsStorage(
             new Jobs.JobStepStorage(database, retry))
         {
             StepPlans = new Jobs.JobStepPlanStorage(database, retry),
+            StepDispatch = new Jobs.JobStepDispatchStorage(database, retry),
             StepEvidence = new Jobs.JobStepEvidenceStorage(database, retry),
             JobWindow = jobs
         };

@@ -47,6 +47,7 @@ public class SqlJobsStorage(
             jobs,
             new Jobs.JobStepStorage(ContextFactory, jsonSerializerOptions))
         {
+            StepDispatch = new Jobs.JobStepDispatchStorage(ContextFactory),
             StepEvidence = new Jobs.JobStepEvidenceStorage(ContextFactory),
             JobWindow = jobs
         };

@@ -4,6 +4,7 @@
 using System.Collections.Immutable;
 using System.Collections.ObjectModel;
 using System.Reflection;
+using Cratis.Choreography.Jobs.Placement;
 using Cratis.Choreography.Jobs.Stages;
 using Cratis.Choreography.Storage.Jobs;
 using Cratis.Monads;
@@ -24,6 +25,11 @@ public abstract partial class Job<TRequest, TJobState>
     public async Task<Result<JobError>> OnStepSucceeded(JobStepId stepId, JobStepResult result)
     {
         using var scope = _logger.BeginJobScope(JobId, JobKey);
+        var dispatch = JobStepDispatchIdentity.Take();
+        if (DispatchIsJournaled || dispatch is not null)
+        {
+            return await AcceptJournaledReport(stepId, dispatch, JobStepDispatchOutcome.Succeeded, result);
+        }
         var (ignored, attempt, _, unsaved) = await IgnoreStepOutcome(stepId, stopped: false);
         if (unsaved is { } error)
         {
@@ -74,6 +80,11 @@ public abstract partial class Job<TRequest, TJobState>
     public async Task<Result<JobError>> OnStepFailed(JobStepId stepId, JobStepResult jobStepResult)
     {
         using var scope = _logger.BeginJobScope(JobId, JobKey);
+        var dispatch = JobStepDispatchIdentity.Take();
+        if (DispatchIsJournaled || dispatch is not null)
+        {
+            return await AcceptJournaledReport(stepId, dispatch, JobStepDispatchOutcome.Failed, jobStepResult);
+        }
         var (ignored, attempt, _, unsaved) = await IgnoreStepOutcome(stepId, stopped: false);
         if (unsaved is { } error)
         {
@@ -84,22 +95,7 @@ public abstract partial class Job<TRequest, TJobState>
             return Result.Success<JobError>();
         }
 
-        _acceptedOutcomes.Add((stepId, attempt));
-        if (DecidesToRetry(stepId, jobStepResult, attempt))
-        {
-            // The failed attempt is persisted by the step; the job runs the next one after its backoff and counts
-            // nothing yet.
-            ScheduleStepRetry(stepId, attempt);
-            return Result.Success<JobError>();
-        }
-
-        _logger.StepFailed(stepId);
-        UncountStopDuringRemoval(stepId);
-        var countedIdAdded = OutcomeCounted(stepId);
-        _attemptsToRun.Remove(stepId);
-        State.Progress.FailedSteps++;
-        CountStepOutcomeInStage(stepId, succeeded: false);
-        return await PerformStepEventHandling(stepId, jobStepResult, countedIdAdded: countedIdAdded);
+        return await AcceptStepFailure(stepId, attempt, jobStepResult);
     }
 
     /// <summary>
@@ -341,6 +337,14 @@ public abstract partial class Job<TRequest, TJobState>
             steps = getJobSteps.AsT0;
         }
 
+        if (DispatchIsJournaled)
+        {
+            // A cold drain may have stopped the row of a run whose terminal result was already journaled.
+            CountStopsFrom(countStopped ? steps.Where(step => !OutcomeWasCounted(step.Id.JobStepId)) : []);
+            TrackStagesOf(steps);
+            return steps;
+        }
+
         IReadOnlyList<JobStepEvidenceCount>? evidence = null;
         if (UsesSuccessEvidence)
         {
@@ -388,7 +392,9 @@ public abstract partial class Job<TRequest, TJobState>
             await PlaceStepPlan(SaveStepPlan(steps));
             if (steps.Count > 0)
             {
-                await RecordSuccessEvidencePlan([.. steps.Select(step => (step.Id, step.Stage))], [.. steps.Select(step => step.Type).Distinct()]);
+                var stepTypes = steps.Select(step => step.Type).Distinct().ToList();
+                EnrollInDispatchJournal(stepTypes);
+                await RecordSuccessEvidencePlan([.. steps.Select(step => (step.Id, step.Stage))], stepTypes);
             }
             State.Progress.TotalSteps = steps.Count;
             if (await WriteStatusChangedOrUndo(JobStatus.PreparingSteps) is { } notPersisted)
@@ -516,6 +522,7 @@ public abstract partial class Job<TRequest, TJobState>
         var stepsLeftWaiting = allJobStepGrains.Count - jobStepGrains.Count;
         var totalJobSteps = jobStepGrains.Count;
         var failedJobStepIds = new List<JobStepId>();
+        var notLaunched = new List<JobStepDispatchRecord>();
         foreach (var chunk in jobStepGrains.Chunk(MaxConcurrentJobStepStartups))
         {
             (JobStepId Id, Result<StartJobStepError> Result, Exception? Exception)[] startResults;
@@ -528,8 +535,18 @@ public abstract partial class Job<TRequest, TJobState>
             {
                 if (exception is not null)
                 {
-                    failedJobStepIds.Add(id);
-                    _logger.FailedStartingJobStep(exception, id);
+                    if (!DispatchIsJournaled && (exception is NoEligibleJobWorker || !WatchdogIsEnabled))
+                    {
+                        failedJobStepIds.Add(id);
+                        _logger.FailedStartingJobStep(exception, id);
+                        continue;
+                    }
+
+                    // The start may have reached the step despite the exception: it keeps its place, is not counted and
+                    // the same attempt is sent again by the watchdog.
+                    _logger.KeepingUncertainDispatch(exception, id);
+                    _uncertainDispatches.Add(id);
+                    await TrySubscribeJobStep(id, jobStepGrains[id]);
                     continue;
                 }
                 if (!startResult.TryGetError(out var startError))
@@ -542,17 +559,40 @@ public abstract partial class Job<TRequest, TJobState>
                     _logger.JobStepWasAlreadyStarted(id, startError);
                     continue;
                 }
-                failedJobStepIds.Add(id);
+                if (DispatchIsJournaled)
+                {
+                    if (await ReadNotLaunched(id) is { } record)
+                    {
+                        notLaunched.Add(record);
+                    }
+                    else
+                    {
+                        _uncertainDispatches.Add(id);
+                        await TrySubscribeJobStep(id, jobStepGrains[id]);
+                    }
+                }
+                else
+                {
+                    failedJobStepIds.Add(id);
+                }
                 _logger.FailedStartingJobStep(id, startError);
             }
         }
-        if (failedJobStepIds.Count == 0)
+        if (notLaunched.Count > 0)
         {
-            return Result<StartJobError>.Success();
+            await RecordJobStepsAsFailed(notLaunched.ConvertAll(_ => _.StepId), jobStepGrains);
+            foreach (var record in notLaunched)
+            {
+                _ = await ApplyJournaledOutcome(Storage.StepDispatch!, State.ExecutionId!.Value, record);
+            }
         }
-        await RecordJobStepsAsFailed(failedJobStepIds, jobStepGrains);
-        CountFailedStarts(failedJobStepIds);
-        return GetFailedStartError(failedJobStepIds.Count, totalJobSteps, stepsLeftWaiting);
+        if (failedJobStepIds.Count > 0)
+        {
+            await RecordJobStepsAsFailed(failedJobStepIds, jobStepGrains);
+            CountFailedStarts(failedJobStepIds);
+        }
+        var failed = failedJobStepIds.Count + notLaunched.Count;
+        return failed == 0 ? Result<StartJobError>.Success() : GetFailedStartError(failed, totalJobSteps, stepsLeftWaiting);
     }
 
     void CountFailedStarts(List<JobStepId> failedJobStepIds)
@@ -560,6 +600,8 @@ public abstract partial class Job<TRequest, TJobState>
         State.Progress.FailedSteps += failedJobStepIds.Count;
         foreach (var failedJobStepId in failedJobStepIds)
         {
+            // The failed row the start leaves behind is this outcome; it is not counted again from storage.
+            _acceptedOutcomes.Add((failedJobStepId, _attemptsToRun.GetValueOrDefault(failedJobStepId, 1)));
             CountStepOutcomeInStage(failedJobStepId, succeeded: false);
             if (EffectiveMaxActiveSteps is not null)
             {
@@ -598,7 +640,8 @@ public abstract partial class Job<TRequest, TJobState>
     {
         try
         {
-            return (id, _attemptsToRun.TryGetValue(id, out var attempt) ? await jobStep.Retry(grainId, attempt) : await jobStep.Start(grainId), null);
+            var retry = _attemptsToRun.TryGetValue(id, out var attempt) ? attempt : (int?)null;
+            return (id, await SendDispatch(id, jobStep, grainId, retry), null);
         }
         catch (Exception ex)
         {
@@ -654,5 +697,25 @@ public abstract partial class Job<TRequest, TJobState>
         _observers?.Unsubscribe(stepId);
         ForgetStepNotification(stepId);
         return Task.CompletedTask;
+    }
+
+    async Task<Result<JobError>> AcceptStepFailure(JobStepId stepId, int attempt, JobStepResult jobStepResult)
+    {
+        _acceptedOutcomes.Add((stepId, attempt));
+        if (DecidesToRetry(stepId, jobStepResult, attempt))
+        {
+            // The failed attempt is persisted by the step; the job runs the next one after its backoff and counts
+            // nothing yet.
+            ScheduleStepRetry(stepId, attempt);
+            return Result.Success<JobError>();
+        }
+
+        _logger.StepFailed(stepId);
+        UncountStopDuringRemoval(stepId);
+        var countedIdAdded = OutcomeCounted(stepId);
+        _attemptsToRun.Remove(stepId);
+        State.Progress.FailedSteps++;
+        CountStepOutcomeInStage(stepId, succeeded: false);
+        return await PerformStepEventHandling(stepId, jobStepResult, countedIdAdded: countedIdAdded);
     }
 }

@@ -7,7 +7,11 @@ namespace Cratis.Choreography.Jobs;
 
 public abstract partial class Job<TRequest, TJobState>
 {
-    readonly HashSet<JobStepId> _resumeStartFailures = [];
+    /// <summary>
+    /// The tracked steps whose last start or retry threw, so it is not known whether the step took it. Such a step keeps
+    /// its place in the window and its subscription, and the job sends the same attempt again until the step answers.
+    /// </summary>
+    readonly HashSet<JobStepId> _uncertainDispatches = [];
 
     bool IsRunningAfterAStop => State.Status is JobStatus.Running && StoppedStepsPredateLastRunning();
 
@@ -63,6 +67,20 @@ public abstract partial class Job<TRequest, TJobState>
         var resumable = !_hasLiveStepTracking && restartStoppedSteps
             ? await GetIdAndGrainReferenceForNonCompletedJobSteps()
             : await GetIdAndGrainReferenceJobSteps(JobStepStatus.Scheduled, JobStepStatus.Running, JobStepStatus.Unknown);
+        if (DispatchIsJournaled)
+        {
+            await RestoreJournaledRetryTracking(resumable);
+            _jobStepGrains ??= new(resumable);
+            await ReconcileDispatchJournal();
+            if (State.Status is not JobStatus.Running)
+            {
+                return ResumeJobSuccess.JobIsCompleted;
+            }
+            foreach (var stepId in resumable.Keys.Where(id => _pendingRetries.ContainsKey(id) || !_jobStepGrains.ContainsKey(id)).ToList())
+            {
+                resumable.Remove(stepId);
+            }
+        }
         if (IsRunningFromFailedCheckpoint)
         {
             foreach (var stepId in resumable.Keys.Where(OutcomeWasCounted).ToList())
@@ -88,7 +106,11 @@ public abstract partial class Job<TRequest, TJobState>
         {
             _logger.RestartingStepsStoppedBeforeLastResume();
         }
-        _jobStepGrains = resumable;
+        _jobStepGrains = DispatchIsJournaled ? _jobStepGrains ?? resumable : resumable;
+        if (DispatchIsJournaled && resumable.Count == 0 && !State.Progress.IsCompleted)
+        {
+            return ResumeJobSuccess.Success;
+        }
         if (_jobStepGrains.Count == 0)
         {
             // One read of every step answers both questions: is anything stopped, and what is the progress.
@@ -138,7 +160,9 @@ public abstract partial class Job<TRequest, TJobState>
         await EnsureDispatchHook();
         _hasDispatchedSteps = true;
         _hasLiveStepTracking = true;
-        steps = SelectWindow(steps);
+
+        // Replaying the current attempt can restore a durable retry decision. Only its timer can send the next attempt.
+        steps = SelectWindow(ExcludeJournaledRetries(steps));
         var failedSteps = new List<JobStepId>();
         var allLive = true;
         foreach (var chunk in steps.Chunk(MaxConcurrentJobStepStartups))
@@ -154,7 +178,7 @@ public abstract partial class Job<TRequest, TJobState>
                 if (exception is not null)
                 {
                     _logger.FailedStartingJobStep(exception, id);
-                    _resumeStartFailures.Add(id);
+                    _uncertainDispatches.Add(id);
                     failedSteps.Add(id);
 
                     // Dispatch may have reached the step despite the exception; it must still hear a stop or removal.
@@ -162,8 +186,18 @@ public abstract partial class Job<TRequest, TJobState>
                     continue;
                 }
 
+                if (DispatchIsJournaled && result.TryGetError(out var startError) && startError is not StartJobStepError.AlreadyStarted)
+                {
+                    // A refused or completed start RPC is not itself proof of the work outcome.
+                    // Only the current dispatch record can release the window slot or count a failure.
+                    _uncertainDispatches.Add(id);
+                    await TrySubscribeJobStep(id, steps[id]);
+                    failedSteps.Add(id);
+                    continue;
+                }
+
                 // An explicit answer is no longer an uncertain dispatch, including a refusal that must not be retried.
-                _resumeStartFailures.Remove(id);
+                _uncertainDispatches.Remove(id);
                 if (await HandleResumeJobStepResult(id, result, steps[id]))
                 {
                     failedSteps.Add(id);
@@ -177,4 +211,9 @@ public abstract partial class Job<TRequest, TJobState>
         }
         return GetResumeSuccess(reportAlreadyRunning, steps.Count, allLive);
     }
+
+    Dictionary<JobStepId, IJobStep> ExcludeJournaledRetries(Dictionary<JobStepId, IJobStep> steps) =>
+        DispatchIsJournaled && _pendingRetries.Count > 0
+            ? steps.Where(step => !_pendingRetries.ContainsKey(step.Key)).ToDictionary()
+            : steps;
 }

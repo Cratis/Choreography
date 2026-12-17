@@ -21,7 +21,7 @@ public class and_the_only_step_fails_to_start : given.the_job
 
     async Task Because() => _result = await _job.Start(new());
 
-    [Fact] void should_report_that_all_steps_failed_starting() => ((StartJobError)_result).ShouldEqual(StartJobError.AllJobStepsFailedStarting);
+    [Fact] void should_report_all_steps_failed_starting_without_a_dispatch_capability() => ((StartJobError)_result).ShouldEqual(StartJobError.AllJobStepsFailedStarting);
     [Fact] void should_count_the_step_as_failed() => _job.CurrentState.Progress.FailedSteps.ShouldEqual(1);
     [Fact] void should_complete_the_job_with_failures() => _job.CurrentState.Status.ShouldEqual(JobStatus.CompletedWithFailures);
     [Fact] void should_record_the_step_as_failed() => _jobStep.Verify(_ => _.ReportStatusChange(JobStepStatus.Failed), Times.Once);

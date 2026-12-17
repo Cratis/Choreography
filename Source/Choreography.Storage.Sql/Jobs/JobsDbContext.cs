@@ -26,11 +26,23 @@ public class JobsDbContext(DbContextOptions options) : DbContext(options)
     /// </summary>
     public DbSet<JobStepEvidence> JobStepEvidence { get; set; }
 
+    /// <summary>
+    /// Gets or sets the <see cref="DbSet{TEntity}"/> for step dispatch records.
+    /// </summary>
+    internal DbSet<JobStepDispatch> JobStepDispatch { get; set; }
+
+    /// <summary>
+    /// Gets or sets the <see cref="DbSet{TEntity}"/> for dispatch execution markers.
+    /// </summary>
+    internal DbSet<JobDispatchExecution> JobDispatchExecutions { get; set; }
+
     /// <inheritdoc/>
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
 
+        modelBuilder.Entity<JobDispatchExecution>().ToTable(WellKnownTableNames.JobDispatchExecutions).HasKey(_ => _.JobId);
+        modelBuilder.Entity<JobStepDispatch>().ToTable(WellKnownTableNames.JobStepDispatch).HasKey(_ => new { _.JobId, _.ExecutionId, _.StepId });
         modelBuilder.Entity<JobStepEvidence>().HasKey(_ => new { _.JobId, _.ExecutionId, _.JobStepId });
 
         // The migrations create the state columns as the provider's native JSON type, and on PostgreSQL that

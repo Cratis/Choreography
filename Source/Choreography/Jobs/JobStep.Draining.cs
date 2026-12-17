@@ -2,6 +2,7 @@
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
 using System.Diagnostics;
+using Cratis.Choreography.Storage.Jobs;
 using Cratis.Monads;
 
 namespace Cratis.Choreography.Jobs;
@@ -36,8 +37,9 @@ public abstract partial class JobStep<TRequest, TResult, TState>
     /// <inheritdoc/>
     /// <remarks>
     /// Stops the step like a stop through its job, then waits - bounded by <paramref name="timeout"/> - until the
-    /// outcome is claimed and persists it under the gate. Waiting never closes admission: the stop does that at its
-    /// own deadline. The outcome is still reported to the job, which ignores it once the drain has accounted for it.
+    /// outcome is claimed and journaled, then persists it under the gate. Waiting never closes admission: the stop
+    /// does that at its own deadline. The outcome is still reported to the job, which ignores it once the drain has
+    /// accounted for it.
     /// A persisted success removes the step's record, so its result cannot be read back from step storage later.
     /// A drain that reaches an activation while it deactivates answers not drained once its wait ends: deactivating
     /// leaves the step to recovery rather than claiming its outcome. The next drain reaches the new activation.
@@ -104,6 +106,9 @@ public abstract partial class JobStep<TRequest, TResult, TState>
         return error.Cancelled ? JobStepStatus.Stopped : JobStepStatus.CompletedWithFailure;
     }
 
+    static bool NeedsJournaledOutcome(JobStepRun run) =>
+        run.DispatchIdentity is not null && run.JournaledOutcome is null && StatusOf(run.Outcome) != JobStepStatus.Stopped;
+
     static bool IsLaterGeneration(long? generation, long? than) =>
         generation is { } value && (than is not { } other || value > other);
 
@@ -119,7 +124,7 @@ public abstract partial class JobStep<TRequest, TResult, TState>
     {
         if (HasSettledTerminalState)
         {
-            return new(true, State.Status, _run?.Outcome);
+            return new(true, State.Status, _run?.JournaledOutcome ?? _run?.Outcome);
         }
 
         // Nothing here yields until the run carries its stop, as for any other stop.
@@ -132,7 +137,7 @@ public abstract partial class JobStep<TRequest, TResult, TState>
         }
 
         using var wait = new CancellationTokenSource(timeout);
-        if (!await Settled(run.StopClaimed, wait.Token))
+        if (!await OutcomeSettledForDrain(run, wait.Token))
         {
             logger.NotDrainedInTime(timeout);
             return new(false, State.Status, null);
@@ -151,6 +156,19 @@ public abstract partial class JobStep<TRequest, TResult, TState>
         {
             _gate.Release();
         }
+    }
+
+    async Task<bool> OutcomeSettledForDrain(JobStepRun run, CancellationToken deadline)
+    {
+        if (!await Settled(run.StopClaimed, deadline))
+        {
+            return false;
+        }
+        if (!IsCurrent(run) || !NeedsJournaledOutcome(run))
+        {
+            return true;
+        }
+        return await Settled(run.JournalPersistenceSettled, deadline);
     }
 
     Task AcceptStop(bool removing, long? generation)
@@ -247,26 +265,31 @@ public abstract partial class JobStep<TRequest, TResult, TState>
 
     async Task<JobStepDrainResult> PersistDrainedOutcome(JobStepRun run)
     {
-        // A terminal status is already persisted - a success is written before it is reported.
+        // Delivery can settle without a durable result if its journal write was fenced out.
+        if (NeedsJournaledOutcome(run))
+        {
+            return new(false, State.Status, null);
+        }
+
+        var outcome = run.JournaledOutcome ?? run.Outcome;
+        var status = StatusOf(outcome);
         if (HasPersistedTerminalOutcome)
         {
             run.OutcomePersisted = true;
-            return new(true, State.Status, run.Outcome);
+            return new(true, State.Status, outcome);
         }
-
-        var status = StatusOf(run.Outcome);
 
         // A step that was never prepared has no record to write; there is nothing of it to persist.
         if (OutcomeNeedsPersisting(run, status))
         {
-            run.Outcome!.TryGetError(out var failure);
+            outcome!.TryGetError(out var failure);
             if ((await WriteStatusChange(status, failure?.ErrorMessages, failure?.ExceptionStackTrace)).TryGetError(out _))
             {
                 return new(false, State.Status, null);
             }
         }
         run.OutcomePersisted = true;
-        return new(true, status, run.Outcome);
+        return new(true, status, outcome);
     }
 
     JobStepRun StartStopOnlyRun(long? generation)
@@ -367,13 +390,13 @@ public abstract partial class JobStep<TRequest, TResult, TState>
 
         _pendingStart = null;
         using var scope = logger.BeginJobStepScope(State);
-        var started = await StartRun(pending.JobGrainId, pending.Generation);
+        var started = await StartRun(pending.JobGrainId, pending.Generation, pending.DispatchIdentity);
         if (!started.TryGetError(out var error))
         {
             return;
         }
 
-        if (error is not (StartJobStepError.Completed or StartJobStepError.AlreadyStarted))
+        if (pending.DispatchIdentity is null && error is not (StartJobStepError.Completed or StartJobStepError.AlreadyStarted))
         {
             // The job counts the step as started in its new execution, so a start that cannot happen must reach it.
             logger.DeferredStartFailed(error);
@@ -493,6 +516,7 @@ public abstract partial class JobStep<TRequest, TResult, TState>
         }
         finally
         {
+            run.JournalPersistenceFinished();
             if (IsCurrent(run))
             {
                 TryDeactivateOnIdle();
@@ -504,13 +528,13 @@ public abstract partial class JobStep<TRequest, TResult, TState>
     {
         if (!outcome.TryGetError(out var error))
         {
-            await DeliverSuccess(run, outcome);
+            await DeliverTerminalOutcome(run, JobStepDispatchOutcome.Succeeded, outcome);
             return;
         }
 
         if (!error.Cancelled)
         {
-            await DeliverFailure(run, error);
+            await DeliverTerminalOutcome(run, JobStepDispatchOutcome.Failed, outcome);
             return;
         }
 
@@ -526,6 +550,27 @@ public abstract partial class JobStep<TRequest, TResult, TState>
         _ = await ReportFailureToJob(run, error);
     }
 
+    async Task DeliverTerminalOutcome(JobStepRun run, JobStepDispatchOutcome outcome, JobStepResult result)
+    {
+        // Signal the drain after journaling, without making it wait for the parent callback below.
+        var recorded = await PersistDeliveredDispatchOutcome(run, outcome, result);
+        run.JournalPersistenceFinished();
+        if (recorded is null)
+        {
+            return;
+        }
+
+        using var dispatch = run.DispatchIdentity?.Carry();
+        if (recorded.TryGetError(out var failure))
+        {
+            await DeliverFailure(run, recorded, failure);
+        }
+        else
+        {
+            await DeliverSuccess(run, recorded);
+        }
+    }
+
     async Task DeliverSuccess(JobStepRun run, JobStepResult outcome)
     {
         // Success is persisted before it is reported.
@@ -538,6 +583,10 @@ public abstract partial class JobStep<TRequest, TResult, TState>
                 return;
             }
             logger.PerformingWorkFailedPersistState(errorChangingStatus);
+            if (run.DispatchIdentity is not null)
+            {
+                return; // The journal already contains the successful outcome, which wins over a cleanup failure.
+            }
             _ = await WriteStatusChangeUnderGate(run, JobStepStatus.Failed, ["Error reporting job step succeeded"]);
 
             // The success is not proven - its marker or its row removal did not persist - so the job is told of a
@@ -550,9 +599,8 @@ public abstract partial class JobStep<TRequest, TResult, TState>
         await DeliverUntilAcknowledged(run, () => _job!.OnStepSucceeded(JobStepId, outcome));
     }
 
-    async Task DeliverFailure(JobStepRun run, PerformJobStepError error)
+    async Task DeliverFailure(JobStepRun run, JobStepResult outcome, PerformJobStepError error)
     {
-        // A failure is persisted before it is reported, so a job that never hears of it still finds it in storage.
         var persisted = await WriteStatusChangeUnderGate(run, JobStepStatus.CompletedWithFailure, error.ErrorMessages, error.ExceptionStackTrace);
         if (persisted.TryGetError(out _) && !IsCurrent(run))
         {
@@ -560,7 +608,7 @@ public abstract partial class JobStep<TRequest, TResult, TState>
         }
 
         // Start supplied the parent before dispatching the work that recorded this failure.
-        await DeliverUntilAcknowledged(run, () => _job!.OnStepFailed(JobStepId, JobStepResult.Failed(error)));
+        await DeliverUntilAcknowledged(run, () => _job!.OnStepFailed(JobStepId, outcome));
     }
 
     async Task<Result<JobError>> ReportStopToJob(JobStepRun run, PerformJobStepError error) =>
@@ -653,5 +701,6 @@ public abstract partial class JobStep<TRequest, TResult, TState>
     /// </summary>
     /// <param name="JobGrainId">The job that asked for the start.</param>
     /// <param name="Generation">The job's execution generation the start belongs to.</param>
-    sealed record PendingStart(GrainId JobGrainId, long Generation);
+    /// <param name="DispatchIdentity">The journaled attempt, when dispatch uses the journal.</param>
+    sealed record PendingStart(GrainId JobGrainId, long Generation, JobStepDispatchIdentity? DispatchIdentity);
 }
