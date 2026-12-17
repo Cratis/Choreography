@@ -191,6 +191,16 @@ public abstract partial class Job<TRequest, TJobState>
                     continue;
                 }
 
+                if (DispatchIsJournaled && result.TryGetError(out var startError) && startError is not StartJobStepError.AlreadyStarted)
+                {
+                    // A refused or completed start RPC is not itself proof of the work outcome.
+                    // Only the current dispatch record can release the window slot or count a failure.
+                    _uncertainDispatches.Add(id);
+                    await TrySubscribeJobStep(id, steps[id]);
+                    failedSteps.Add(id);
+                    continue;
+                }
+
                 // An explicit answer is no longer an uncertain dispatch, including a refusal that must not be retried.
                 _uncertainDispatches.Remove(id);
                 if (await HandleResumeJobStepResult(id, result, steps[id]))

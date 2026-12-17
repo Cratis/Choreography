@@ -63,39 +63,34 @@ public abstract class step_dispatch_contract : Specification
         _remainingOtherJobRows = (await Dispatch.Read(_otherJob, _execution)).AsT0.Count;
     }
 
-    [Fact]
-    void should_keep_the_first_outcome_and_checkpoint_on_a_resend()
+    protected void KeepTheFirstOutcomeAndCheckpointOnAResend()
     {
         _firstOutcome.ShouldBeTrue();
         _secondOutcome.ShouldBeFalse();
         _first.ShouldEqual(new JobStepDispatchRecord(_step, 1, true, JobStepDispatchOutcome.Failed, "first", true));
     }
 
-    [Fact]
-    void should_checkpoint_an_outcome_once_and_never_checkpoint_an_unsettled_attempt()
+    protected void CheckpointAnOutcomeOnceAndNeverCheckpointAnUnsettledAttempt()
     {
         _countedBeforeOutcome.ShouldBeFalse();
         _counted.ShouldBeTrue();
         _countedAgain.ShouldBeFalse();
     }
 
-    [Fact]
-    void should_replace_the_attempt_and_reject_writes_from_a_stale_attempt_or_execution()
+    protected void ReplaceTheAttemptAndRejectWritesFromAStaleAttemptOrExecution()
     {
         _staleAttempt.ShouldBeFalse();
         _unknownExecution.ShouldBeFalse();
         _retry.ShouldEqual(new JobStepDispatchRecord(_step, 2, false, null, null, false, PreviousOutcome: JobStepDispatchOutcome.Failed));
     }
 
-    [Fact]
-    void should_not_recreate_a_retired_execution_from_a_late_outcome()
+    protected void NotRecreateARetiredExecutionFromALateOutcome()
     {
         _recreatedRetiredExecution.ShouldBeFalse();
         _retiredRows.ShouldEqual(0);
     }
 
-    [Fact]
-    void should_remove_only_the_requested_job()
+    protected void RemoveOnlyTheRequestedJob()
     {
         _remainingJobRows.ShouldEqual(0);
         _remainingOtherJobRows.ShouldEqual(1);

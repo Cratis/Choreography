@@ -14,4 +14,10 @@ public class when_using_the_dispatch_journal : step_dispatch_contract
     protected override IJobStepDispatchStorage Dispatch => _storage.StepDispatch!;
 
     Task Because() => Exercise();
+
+    [Fact] void should_keep_the_first_outcome_and_checkpoint_on_a_resend() => KeepTheFirstOutcomeAndCheckpointOnAResend();
+    [Fact] void should_checkpoint_an_outcome_once_and_never_checkpoint_an_unsettled_attempt() => CheckpointAnOutcomeOnceAndNeverCheckpointAnUnsettledAttempt();
+    [Fact] void should_replace_the_attempt_and_reject_writes_from_a_stale_attempt_or_execution() => ReplaceTheAttemptAndRejectWritesFromAStaleAttemptOrExecution();
+    [Fact] void should_not_recreate_a_retired_execution_from_a_late_outcome() => NotRecreateARetiredExecutionFromALateOutcome();
+    [Fact] void should_remove_only_the_requested_job() => RemoveOnlyTheRequestedJob();
 }

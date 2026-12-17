@@ -10,7 +10,7 @@ namespace Cratis.Choreography.Jobs;
 /// </summary>
 /// <remarks>
 /// The property lands in the grain properties of every job and step class, which every silo publishes in the cluster manifest. A
-/// job only starts an journaled execution when every silo that hosts the job class or a planned step class carries it, so a silo of a
+/// job only starts a journaled execution when every silo that hosts the job class or a planned step class carries it, so a silo of a
 /// release without it never runs a step that requires a journaled outcome.
 /// </remarks>
 [AttributeUsage(AttributeTargets.Class, Inherited = true)]

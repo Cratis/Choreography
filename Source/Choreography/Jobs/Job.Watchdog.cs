@@ -63,6 +63,19 @@ public abstract partial class Job<TRequest, TJobState>
 
         if (!ShouldWatchRunningJob)
         {
+            if (DispatchIsJournaled && State.AppliedStepDispatches.Count != 0)
+            {
+                // Completion may have been persisted just before a checkpoint write failed.
+                try
+                {
+                    await ReconcileDispatchJournal();
+                }
+                catch (Exception exception)
+                {
+                    _logger.WatchdogFailed(exception);
+                    return;
+                }
+            }
             DisposeWatchdog();
             return;
         }
