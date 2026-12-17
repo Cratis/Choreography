@@ -8,6 +8,8 @@ public class and_the_namespace_is_asked_for_in_two_casings : given.a_jobs_storag
     JobsStorage _first;
     JobsStorage _second;
 
+    protected override IReadOnlyList<string> ExistingDatabases => ["admin", "app+jobs+Hive-Consulting"];
+
     void Because()
     {
         _first = _storage.GetFor("app", "Hive-Consulting");

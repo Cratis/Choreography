@@ -16,8 +16,7 @@ namespace Cratis.Choreography.Storage.MongoDB;
 /// </summary>
 /// <remarks>
 /// A scope and namespace are the same storage in any casing: MongoDB refuses a second database whose name differs from
-/// an existing one only in case, so the storage is cached without regard to casing and its database is opened under
-/// the spelling it already has.
+/// an existing one only in case. Storage is cached without regard to casing once its database's spelling is confirmed.
 /// </remarks>
 /// <param name="client">The <see cref="IMongoClient"/> to resolve databases from.</param>
 /// <param name="jobTypes"><see cref="IJobTypes"/> that knows about the job type associations.</param>
@@ -64,7 +63,8 @@ public class MongoDBJobsStorage(
         customSerializers.Register();
         var databaseName = options.Value.DatabaseNameResolver?.Invoke(scope, @namespace)
             ?? DatabaseNames.ForJobs(scope, @namespace);
-        var database = client.GetDatabase(_spelling.For(client, databaseName));
+        var existingName = _spelling.Find(client, databaseName);
+        var database = client.GetDatabase(existingName ?? databaseName);
         var retry = new TransientRetry(
             options.Value.TransientRetryCount,
             options.Value.TransientRetryBaseDelay,
@@ -77,7 +77,7 @@ public class MongoDBJobsStorage(
             StepPlans = new Jobs.JobStepPlanStorage(database, retry),
             StepEvidence = new Jobs.JobStepEvidenceStorage(database, retry)
         };
-        return _storageByScopeAndNamespace.GetOrAdd(key, storage);
+        return existingName is null ? storage : _storageByScopeAndNamespace.GetOrAdd(key, storage);
     }
 
     /// <inheritdoc/>

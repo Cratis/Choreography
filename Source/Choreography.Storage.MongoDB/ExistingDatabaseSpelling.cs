@@ -30,7 +30,15 @@ internal sealed class ExistingDatabaseSpelling(TimeProvider timeProvider)
     /// <param name="client">The <see cref="IMongoClient"/> the database lives on.</param>
     /// <param name="name">The name of the database, in any casing.</param>
     /// <returns>The name as the database is spelled, or <paramref name="name"/> when it does not exist yet.</returns>
-    public string For(IMongoClient client, string name)
+    public string For(IMongoClient client, string name) => Find(client, name) ?? name;
+
+    /// <summary>
+    /// Finds the confirmed spelling of an existing database.
+    /// </summary>
+    /// <param name="client">The <see cref="IMongoClient"/> the database lives on.</param>
+    /// <param name="name">The name of the database, in any casing.</param>
+    /// <returns>The existing spelling, or <see langword="null"/> when it could not be confirmed.</returns>
+    public string? Find(IMongoClient client, string name)
     {
         if (_found.TryGetValue(name, out var known))
         {
@@ -40,7 +48,7 @@ internal sealed class ExistingDatabaseSpelling(TimeProvider timeProvider)
         var now = timeProvider.GetUtcNow();
         if (_missing.TryGetValue(name, out var lookedAt) && now - lookedAt < _missingRecheckInterval)
         {
-            return name;
+            return null;
         }
 
         string? existing = null;
@@ -54,14 +62,14 @@ internal sealed class ExistingDatabaseSpelling(TimeProvider timeProvider)
         }
         catch (MongoException)
         {
-            // Without the right to list databases, or without a server to ask, the name is used as given.
-            return name;
+            // Without the right to list databases, or without a server to ask, the spelling is unconfirmed.
+            return null;
         }
 
         if (existing is null)
         {
             _missing[name] = now;
-            return name;
+            return null;
         }
 
         _found[name] = existing;
