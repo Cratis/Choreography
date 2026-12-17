@@ -119,6 +119,31 @@ public partial class JobGrainStorageProvider(IJobsStorage jobsStorage) : IGrainS
         }
     }
 
+    /// <summary>
+    /// Removes the dispatch records for a retired execution or job, logging any removal failure.
+    /// </summary>
+    /// <param name="logger">The logger for cleanup failures.</param>
+    /// <param name="storage">The storage of the job's scope and namespace.</param>
+    /// <param name="jobId">The job ID.</param>
+    /// <param name="executionId">The execution ID, or null to remove all dispatch records for the job.</param>
+    /// <returns>A task that completes after the removal attempt.</returns>
+    internal static async Task RemoveDispatchJournal(ILogger logger, JobsStorage storage, JobId jobId, Guid? executionId)
+    {
+        if (storage.StepDispatch is not { } dispatch)
+        {
+            return;
+        }
+        try
+        {
+            var removed = await (executionId is { } execution ? dispatch.RemoveForExecution(jobId, execution) : dispatch.RemoveForJob(jobId));
+            removed.RethrowError();
+        }
+        catch (Exception exception)
+        {
+            FailedRemovingStepDispatch(logger, exception);
+        }
+    }
+
     static async Task RemoveCompletedExecution(IJobStorage storage, JobId jobId, Guid? executionId, Type type)
     {
         var removed = await storage.RemoveTerminal(jobId, executionId, null);
@@ -142,31 +167,6 @@ public partial class JobGrainStorageProvider(IJobsStorage jobsStorage) : IGrainS
         {
             // The row is already gone; cleanup failure cannot turn it back into an uncleared job.
             FailedRemovingCompletedExecutionSteps(logger, jobId, exception);
-        }
-    }
-
-    /// <summary>
-    /// Removes the dispatch records for a retired execution or job, logging any removal failure.
-    /// </summary>
-    /// <param name="logger">The logger for cleanup failures.</param>
-    /// <param name="storage">The storage of the job's scope and namespace.</param>
-    /// <param name="jobId">The job ID.</param>
-    /// <param name="executionId">The execution ID, or null to remove all dispatch records for the job.</param>
-    /// <returns>A task that completes after the removal attempt.</returns>
-    internal static async Task RemoveDispatchJournal(ILogger logger, JobsStorage storage, JobId jobId, Guid? executionId)
-    {
-        if (storage.StepDispatch is not { } dispatch)
-        {
-            return;
-        }
-        try
-        {
-            var removed = await (executionId is { } execution ? dispatch.RemoveForExecution(jobId, execution) : dispatch.RemoveForJob(jobId));
-            removed.RethrowError();
-        }
-        catch (Exception exception)
-        {
-            FailedRemovingStepDispatch(logger, exception);
         }
     }
 
