@@ -21,8 +21,8 @@ Every storage touch of the job system - reading a job, saving a step, counting p
 JobsStorage GetFor(string scope, string @namespace);
 ```
 
-The engine never decides where job state lives. The two values are opaque to it: it takes them from the job grain's key and
-hands them back unchanged. A provider decides what the pair resolves to:
+The engine never decides where job state lives. It hands the scope and namespace to storage. Before it builds a job or
+jobs manager key, it asks storage which spelling it holds the namespace under. A provider decides what the pair resolves to:
 
 - **MongoDB** maps the pair to a database name, `{scope}+jobs` for an empty namespace and `{scope}+jobs+{namespace}`
   otherwise. You can replace that rule with a resolver.
@@ -31,6 +31,18 @@ hands them back unchanged. A provider decides what the pair resolves to:
 
 The pair travels inside the grain key, so it survives everything the grain survives. A job activated on another silo lands in
 the same database as the silo that started it.
+
+## When storage keeps two spellings as one
+
+A jobs storage provider can implement `ICanonicalNamespaces` to return the spelling it stores a namespace under within a
+scope. A job then sees that spelling in `JobKey.Namespace`. With its default name rule, MongoDB reads the spelling of the
+existing database. If storage does not implement the capability, as with SQL and in-memory storage, each spelling keeps
+its own job and jobs manager keys. If the host uses `ITenancy`, both spellings must also resolve to the same
+host tenant. A host that treats the spellings as different tenants keeps separate job and jobs manager keys even if
+storage reports one spelling.
+
+Custom providers should return a different spelling only when both spellings resolve to the same storage and looking up
+the returned spelling returns it unchanged. If the provider cannot determine a spelling, return the requested one unchanged.
 
 ## Execution-aware restart and cleanup
 

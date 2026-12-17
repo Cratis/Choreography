@@ -31,6 +31,11 @@ public class JobsClusterFixture : IDisposable
     /// </summary>
     public const string DatabaseName = "orleans-integration-jobs";
 
+    /// <summary>
+    /// Prefix for namespaces that get their own database in the casing spec.
+    /// </summary>
+    public const string CasingNamespacePrefix = "casing-";
+
     static readonly Lazy<JobsClusterFixture> _shared = new(() => new JobsClusterFixture(), isThreadSafe: true);
 
     readonly WebApplication _app;
@@ -66,7 +71,10 @@ public class JobsClusterFixture : IDisposable
         builder.Services.AddSingleton<for_JobsManager.given.JobTurnHold>();
         builder.Services.AddCratisChoreographyMongoDBJobsStorage(
             new MongoClient(ConnectionString),
-            options => options.DatabaseNameResolver = (_, _) => DatabaseName);
+            options => options.DatabaseNameResolver = (scope, @namespace) =>
+                !string.IsNullOrEmpty(scope) && @namespace?.StartsWith(CasingNamespacePrefix, StringComparison.OrdinalIgnoreCase) == true
+                    ? $"{DatabaseName}-{@namespace}"
+                    : DatabaseName);
 
         _app = builder.Build();
         _app.StartAsync().GetAwaiter().GetResult();

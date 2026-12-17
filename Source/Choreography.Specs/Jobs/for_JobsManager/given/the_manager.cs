@@ -44,7 +44,7 @@ public class the_manager : Specification
     async Task Establish()
     {
         _storedJobs = [];
-        _jobsStorage = Substitute.For<IJobsStorage>();
+        _jobsStorage = CreateJobsStorage();
         _jobStorage = Substitute.For<job_storage>();
         _windowStorage = Substitute.For<IJobWindowStorage>();
         _windowStorage.Capabilities.Returns(WindowCapabilities);
@@ -104,10 +104,11 @@ public class the_manager : Specification
         _silo.AddService(_options);
         var loggerFactory = Substitute.For<ILoggerFactory>();
         _silo.AddService(loggerFactory);
-        _managerKey = new("event-store", "namespace");
+        _managerKey = CreateManagerKey();
         _silo.GrainRuntime.Mock
             .Setup(runtime => runtime.DelayDeactivation(It.IsAny<IGrainContext>(), TimeSpan.Zero))
             .Callback(() => _keepAliveReleased.TrySetResult());
+        BeforeActivation();
         _manager = await _silo.CreateGrainAsync<JobsManager>(0, _managerKey);
     }
 
@@ -179,6 +180,14 @@ public class the_manager : Specification
         public abstract Task<Catch<TJobState, Storage.Jobs.JobError>> Read<TJobState>(JobId jobId);
         public abstract Task<Catch<None, Storage.Jobs.JobError>> Save<TJobState>(JobId jobId, TJobState state);
         public abstract Task<Catch<IImmutableList<TJobState>, Storage.Jobs.JobError>> GetJobs<TJobType, TJobState>(params JobStatus[] statuses);
+    }
+
+    protected virtual IJobsStorage CreateJobsStorage() => Substitute.For<IJobsStorage>();
+
+    protected virtual JobsManagerKey CreateManagerKey() => new("event-store", "namespace");
+
+    protected virtual void BeforeActivation()
+    {
     }
 
     protected virtual IJobStorage ProvideJobStorage(IJobStorage storage) => storage;
