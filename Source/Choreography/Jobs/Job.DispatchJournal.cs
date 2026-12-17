@@ -137,11 +137,17 @@ public abstract partial class Job<TRequest, TJobState>
         return null;
     }
 
-    async Task<Result<JobError>> AcceptJournaledReport(JobStepId stepId, JobStepDispatchIdentity? identity)
+    async Task<Result<JobError>> AcceptJournaledReport(
+        JobStepId stepId,
+        JobStepDispatchIdentity? identity,
+        JobStepDispatchOutcome outcome,
+        JobStepResult result)
     {
-        _ = JobStepAttempt.TakeReported();
-        _ = JobExecutionGeneration.TakeReported();
-        if (identity is not { } reported || reported.Execution != State.ExecutionId)
+        var attempt = JobStepAttempt.TakeReported();
+        var generation = JobExecutionGeneration.TakeReported();
+        if (State.ExecutionId is not { } execution || (identity is { } reported
+            ? reported.Execution != execution
+            : !IsCurrentLegacyDispatchReport(generation)))
         {
             return Result.Success<JobError>();
         }
@@ -149,15 +155,60 @@ public abstract partial class Job<TRequest, TJobState>
         {
             return JobError.PersistStateError;
         }
-        var read = await store.ReadStep(JobId, reported.Execution, stepId);
-        if (read.TryGetException(out var exception))
+
+        try
+        {
+            var dispatch = identity ?? new(execution, attempt);
+            var legacy = identity is null ? new LegacyDispatchReport(outcome, result) : (LegacyDispatchReport?)null;
+            return await SettleJournaledReport(store, stepId, dispatch, legacy);
+        }
+        catch (Exception exception)
         {
             _logger.WatchdogFailed(exception);
             return JobError.PersistStateError;
         }
-        return read.AsT0 is { } record && record.Attempt == reported.Attempt
-            ? await ApplyJournaledOutcome(store, reported.Execution, record)
-            : Result.Success<JobError>();
+    }
+
+    bool IsCurrentLegacyDispatchReport(long? generation) => DispatchIsJournaled &&
+        (generation is not { } reported ||
+            (reported > 0 && reported <= ExecutionGeneration() &&
+                !State.StatusChanges.Skip((int)reported).Any(change => change.Status is JobStatus.PreparingJob)));
+
+    async Task<Result<JobError>> SettleJournaledReport(
+        IJobStepDispatchStorage store,
+        JobStepId stepId,
+        JobStepDispatchIdentity dispatch,
+        LegacyDispatchReport? legacy)
+    {
+        var record = await ReadMatchingDispatch(store, stepId, dispatch);
+        if (record is { Outcome: null } && legacy is { } report)
+        {
+            record = await SettleLegacyReport(store, dispatch, record, report);
+        }
+        return record is null ? Result.Success<JobError>() : await ApplyJournaledOutcome(store, dispatch.Execution, record);
+    }
+
+    async Task<JobStepDispatchRecord?> ReadMatchingDispatch(IJobStepDispatchStorage store, JobStepId stepId, JobStepDispatchIdentity dispatch)
+    {
+        var read = await store.ReadStep(JobId, dispatch.Execution, stepId);
+        read.RethrowError();
+        return read.AsT0 is { } record && record.Attempt == dispatch.Attempt ? record : null;
+    }
+
+    async Task<JobStepDispatchRecord?> SettleLegacyReport(
+        IJobStepDispatchStorage store,
+        JobStepDispatchIdentity dispatch,
+        JobStepDispatchRecord record,
+        LegacyDispatchReport report)
+    {
+        // Older silos do not write an outcome. The unique step ID and the reported attempt (1 on
+        // releases without retries) must match an existing intent. Only the active fence can settle it.
+        var payload = report.Result.SerializeForDispatch(StepPlanSerializerOptions);
+        var written = await store.RecordOutcome(JobId, dispatch.Execution, record.StepId, dispatch.Attempt, report.Outcome, payload);
+        written.RethrowError();
+        return written.AsT0
+            ? record with { Outcome = report.Outcome, Result = payload }
+            : await ReadMatchingDispatch(store, record.StepId, dispatch);
     }
 
     async Task RestoreJournaledRetryTracking(Dictionary<JobStepId, IJobStep> tracked)
@@ -189,17 +240,18 @@ public abstract partial class Job<TRequest, TJobState>
 
         var read = await store.Read(JobId, execution);
         read.RethrowError();
+
+        // Replay can advance a stage and dispatch another step. Recover every outstanding attempt first.
+        foreach (var record in read.AsT0.Where(record => record.Outcome is null))
+        {
+            TrackOutstandingDispatch(record);
+        }
         await RecoverTrackingForFailedAttempts(read.AsT0);
-        foreach (var record in read.AsT0)
+        foreach (var record in read.AsT0.Where(record => record.Outcome is not null))
         {
             if (State.ExecutionId != execution)
             {
                 return;
-            }
-            if (record.Outcome is null)
-            {
-                TrackOutstandingDispatch(record);
-                continue;
             }
             _ = await ApplyJournaledOutcome(store, execution, record);
         }
@@ -344,4 +396,6 @@ public abstract partial class Job<TRequest, TJobState>
             ArmRetryTimer();
         }
     }
+
+    readonly record struct LegacyDispatchReport(JobStepDispatchOutcome Outcome, JobStepResult Result);
 }

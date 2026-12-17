@@ -28,7 +28,7 @@ public abstract partial class Job<TRequest, TJobState>
         var dispatch = JobStepDispatchIdentity.Take();
         if (DispatchIsJournaled || dispatch is not null)
         {
-            return await AcceptJournaledReport(stepId, dispatch);
+            return await AcceptJournaledReport(stepId, dispatch, JobStepDispatchOutcome.Succeeded, result);
         }
         var (ignored, attempt, _, unsaved) = await IgnoreStepOutcome(stepId, stopped: false);
         if (unsaved is { } error)
@@ -83,7 +83,7 @@ public abstract partial class Job<TRequest, TJobState>
         var dispatch = JobStepDispatchIdentity.Take();
         if (DispatchIsJournaled || dispatch is not null)
         {
-            return await AcceptJournaledReport(stepId, dispatch);
+            return await AcceptJournaledReport(stepId, dispatch, JobStepDispatchOutcome.Failed, jobStepResult);
         }
         var (ignored, attempt, _, unsaved) = await IgnoreStepOutcome(stepId, stopped: false);
         if (unsaved is { } error)

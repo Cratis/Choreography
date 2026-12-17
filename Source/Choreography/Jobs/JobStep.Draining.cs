@@ -530,7 +530,7 @@ public abstract partial class JobStep<TRequest, TResult, TState>
     async Task DeliverSuccess(JobStepRun run, JobStepResult outcome)
     {
         // The journal must precede the successful row removal, so a lost reply cannot erase the proof.
-        if (!await WriteDispatchOutcome(run.DispatchIdentity, JobStepDispatchOutcome.Succeeded, outcome))
+        if (!await PersistDeliveredDispatchOutcome(run, JobStepDispatchOutcome.Succeeded, outcome))
         {
             return;
         }
@@ -567,7 +567,7 @@ public abstract partial class JobStep<TRequest, TResult, TState>
         var outcome = JobStepResult.Failed(error);
 
         // Journal first: a crash after moving to failed would strand an attempt with no journal outcome.
-        if (!await WriteDispatchOutcome(run.DispatchIdentity, JobStepDispatchOutcome.Failed, outcome))
+        if (!await PersistDeliveredDispatchOutcome(run, JobStepDispatchOutcome.Failed, outcome))
         {
             return;
         }

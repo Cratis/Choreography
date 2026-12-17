@@ -46,23 +46,55 @@ public abstract partial class JobStep<TRequest, TResult, TState>
 
     async Task<Result<StartJobStepError>> RecordNotLaunched(JobStepDispatchIdentity? identity, StartJobStepError error)
     {
-        _ = await WriteDispatchOutcome(identity, JobStepDispatchOutcome.NotLaunched, JobStepResult.Failed(error.ToString()));
+        if (identity is { } dispatch)
+        {
+            _ = await WriteDispatchOutcome(dispatch, JobStepDispatchOutcome.NotLaunched, SerializeDispatchResult(JobStepResult.Failed(error.ToString())));
+        }
         return error;
     }
 
-    async Task<bool> WriteDispatchOutcome(JobStepDispatchIdentity? identity, JobStepDispatchOutcome outcome, JobStepResult result)
+    async Task<bool> PersistDeliveredDispatchOutcome(JobStepRun run, JobStepDispatchOutcome outcome, JobStepResult result)
     {
-        if (identity is not { } dispatch)
+        if (run.DispatchIdentity is not { } dispatch)
         {
             return true;
         }
+
+        var payload = SerializeDispatchResult(result);
+        var delay = _options.StepDeliveryRetryDelay;
+        for (var attempt = 1; IsCurrent(run) && !run.OutcomePersisted; attempt++)
+        {
+            try
+            {
+                // A rejection is authoritative: another attempt, execution or outcome owns the record.
+                return await WriteDispatchOutcome(dispatch, outcome, payload);
+            }
+            catch (Exception exception)
+            {
+                // Until the journal is durable the watchdog has no result to replay. Keep the run alive.
+                logger.FailedDeliveringJobStepOutcome(exception, attempt);
+            }
+            if (!IsCurrent(run) || run.OutcomePersisted)
+            {
+                break;
+            }
+            await WaitBeforeRetry(delay);
+            delay = NextRetryDelay(delay);
+        }
+        return false;
+    }
+
+    string? SerializeDispatchResult(JobStepResult result) =>
+        result.SerializeForDispatch(ServiceProvider.GetService<JsonSerializerOptions>() ?? CratisJsonSerializer.CreateSerializerOptions());
+
+    async Task<bool> WriteDispatchOutcome(JobStepDispatchIdentity dispatch, JobStepDispatchOutcome outcome, string? payload)
+    {
         if (State.ExecutionStamp != dispatch.Execution)
         {
             return false;
         }
-        var options = ServiceProvider.GetService<JsonSerializerOptions>() ?? CratisJsonSerializer.CreateSerializerOptions();
         var store = DispatchJournal();
-        var recorded = await store.RecordOutcome(JobId, dispatch.Execution, JobStepId, dispatch.Attempt, outcome, result.SerializeForDispatch(options));
+        var recorded = await store.RecordOutcome(JobId, dispatch.Execution, JobStepId, dispatch.Attempt, outcome, payload);
         recorded.RethrowError();
         if (recorded.AsT0)
         {

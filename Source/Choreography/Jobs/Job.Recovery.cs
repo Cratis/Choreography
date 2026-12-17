@@ -160,7 +160,9 @@ public abstract partial class Job<TRequest, TJobState>
         await EnsureDispatchHook();
         _hasDispatchedSteps = true;
         _hasLiveStepTracking = true;
-        steps = SelectWindow(steps);
+
+        // Replaying the current attempt can restore a durable retry decision. Only its timer can send the next attempt.
+        steps = SelectWindow(ExcludeJournaledRetries(steps));
         var failedSteps = new List<JobStepId>();
         var allLive = true;
         foreach (var chunk in steps.Chunk(MaxConcurrentJobStepStartups))
@@ -209,4 +211,9 @@ public abstract partial class Job<TRequest, TJobState>
         }
         return GetResumeSuccess(reportAlreadyRunning, steps.Count, allLive);
     }
+
+    Dictionary<JobStepId, IJobStep> ExcludeJournaledRetries(Dictionary<JobStepId, IJobStep> steps) =>
+        DispatchIsJournaled && _pendingRetries.Count > 0
+            ? steps.Where(step => !_pendingRetries.ContainsKey(step.Key)).ToDictionary()
+            : steps;
 }

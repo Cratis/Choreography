@@ -293,21 +293,19 @@ public abstract partial class Job<TRequest, TJobState>
         var stored = await Storage.JobSteps.GetForJob(JobId);
         stored.RethrowError();
         var steps = stored.AsT0;
-        var byId = steps.ToDictionary(step => step.Id.JobStepId);
-        var evidence = HasSuccessEvidence
-            ? await ReadSuccessEvidence() ?? throw new InvalidOperationException("The success evidence of the job could not be read")
-            : null;
-        RestoreProgressFromStorage(plan, steps, byId, evidence);
         _jobStepGrains = steps.Where(step => !IsDone(step.Status)).ToDictionary(step => step.Id.JobStepId, GetJobStepGrain);
-
-        // Reconstructed terminal outcomes are already in the counters. Delayed reports must not count them again.
-        _countsFromStorage = true;
-        foreach (var step in plan.Where(step => !_jobStepGrains.ContainsKey(step.Id)))
-        {
-            OutcomeCounted(step.Id);
-        }
+        await RestoreStartupTracking(plan, steps);
         await RunResumeHook();
         await RunDispatchHook(initializationMayBeIncomplete: true);
+        if (DispatchIsJournaled)
+        {
+            await RestoreJournaledRetryTracking(_jobStepGrains);
+            await ReconcileDispatchJournal();
+        }
+        if (DispatchIsJournaled && State.Status is not JobStatus.StartingSteps)
+        {
+            return ResumeJobSuccess.JobIsCompleted;
+        }
         if (State.Progress.IsCompleted || await PrepareStagesForResume())
         {
             return await FinalizeInsteadOfResuming();
@@ -323,5 +321,29 @@ public abstract partial class Job<TRequest, TJobState>
             return Result.Failed<ResumeJobSuccess, ResumeJobError>(CannotResumeJobError.Unknown);
         }
         return resumed;
+    }
+
+    async Task RestoreStartupTracking(IReadOnlyList<PlannedJobStep> plan, IReadOnlyList<JobStepState> steps)
+    {
+        if (DispatchIsJournaled)
+        {
+            // Keep the durable counters and stage decisions. Step rows only locate work; a failed row can
+            // already have a journal outcome awaiting application, or belong to an attempt waiting to retry.
+            TrackStagesOf(steps);
+            return;
+        }
+
+        var byId = steps.ToDictionary(step => step.Id.JobStepId);
+        var evidence = HasSuccessEvidence
+            ? await ReadSuccessEvidence() ?? throw new InvalidOperationException("The success evidence of the job could not be read")
+            : null;
+        RestoreProgressFromStorage(plan, steps, byId, evidence);
+
+        // Reconstructed terminal outcomes are already in the counters. Delayed reports must not count them again.
+        _countsFromStorage = true;
+        foreach (var step in plan.Where(step => _jobStepGrains?.ContainsKey(step.Id) != true))
+        {
+            OutcomeCounted(step.Id);
+        }
     }
 }
