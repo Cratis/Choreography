@@ -120,8 +120,8 @@ retries steps whose start threw during resume, fills the active window and, with
 owner is gone (see [Recovery](recovery.md)). A zero, negative or infinite interval turns it off, and then nothing
 retries.
 
-`IJobStepStorage.CountByStatus` is a default interface member, so a third-party storage keeps compiling and can
-override it with a cheaper query.
+The execution-scoped `IJobStepStorage.CountByStatus(jobId, executionId)` is a default interface member, so a third-party
+storage keeps compiling and can override it with a cheaper query.
 
 When `OnBeforeResumingJobSteps` throws for a job that is `Running`, the job stays `Running` and the watchdog
 retries the resume on the next tick, then skips 1, 3, 7 and then 15 ticks between attempts. Until the hook

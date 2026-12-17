@@ -55,6 +55,6 @@ public class with_a_provider_without_stamped_removal : given.the_manager
         _jobStorage.DidNotReceive().RemoveTerminal(_id);
     }
 
-    [Fact] void should_not_clean_up_steps_as_if_the_row_was_removed() => _jobStepStorage.DidNotReceive().RemoveUnstampedForJob(_id);
+    [Fact] void should_not_clean_up_steps_as_if_the_row_was_removed() => _jobStepStorage.DidNotReceive().RemoveUnstampedForJob(_id, Arg.Any<IReadOnlyCollection<JobStepId>>());
     [Fact] async Task should_leave_the_plan_referenced_by_the_job() => (await _plans.GetForJob(_id, _incarnation)).AsT0.ShouldEqual<PlannedJobStep>([_step]);
 }

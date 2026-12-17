@@ -31,6 +31,7 @@ public class when_fencing_executions : execution_fencing
     [Fact] Task should_fence_window_failure_and_removal_across_resume() => FenceWindowFailureAndRemovalAcrossResume();
     [Fact] Task should_read_legacy_failure_without_reason_code() => ReadLegacyFailureWithoutReasonCode(RemoveReasonCodeField);
     [Fact] Task should_remove_only_unstamped_steps_for_the_job() => RemoveOnlyUnstampedStepsForTheJob();
+    [Fact] Task should_remove_only_captured_steps_that_are_still_unstamped() => RemoveOnlyCapturedUnstampedSteps(UnsetFailedStepStamp);
 
     async Task Destroy()
     {
@@ -47,6 +48,15 @@ public class when_fencing_executions : execution_fencing
         var result = await rows.UpdateOneAsync(
             new BsonDocument("_id", new BsonBinaryData(id.Value, GuidRepresentation.Standard)),
             Builders<BsonDocument>.Update.Unset("statusChanges.1.reasonCode"));
+        result.MatchedCount.ShouldEqual(1L);
+    }
+
+    async Task UnsetFailedStepStamp(JobStepId stepId)
+    {
+        var rows = _client!.GetDatabase(_databaseName).GetCollection<BsonDocument>(WellKnownCollectionNames.FailedJobSteps);
+        var result = await rows.UpdateOneAsync(
+            new BsonDocument("_id.jobStepId", new BsonBinaryData(stepId.Value, GuidRepresentation.Standard)),
+            Builders<BsonDocument>.Update.Unset("executionStamp"));
         result.MatchedCount.ShouldEqual(1L);
     }
 

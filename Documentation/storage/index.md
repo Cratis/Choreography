@@ -37,12 +37,15 @@ the same database as the silo that started it.
 Each Start or Restart stores a new `JobState.ExecutionId`. Prepared steps carry that ID in `JobStepState.ExecutionStamp`.
 When Restart checks whether steps may have run, it counts all steps if the job has no execution stamp. Otherwise it
 ignores steps stamped for a different execution but still counts unstamped steps because their ownership is unknown.
-The watchdog and recovery read steps by job ID, regardless of stamp.
+Recovery, watchdog counts, lease restarts and failed-step retries use only steps stamped for the current execution
+and unstamped steps. They ignore steps stamped for another execution until the orphan sweep removes them. If the job
+has no execution ID, all of its steps are included.
 
 Terminal retention checks the selected execution and age before deleting a job. Only after deleting the row does it
-remove both that execution's steps and any remaining unstamped pre-upgrade steps for the job ID. Steps stamped for a
-replacement execution are left alone. Later sweeps retry deletes for orphaned stamped steps, but do not delete
-unstamped steps without a successful terminal row deletion. SQL adds two nullable columns without rewriting existing rows.
+remove both that execution's steps and any remaining unstamped pre-upgrade steps for the job ID. Automatic clear
+also removes unstamped steps after deleting the completed job's row. Steps stamped for a replacement execution are
+left alone. Later sweeps retry deletes for orphaned stamped steps, but do not delete unstamped steps without a
+successful terminal row deletion. SQL adds two nullable columns without rewriting existing rows.
 
 Custom providers can implement `IJobStorage.TryReopenFailed` as an update-only check of `Failed` and the expected execution
 ID (null matches only a pre-upgrade row). Without it, Restart reports `StartJobError.Unknown`. To protect reused job IDs,
@@ -54,7 +57,8 @@ once per jobs manager activation before stopping terminal retention. Do not fall
 
 For step cleanup, implement `RemoveAllForJob` with the step stamp, `RemoveUnstampedForJob` for pre-upgrade leftovers,
 and `GetJobIdsWithSteps` for orphan discovery. The default step deletes remove nothing, and the default owner discovery
-returns no IDs.
+returns no IDs. Override `CountByStatus(jobId, executionId)` with a query that filters and groups in storage. The default
+for a specified execution reads every step of the job.
 
 ## What the pair means is yours
 
