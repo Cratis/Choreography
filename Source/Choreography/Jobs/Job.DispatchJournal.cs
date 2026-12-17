@@ -31,14 +31,9 @@ public abstract partial class Job<TRequest, TJobState>
 
         var store = Storage.StepDispatch ?? throw new InvalidOperationException("The step dispatch journal is unavailable.");
         var identity = new JobStepDispatchIdentity(State.ExecutionId!.Value, retry ?? 1);
-        if (_uncertainDispatches.Contains(stepId) || !_hasLiveStepTracking)
+        if (await HasSettledJournaledDispatch(store, stepId, identity))
         {
-            var existing = await store.ReadStep(JobId, identity.Execution, stepId);
-            existing.RethrowError();
-            if (existing.AsT0 is { } record && record.Attempt >= identity.Attempt && record.Outcome is not null)
-            {
-                return StartJobStepError.Completed;
-            }
+            return StartJobStepError.Completed;
         }
 
         var recorded = await store.RecordDispatch(JobId, identity.Execution, stepId, identity.Attempt, (_jobStepStages.GetValueOrDefault(stepId) ?? JobStepStage.First).Value);
@@ -55,6 +50,17 @@ public abstract partial class Job<TRequest, TJobState>
             (await store.RecordConfirmed(JobId, identity.Execution, stepId, identity.Attempt)).RethrowError();
         }
         return started;
+    }
+
+    async Task<bool> HasSettledJournaledDispatch(IJobStepDispatchStorage store, JobStepId stepId, JobStepDispatchIdentity identity)
+    {
+        if (!_uncertainDispatches.Contains(stepId) && _hasLiveStepTracking)
+        {
+            return false;
+        }
+        var existing = await store.ReadStep(JobId, identity.Execution, stepId);
+        existing.RethrowError();
+        return existing.AsT0 is { Outcome: not null } record && record.Attempt >= identity.Attempt;
     }
 
     async Task<JobStepDispatchRecord?> ReadNotLaunched(JobStepId stepId)
@@ -124,17 +130,22 @@ public abstract partial class Job<TRequest, TJobState>
             }
             if (record.Outcome is null)
             {
-                if (!record.Confirmed && _jobStepGrains?.ContainsKey(record.StepId) == true)
-                {
-                    _uncertainDispatches.Add(record.StepId);
-                }
-                if (record.Attempt > 1)
-                {
-                    _attemptsToRun[record.StepId] = record.Attempt;
-                }
+                TrackOutstandingDispatch(record);
                 continue;
             }
             _ = await ApplyJournaledOutcome(store, execution, record);
+        }
+    }
+
+    void TrackOutstandingDispatch(JobStepDispatchRecord record)
+    {
+        if (!record.Confirmed && _jobStepGrains?.ContainsKey(record.StepId) == true)
+        {
+            _uncertainDispatches.Add(record.StepId);
+        }
+        if (record.Attempt > 1)
+        {
+            _attemptsToRun[record.StepId] = record.Attempt;
         }
     }
 
