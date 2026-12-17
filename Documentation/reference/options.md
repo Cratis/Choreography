@@ -136,7 +136,7 @@ Namespace `Cratis.Choreography.Storage.MongoDB`. See [MongoDB storage](../storag
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `DatabaseNameResolver` | `null` | Function of scope and namespace that returns the database name. When `null`, `DatabaseNames.ForJobs` applies: `{scope}+jobs`, or `{scope}+jobs+{namespace}`. |
+| `DatabaseNameResolver` | `null` | Function of scope and namespace that returns the database name. When `null`, `DatabaseNames.ForJobs` applies: `{scope}+jobs`, or `{scope}+jobs+{namespace}`. Names that differ only by case are the same MongoDB database. |
 | `TransientRetryCount` | 5 | Retries after a transient error (wait queue full, timeout, connection failure); zero disables retrying. |
 | `TransientRetryBaseDelay` | 200 milliseconds | Delay before the first retry; it doubles each retry and is randomized. |
 

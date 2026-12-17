@@ -45,6 +45,13 @@ builder.Services.AddCratisChoreographyMongoDBJobsStorage(
         (scope, @namespace) => $"{scope}+es+{@namespace}");
 ```
 
+MongoDB database names ignore case. Namespaces that map to database names differing only by case share one database.
+The provider opens the spelling that already exists and logs this warning:
+
+> Jobs for scope '{Scope}' and namespace '{Namespace}' use database '{Database}': MongoDB database names ignore case, so '{RequestedDatabase}' is the same database
+
+If the namespaces belong to distinct tenants, make `DatabaseNameResolver` return names that differ by more than case.
+
 ## Options for jobs storage
 
 `MongoDBJobsStorageOptions`:
