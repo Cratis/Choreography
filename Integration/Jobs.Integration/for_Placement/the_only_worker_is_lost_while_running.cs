@@ -38,7 +38,7 @@ public class the_only_worker_is_lost_while_running : Specification
         _stepSilo = _fixture.Signals.Entries.Last().Silo;
         _fixture.Signals.ReleaseAll();
         await _fixture.Signals.Completed.Task.WaitAsync(PlacementClusterFixture.Deadline, TimeProvider.System);
-        _state = await job.Inspect();
+        _state = await _fixture.InspectWhenCompleted(job);
     }
 
     [Fact] void should_keep_the_job_running_without_a_worker() => _whileWithoutWorker.Status.ShouldEqual(JobStatus.Running);

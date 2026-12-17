@@ -42,7 +42,7 @@ public class workers_have_different_throttle_limits : Specification
         _fixture.Signals.ReleaseSilo(_small);
         _fixture.Signals.ReleaseSilo(_large);
         await _fixture.Signals.Completed.Task.WaitAsync(PlacementClusterFixture.Deadline, TimeProvider.System);
-        _state = await job.Inspect();
+        _state = await _fixture.InspectWhenCompleted(job);
     }
 
     [Fact] void should_run_one_step_at_a_time_on_the_small_worker() => _smallActive.ShouldEqual(1);

@@ -35,7 +35,7 @@ public class a_worker_dies_during_a_job : Specification
         await _fixture.Signals.Completed.Task.WaitAsync(PlacementClusterFixture.Deadline, TimeProvider.System);
         _controllerAfter = await job.Silo();
         _entriesAfterTheDeath = _fixture.Signals.Entries.Skip(before).Select(entry => entry.Silo).ToList();
-        _state = await job.Inspect();
+        _state = await _fixture.InspectWhenCompleted(job);
     }
 
     [Fact] void should_move_the_steps_to_the_remaining_worker() => _entriesAfterTheDeath.TrueForAll(silo => silo.Equals(_fixture.AddressOf("Secondary_3"))).ShouldBeTrue();
