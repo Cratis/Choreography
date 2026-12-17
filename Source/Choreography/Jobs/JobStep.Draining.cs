@@ -2,6 +2,7 @@
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
 using System.Diagnostics;
+using Cratis.Choreography.Storage.Jobs;
 using Cratis.Monads;
 
 namespace Cratis.Choreography.Jobs;
@@ -367,13 +368,13 @@ public abstract partial class JobStep<TRequest, TResult, TState>
 
         _pendingStart = null;
         using var scope = logger.BeginJobStepScope(State);
-        var started = await StartRun(pending.JobGrainId, pending.Generation);
+        var started = await StartRun(pending.JobGrainId, pending.Generation, pending.DispatchIdentity);
         if (!started.TryGetError(out var error))
         {
             return;
         }
 
-        if (error is not (StartJobStepError.Completed or StartJobStepError.AlreadyStarted))
+        if (pending.DispatchIdentity is null && error is not (StartJobStepError.Completed or StartJobStepError.AlreadyStarted))
         {
             // The job counts the step as started in its new execution, so a start that cannot happen must reach it.
             logger.DeferredStartFailed(error);
@@ -528,6 +529,12 @@ public abstract partial class JobStep<TRequest, TResult, TState>
 
     async Task DeliverSuccess(JobStepRun run, JobStepResult outcome)
     {
+        // The journal must precede the successful row removal, so a lost reply cannot erase the proof.
+        if (!await WriteDispatchOutcome(run.DispatchIdentity, JobStepDispatchOutcome.Succeeded, outcome))
+        {
+            return;
+        }
+        using var dispatch = run.DispatchIdentity?.Carry();
         // Success is persisted before it is reported.
         if ((await WriteStatusChangeUnderGate(run, JobStepStatus.CompletedSuccessfully)).TryGetError(out var errorChangingStatus))
         {
@@ -538,6 +545,10 @@ public abstract partial class JobStep<TRequest, TResult, TState>
                 return;
             }
             logger.PerformingWorkFailedPersistState(errorChangingStatus);
+            if (run.DispatchIdentity is not null)
+            {
+                return; // The journal already contains the successful outcome, which wins over a cleanup failure.
+            }
             _ = await WriteStatusChangeUnderGate(run, JobStepStatus.Failed, ["Error reporting job step succeeded"]);
 
             // The success is not proven - its marker or its row removal did not persist - so the job is told of a
@@ -559,8 +570,14 @@ public abstract partial class JobStep<TRequest, TResult, TState>
             return;
         }
 
+        var outcome = JobStepResult.Failed(error);
+        if (!await WriteDispatchOutcome(run.DispatchIdentity, JobStepDispatchOutcome.Failed, outcome))
+        {
+            return;
+        }
+        using var dispatch = run.DispatchIdentity?.Carry();
         // Start supplied the parent before dispatching the work that recorded this failure.
-        await DeliverUntilAcknowledged(run, () => _job!.OnStepFailed(JobStepId, JobStepResult.Failed(error)));
+        await DeliverUntilAcknowledged(run, () => _job!.OnStepFailed(JobStepId, outcome));
     }
 
     async Task<Result<JobError>> ReportStopToJob(JobStepRun run, PerformJobStepError error) =>
@@ -653,5 +670,5 @@ public abstract partial class JobStep<TRequest, TResult, TState>
     /// </summary>
     /// <param name="JobGrainId">The job that asked for the start.</param>
     /// <param name="Generation">The job's execution generation the start belongs to.</param>
-    sealed record PendingStart(GrainId JobGrainId, long Generation);
+    sealed record PendingStart(GrainId JobGrainId, long Generation, JobStepDispatchIdentity? DispatchIdentity);
 }

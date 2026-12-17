@@ -62,6 +62,22 @@ public class JobStepResult(Result<object, PerformJobStepError> result)
         return false;
     }
 
+    internal string SerializeForDispatch(JsonSerializerOptions options) => _result.TryGetResult(out var value)
+        ? JsonSerializer.Serialize(value, options)
+        : JsonSerializer.Serialize(_result.AsT1, options);
+
+    internal static JobStepResult RestoreFromDispatch(bool succeeded, string? result, JsonSerializerOptions options)
+    {
+        if (result is null)
+        {
+            return succeeded ? Succeeded() : Failed();
+        }
+
+        return succeeded
+            ? Succeeded(JsonSerializer.Deserialize<object>(result, options))
+            : Failed(JsonSerializer.Deserialize<PerformJobStepError>(result, options)!);
+    }
+
     /// <summary>
     /// Try to get the error.
     /// </summary>

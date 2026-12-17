@@ -169,7 +169,7 @@ public abstract partial class Job<TRequest, TJobState>
     {
         var previous = (State.Status, State.StopFinalized, State.Created, State.ExecutionId, State.Request,
             State.Details, State.Progress, State.StepPlan, State.HasStoredStepPlan,
-            State.SuccessEvidenceExecutionId, State.PlannedSteps);
+            State.SuccessEvidenceExecutionId, State.PlannedSteps, State.UsesStepDispatchJournal, State.AppliedStepDispatches);
         var statusCount = State.StatusChanges.Count;
         InitializeExecution(request);
         State.Progress = new();
@@ -185,13 +185,17 @@ public abstract partial class Job<TRequest, TJobState>
         {
             _stateMayBeUnsaved = false;
             ClearStepNotificationRetries();
+            if (previous.ExecutionId is { } oldExecution)
+            {
+                await JobGrainStorageProvider.RemoveDispatchJournal(_logger, Storage, JobId, oldExecution);
+            }
             return Result<StartJobError>.Success();
         }
 
         // Without a confirmed replacement, do not leave a new execution in memory or write over storage.
         (State.Status, State.StopFinalized, State.Created, State.ExecutionId, State.Request,
             State.Details, State.Progress, State.StepPlan, State.HasStoredStepPlan,
-            State.SuccessEvidenceExecutionId, State.PlannedSteps) = previous;
+            State.SuccessEvidenceExecutionId, State.PlannedSteps, State.UsesStepDispatchJournal, State.AppliedStepDispatches) = previous;
         State.StatusChanges.RemoveAt(statusCount);
         if (reopened.AsT1 is StartJobError.Unknown)
         {
@@ -254,6 +258,8 @@ public abstract partial class Job<TRequest, TJobState>
     {
         State.Created = DateTimeOffset.UtcNow;
         State.ExecutionId = Guid.NewGuid();
+        State.UsesStepDispatchJournal = false;
+        State.AppliedStepDispatches = [];
         State.Request = request;
         State.Details = GetJobDetails();
     }

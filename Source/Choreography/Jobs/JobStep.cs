@@ -33,6 +33,7 @@ namespace Cratis.Choreography.Jobs;
 /// <param name="logger">The logger.</param>
 [KeepAlive]
 [JobStepSuccessEvidenceSupport]
+[JobStepDispatchSupport]
 public abstract partial class JobStep<TRequest, TResult, TState>(
     [PersistentState(nameof(JobStepState), WellKnownGrainStorageProviders.JobSteps)]
     IPersistentState<TState> state,
@@ -181,17 +182,18 @@ public abstract partial class JobStep<TRequest, TResult, TState>(
 
         // Read and removed before anything else, so the generation never flows into the work or its calls.
         var generation = JobExecutionGeneration.Take();
+        var dispatch = JobStepDispatchIdentity.Take();
 
         // A job resumed while this step's stop of an earlier execution is still settling starts the step again once
         // that stop has reported - never alongside it, and never by reporting the old stop as the new run's.
         if (_run is { IsSettled: false, Phase: JobStepRunPhase.Stopping } stopping && IsLaterGeneration(generation, stopping.Generation))
         {
             logger.DeferringStartUntilStopSettles(generation!.Value);
-            _pendingStart = new(jobGrainId, generation.Value);
+            _pendingStart = new(jobGrainId, generation.Value, dispatch);
             return Result.Success<StartJobStepError>();
         }
 
-        return await StartRun(jobGrainId, generation);
+        return await StartRun(jobGrainId, generation, dispatch);
     }
 
     /// <inheritdoc/>
@@ -278,6 +280,7 @@ public abstract partial class JobStep<TRequest, TResult, TState>(
     {
         using var scope = logger.BeginJobStepScope(State);
         var generation = JobExecutionGeneration.Take();
+        var dispatch = JobStepDispatchIdentity.Take();
 
         // The outcome of the earlier attempt is still being delivered; the job asks again.
         if (_run is { IsSettled: false })
@@ -288,7 +291,7 @@ public abstract partial class JobStep<TRequest, TResult, TState>(
         // An attempt the step is already on - or past - is not run again; asking is the same as starting it.
         if (State.Status is not JobStepStatus.CompletedWithFailure || attempt <= State.Attempt)
         {
-            return await StartRun(jobGrainId, generation);
+            return await StartRun(jobGrainId, generation, dispatch);
         }
 
         var previousStatus = State.Status;
@@ -299,7 +302,7 @@ public abstract partial class JobStep<TRequest, TResult, TState>(
         State.Lease = null;
         logger.RetryingAttempt(attempt);
 
-        var started = await StartRun(jobGrainId, generation);
+        var started = await StartRun(jobGrainId, generation, dispatch);
         if (started.TryGetError(out var error) && error is not StartJobStepError.AlreadyStarted)
         {
             // Nothing of the attempt reached storage; the step is as it was after its failure.
@@ -502,7 +505,7 @@ public abstract partial class JobStep<TRequest, TResult, TState>(
             : null;
     }
 
-    async Task<Result<StartJobStepError>> StartRun(GrainId jobGrainId, long? generation)
+    async Task<Result<StartJobStepError>> StartRun(GrainId jobGrainId, long? generation, JobStepDispatchIdentity? dispatch)
     {
         if (_deactivated)
         {
@@ -517,7 +520,7 @@ public abstract partial class JobStep<TRequest, TResult, TState>(
         }
         if (!State.IsPrepared)
         {
-            return StartJobStepError.NotPrepared;
+            return await RecordNotLaunched(dispatch, StartJobStepError.NotPrepared);
         }
         switch (State.Status)
         {
@@ -527,12 +530,16 @@ public abstract partial class JobStep<TRequest, TResult, TState>(
                 return StartJobStepError.UnrecoverableFailedState;
         }
 
-        var run = new JobStepRun(++_lastRunId, TaskScheduler.Current, generation);
+        var run = new JobStepRun(++_lastRunId, TaskScheduler.Current, generation) { DispatchIdentity = dispatch };
         _run = run;
         _pendingStart = null;
         _job = GetJob(jobGrainId);
         try
         {
+            if (dispatch is { } identity && !await CanLaunch(identity))
+            {
+                return StartJobStepError.Completed;
+            }
             return await DispatchPreparedWork(run);
         }
         catch (Exception ex)
@@ -552,7 +559,9 @@ public abstract partial class JobStep<TRequest, TResult, TState>(
         var previousStatus = State.Status;
         if (!(await WriteStatusChangeUnderGate(null, JobStepStatus.Scheduled)).IsSuccess)
         {
-            return StartJobStepError.Unknown;
+            return previousStatus is JobStepStatus.Unknown
+                ? await RecordNotLaunched(run.DispatchIdentity, StartJobStepError.Unknown)
+                : StartJobStepError.Unknown;
         }
 
         // A stop that began while Scheduled was written owns the outcome; nothing is launched for it to wait on.
@@ -578,7 +587,7 @@ public abstract partial class JobStep<TRequest, TResult, TState>(
         // A retained finished background task can refuse dispatch. Do not claim it is live or leave
         // a Scheduled reservation with no performer. The caller receives a startup failure.
         _ = await WriteStatusChangeUnderGate(null, previousStatus);
-        return StartJobStepError.Unknown;
+        return await RecordNotLaunched(run.DispatchIdentity, StartJobStepError.Unknown);
     }
 
     async Task<bool> Dispatch(JobStepRun run)

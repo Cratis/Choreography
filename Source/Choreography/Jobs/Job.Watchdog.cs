@@ -70,6 +70,24 @@ public abstract partial class Job<TRequest, TJobState>
         using var scope = _logger.BeginJobScope(JobId, JobKey);
         try
         {
+            if (DispatchIsJournaled)
+            {
+                await ReconcileDispatchJournal();
+                if (!ShouldWatchRunningJob || await HoldDispatchUntilResumeHookSucceeds())
+                {
+                    return;
+                }
+                if (State.Progress.IsCompleted && _pendingRetries.Count == 0 && _uncertainDispatches.Count == 0)
+                {
+                    _ = await HandleCompletionResult(await HandleCompletion());
+                    return;
+                }
+                await RetryStepsWhoseResumeStartThrew();
+                await RestartStepsWhoseOwnerIsGone();
+                await FillWindow();
+                return;
+            }
+
             var counted = await Storage.JobSteps.CountByStatus(JobId);
             if (!TryGetCounts(counted, out var counts))
             {
@@ -273,7 +291,7 @@ public abstract partial class Job<TRequest, TJobState>
     /// </remarks>
     async Task CountStepsFromStorageAfterActivation()
     {
-        if (State.Status is not JobStatus.Running || IsStaged)
+        if (DispatchIsJournaled || State.Status is not JobStatus.Running || IsStaged)
         {
             return;
         }

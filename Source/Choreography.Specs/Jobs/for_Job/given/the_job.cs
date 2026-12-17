@@ -39,6 +39,8 @@ public class the_job : Specification
 
     protected virtual IJobStepEvidenceStorage? CreateEvidenceStore() => null;
 
+    protected virtual IJobStepDispatchStorage? CreateDispatchStore() => null;
+
     /// <summary>
     /// Gets whether every silo of the cluster writes success markers - false stands for a mixed-version cluster mid-upgrade.
     /// </summary>
@@ -175,7 +177,7 @@ public class the_job : Specification
         _jobTypes = Substitute.For<IJobTypes>();
         _countingStepStorage = new(_jobStepStorage);
         _evidenceStore = CreateEvidenceStore();
-        _jobsStorage.GetFor(Arg.Any<string>(), Arg.Any<string>()).Returns(new JobsStorage(_jobStorage, _countingStepStorage) { StepPlans = CreatePlanStore(), StepEvidence = _evidenceStore });
+        _jobsStorage.GetFor(Arg.Any<string>(), Arg.Any<string>()).Returns(new JobsStorage(_jobStorage, _countingStepStorage) { StepPlans = CreatePlanStore(), StepEvidence = _evidenceStore, StepDispatch = CreateDispatchStore() });
         _planStorageSupport = CreatePlanStorageSupport();
 
         // Filtered by status the way the real storage filters, so a step that already completed is not handed back as

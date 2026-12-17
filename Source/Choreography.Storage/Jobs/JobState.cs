@@ -134,6 +134,16 @@ public class JobState
     public int? PlannedSteps { get; set; }
 
     /// <summary>
+    /// Gets or sets whether the current execution enrolled in the durable dispatch journal.
+    /// </summary>
+    public bool UsesStepDispatchJournal { get; set; }
+
+    /// <summary>
+    /// Gets or sets the dispatch decisions saved atomically with progress, until the journal can checkpoint them.
+    /// </summary>
+    public IReadOnlyList<AppliedJobStepDispatch> AppliedStepDispatches { get; set; } = [];
+
+    /// <summary>
     /// Gets or sets the request associated with the job.
     /// </summary>
     public IJobRequest Request { get; set; } = default!;

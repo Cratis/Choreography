@@ -1,0 +1,227 @@
+// Copyright (c) Cratis. All rights reserved.
+// Licensed under the MIT license. See LICENSE file in the project root for full license information.
+
+using Cratis.Choreography.Jobs.Stages;
+using Cratis.Choreography.Storage.Jobs;
+using Cratis.Monads;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Cratis.Choreography.Jobs;
+
+public abstract partial class Job<TRequest, TJobState>
+{
+    bool DispatchIsJournaled => State.UsesStepDispatchJournal && State.ExecutionId is not null;
+
+    void EnrollInDispatchJournal(IReadOnlyCollection<Type> stepTypes)
+    {
+        var manifest = Storage.StepDispatch is null ? null : ServiceProvider.GetService<IClusterManifestProvider>();
+        State.UsesStepDispatchJournal = Storage.StepDispatch is not null && manifest is not null &&
+            new ClusterManifestJobStepSuccessEvidenceSupport(manifest, ServiceProvider).GetSupport(
+                this.GetGrainId().Type, stepTypes, JobStepDispatchSupportAttribute.PropertyName, JobStepDispatchSupportAttribute.PropertyValue)
+            is JobStepSuccessEvidenceSupportState.Supported;
+        State.AppliedStepDispatches = [];
+    }
+
+    async Task<Result<StartJobStepError>> SendDispatch(JobStepId stepId, IJobStep step, GrainId grainId, int? retry)
+    {
+        if (!DispatchIsJournaled)
+        {
+            return retry is { } legacyAttempt ? await step.Retry(grainId, legacyAttempt) : await step.Start(grainId);
+        }
+
+        var store = Storage.StepDispatch ?? throw new InvalidOperationException("The step dispatch journal is unavailable.");
+        var identity = new JobStepDispatchIdentity(State.ExecutionId!.Value, retry ?? 1);
+        if (_uncertainDispatches.Contains(stepId) || !_hasLiveStepTracking)
+        {
+            var existing = await store.ReadStep(JobId, identity.Execution, stepId);
+            existing.RethrowError();
+            if (existing.AsT0 is { } record && record.Attempt >= identity.Attempt && record.Outcome is not null)
+            {
+                return StartJobStepError.Completed;
+            }
+        }
+
+        var recorded = await store.RecordDispatch(JobId, identity.Execution, stepId, identity.Attempt, (_jobStepStages.GetValueOrDefault(stepId) ?? JobStepStage.First).Value);
+        recorded.RethrowError();
+        if (!recorded.AsT0)
+        {
+            return StartJobStepError.Completed;
+        }
+
+        using var carried = identity.Carry();
+        var started = retry is { } attempt ? await step.Retry(grainId, attempt) : await step.Start(grainId);
+        if (!started.TryGetError(out var error) || error is StartJobStepError.AlreadyStarted)
+        {
+            (await store.RecordConfirmed(JobId, identity.Execution, stepId, identity.Attempt)).RethrowError();
+        }
+        return started;
+    }
+
+    async Task<JobStepDispatchRecord?> ReadNotLaunched(JobStepId stepId)
+    {
+        if (Storage.StepDispatch is not { } store || State.ExecutionId is not { } execution)
+        {
+            return null;
+        }
+        var read = await store.ReadStep(JobId, execution, stepId);
+        read.RethrowError();
+        return read.AsT0 is { Outcome: JobStepDispatchOutcome.NotLaunched } record &&
+            record.Attempt == _attemptsToRun.GetValueOrDefault(stepId, 1) ? record : null;
+    }
+
+    async Task<Result<JobError>> AcceptJournaledReport(JobStepId stepId, JobStepDispatchIdentity? identity, JobStepResult result)
+    {
+        _ = JobStepAttempt.TakeReported();
+        _ = JobExecutionGeneration.TakeReported();
+        if (identity is not { } reported || reported.Execution != State.ExecutionId)
+        {
+            return Result.Success<JobError>();
+        }
+        if (Storage.StepDispatch is not { } store)
+        {
+            return JobError.PersistStateError;
+        }
+        var read = await store.ReadStep(JobId, reported.Execution, stepId);
+        if (read.TryGetException(out var exception))
+        {
+            _logger.WatchdogFailed(exception);
+            return JobError.PersistStateError;
+        }
+        return read.AsT0 is { } record && record.Attempt == reported.Attempt
+            ? await ApplyJournaledOutcome(store, reported.Execution, record, result)
+            : Result.Success<JobError>();
+    }
+
+    async Task ReconcileDispatchJournal()
+    {
+        if (Storage.StepDispatch is not { } store || State.ExecutionId is not { } execution)
+        {
+            return;
+        }
+        var read = await store.Read(JobId, execution);
+        read.RethrowError();
+        foreach (var record in read.AsT0)
+        {
+            if (State.ExecutionId != execution)
+            {
+                return;
+            }
+            if (record.Outcome is null)
+            {
+                if (!record.Confirmed && _jobStepGrains?.ContainsKey(record.StepId) == true)
+                {
+                    _uncertainDispatches.Add(record.StepId);
+                }
+                if (record.Attempt > 1)
+                {
+                    _attemptsToRun[record.StepId] = record.Attempt;
+                }
+                continue;
+            }
+            _ = await ApplyJournaledOutcome(store, execution, record);
+        }
+    }
+
+    async Task<Result<JobError>> ApplyJournaledOutcome(
+        IJobStepDispatchStorage store, Guid execution, JobStepDispatchRecord record, JobStepResult? reportedResult = null)
+    {
+        var (stepId, attempt, _, outcome, payload, counted, stage) = record;
+        if (outcome is null)
+        {
+            return JobError.PersistStateError;
+        }
+
+        var decision = State.AppliedStepDispatches.FirstOrDefault(_ => _.StepId == stepId && _.Attempt == attempt);
+        if (counted)
+        {
+            RestoreJournaledRetry(decision);
+            if (decision?.RetryAt is null && !_pendingRetries.ContainsKey(stepId))
+            {
+                await UnsubscribeJobStep(stepId);
+                RemoveTrackedStep(stepId);
+                LeaveWindow(stepId);
+            }
+            _uncertainDispatches.Remove(stepId);
+            return Result.Success<JobError>();
+        }
+        if (decision is null && !AcceptsStepOutcome(stepId))
+        {
+            return Result.Success<JobError>();
+        }
+        if (decision is null && _accountedByDrain.Contains(stepId))
+        {
+            return Result.Success<JobError>();
+        }
+        if (decision is null)
+        {
+            var succeeded = outcome == JobStepDispatchOutcome.Succeeded;
+            var result = reportedResult is not null && reportedResult.TryGetError(out _) != succeeded
+                ? reportedResult
+                : JobStepResult.RestoreFromDispatch(succeeded, payload, StepPlanSerializerOptions);
+            var retryAt = outcome == JobStepDispatchOutcome.Failed && DecidesToRetry(stepId, result, attempt)
+                ? DateTimeOffset.UtcNow + GetStepRetryDelay(attempt)
+                : (DateTimeOffset?)null;
+            decision = new AppliedJobStepDispatch(stepId, attempt, retryAt);
+            State.AppliedStepDispatches = [.. State.AppliedStepDispatches.Where(_ => _.StepId != stepId), decision];
+            _jobStepStages[stepId] = new(stage);
+            _acceptedOutcomes.Add((stepId, attempt));
+            if (retryAt is null)
+            {
+                UncountStopDuringRemoval(stepId);
+                OutcomeCounted(stepId);
+                _attemptsToRun.Remove(stepId);
+                if (succeeded)
+                {
+                    State.Progress.SuccessfulSteps++;
+                }
+                else
+                {
+                    State.Progress.FailedSteps++;
+                }
+                CountStepOutcomeInStage(stepId, succeeded);
+                // The full write includes both the decision and its effects. A partial counter write would
+                // leave a crash window in which the outcome could be counted a second time.
+                var handled = await PerformStepEventHandling(stepId, result);
+                if (!handled.IsSuccess || _stateMayBeUnsaved)
+                {
+                    return JobError.PersistStateError;
+                }
+            }
+            else if (!(await WriteState()).IsSuccess)
+            {
+                return JobError.PersistStateError;
+            }
+        }
+        else if (await SaveUnsavedOutcome() is { } unsaved)
+        {
+            return unsaved;
+        }
+
+        var checkpoint = await store.RecordCounted(JobId, execution, stepId, attempt);
+        if (checkpoint.TryGetException(out var exception))
+        {
+            _logger.WatchdogFailed(exception);
+            return JobError.PersistStateError;
+        }
+        _uncertainDispatches.Remove(stepId);
+        RestoreJournaledRetry(decision);
+        if (decision.RetryAt is null)
+        {
+            State.AppliedStepDispatches = [.. State.AppliedStepDispatches.Where(_ => _ != decision)];
+        }
+        return Result.Success<JobError>();
+    }
+
+    void RestoreJournaledRetry(AppliedJobStepDispatch? decision)
+    {
+        if (decision is not { RetryAt: { } retryAt } || State.Status is not (JobStatus.StartingSteps or JobStatus.Running) ||
+            _jobStepGrains?.ContainsKey(decision.StepId) != true || _attemptsToRun.GetValueOrDefault(decision.StepId) > decision.Attempt)
+        {
+            return;
+        }
+        if (_pendingRetries.TryAdd(decision.StepId, (decision.Attempt + 1, retryAt)))
+        {
+            ArmRetryTimer();
+        }
+    }
+}

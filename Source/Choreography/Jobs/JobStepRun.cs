@@ -54,6 +54,11 @@ internal sealed class JobStepRun(long id, TaskScheduler scheduler, long? generat
     public long? Generation { get; } = generation;
 
     /// <summary>
+    /// Gets the fenced journal record owned by this run, if its dispatch was journaled.
+    /// </summary>
+    public JobStepDispatchIdentity? DispatchIdentity { get; init; }
+
+    /// <summary>
     /// Gets the token the run's work is cancelled through.
     /// </summary>
     public CancellationToken Cancellation => _cancellation.Token;

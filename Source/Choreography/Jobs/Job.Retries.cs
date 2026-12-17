@@ -203,12 +203,12 @@ public abstract partial class Job<TRequest, TJobState>
         {
             using (JobExecutionGeneration.Carry(ExecutionGeneration()))
             {
-                started = await step.Retry(this.GetGrainId(), attempt);
+                started = await SendDispatch(stepId, step, this.GetGrainId(), attempt);
             }
         }
         catch (Exception ex)
         {
-            if (ex is NoEligibleJobWorker || !WatchdogIsEnabled)
+            if (!DispatchIsJournaled && (ex is NoEligibleJobWorker || !WatchdogIsEnabled))
             {
                 _logger.FailedStartingJobStep(ex, stepId);
                 await CountFailureOfRetryThatCouldNotStart(stepId, attempt);
@@ -233,6 +233,12 @@ public abstract partial class Job<TRequest, TJobState>
             return;
         }
 
+        if (DispatchIsJournaled)
+        {
+            // Only a journaled terminal outcome settles this retry. An RPC error is not an outcome.
+            _uncertainDispatches.Add(stepId);
+            return;
+        }
         _logger.FailedStartingJobStep(stepId, error);
         await CountFailureOfRetryThatCouldNotStart(stepId, attempt);
     }

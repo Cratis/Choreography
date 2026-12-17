@@ -52,6 +52,7 @@ public partial class JobGrainStorageProvider(IJobsStorage jobsStorage) : IGrainS
                 {
                     await HandleCatch(jobStepStorage.RemoveAllForJob(jobId, executionId), type, nameof(ClearStateAsync));
                     await RemoveEvidence(_logger, storage, jobId, executionId);
+                    await RemoveDispatchJournal(_logger, storage, jobId, executionId);
                     var removed = await jobStorage.RemoveTerminal(jobId, executionId, null);
                     await removed.Match(
                         _ => Task.CompletedTask,
@@ -66,6 +67,7 @@ public partial class JobGrainStorageProvider(IJobsStorage jobsStorage) : IGrainS
             {
                 await HandleCatch(jobStepStorage.RemoveAllForJob(jobId), type, nameof(ClearStateAsync));
                 await RemoveEvidence(_logger, storage, jobId, null);
+                await RemoveDispatchJournal(_logger, storage, jobId, null);
                 await HandleCatch(jobStorage.Remove(jobId), type, nameof(ClearStateAsync));
             }
 
@@ -143,6 +145,26 @@ public partial class JobGrainStorageProvider(IJobsStorage jobsStorage) : IGrainS
             FailedRemovingStepEvidence(logger, exception);
         }
     }
+
+    internal static async Task RemoveDispatchJournal(ILogger logger, JobsStorage storage, JobId jobId, Guid? executionId)
+    {
+        if (storage.StepDispatch is not { } dispatch)
+        {
+            return;
+        }
+        try
+        {
+            var removed = await (executionId is { } execution ? dispatch.RemoveForExecution(jobId, execution) : dispatch.RemoveForJob(jobId));
+            removed.RethrowError();
+        }
+        catch (Exception exception)
+        {
+            FailedRemovingStepDispatch(logger, exception);
+        }
+    }
+
+    [LoggerMessage(LogLevel.Warning, "Could not remove the step dispatch journal of the removed job")]
+    static partial void FailedRemovingStepDispatch(ILogger logger, Exception exception);
 
     [LoggerMessage(LogLevel.Warning, "Could not remove the step success evidence of the removed job; it stays until the job's execution is cleaned up")]
     static partial void FailedRemovingStepEvidence(ILogger<JobGrainStorageProvider> logger, Exception exception);

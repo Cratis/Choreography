@@ -22,6 +22,7 @@ namespace Cratis.Choreography.Jobs;
 [ResourceOptimizedPlacement]
 [JobStepPlanStorageSupport]
 [JobStepSuccessEvidenceSupport]
+[JobStepDispatchSupport]
 public abstract partial class Job<TRequest, TJobState> : Grain<TJobState>, IJob<TRequest>, IJobDrain
     where TRequest : class, IJobRequest
     where TJobState : JobState
