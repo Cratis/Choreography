@@ -24,6 +24,8 @@ namespace Cratis.Choreography.Storage.MongoDB.Jobs;
 /// <param name="retry">The <see cref="TransientRetry"/> applied to storage operations.</param>
 public class JobStepStorage(IMongoDatabase database, TransientRetry retry) : IJobStepStorage
 {
+    const int StepDeleteBatchSize = 1000;
+
     readonly ConcurrentDictionary<string, byte> _ensuredIndexes = new();
 
     /// <summary>
@@ -52,6 +54,18 @@ public class JobStepStorage(IMongoDatabase database, TransientRetry retry) : IJo
 
     /// <inheritdoc/>
     public Task<Catch> RemoveUnstampedForJob(JobId jobId) => RemoveForStamp(jobId, null);
+
+    /// <inheritdoc/>
+    public Task<Catch> RemoveUnstampedForJob(JobId jobId, IReadOnlyCollection<JobStepId> stepIds) => Attempt(async () =>
+    {
+        await EnsureIndexes().ConfigureAwait(false);
+        var unstamped = GetJobIdFilter<JobStepState>(jobId) & ExecutionStampFilter(null);
+        var stepIdField = new StringFieldDefinition<JobStepState, BsonBinaryData>("_id.jobStepId");
+        foreach (var ids in stepIds.Select(id => new BsonBinaryData(id.Value, GuidRepresentation.Standard)).Chunk(StepDeleteBatchSize))
+        {
+            await DeleteSteps(unstamped & Builders<JobStepState>.Filter.In(stepIdField, ids)).ConfigureAwait(false);
+        }
+    });
 
     /// <inheritdoc/>
     public async Task<Catch<IReadOnlyCollection<JobId>>> GetJobIdsWithSteps()
@@ -394,10 +408,14 @@ public class JobStepStorage(IMongoDatabase database, TransientRetry retry) : IJo
     Task<Catch> RemoveForStamp(JobId jobId, Guid? executionId) => Attempt(async () =>
     {
         await EnsureIndexes().ConfigureAwait(false);
-        var filter = GetJobIdFilter<JobStepState>(jobId) & ExecutionStampFilter(executionId);
+        await DeleteSteps(GetJobIdFilter<JobStepState>(jobId) & ExecutionStampFilter(executionId)).ConfigureAwait(false);
+    });
+
+    async Task DeleteSteps(FilterDefinition<JobStepState> filter)
+    {
         await Collection.DeleteManyAsync(filter).ConfigureAwait(false);
         await FailedCollection.DeleteManyAsync(filter).ConfigureAwait(false);
-    });
+    }
 
     IMongoCollection<TJobStepState> GetTypedCollection<TJobStepState>() => database.GetCollection<TJobStepState>(WellKnownCollectionNames.JobSteps);
 

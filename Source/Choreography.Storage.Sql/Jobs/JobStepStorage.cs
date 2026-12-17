@@ -25,6 +25,8 @@ namespace Cratis.Choreography.Storage.Sql.Jobs;
 /// <param name="hostJsonSerializerOptions">The host's <see cref="JsonSerializerOptions"/> step states are serialized with.</param>
 public class JobStepStorage(Func<JobsDbContext> contextFactory, JsonSerializerOptions hostJsonSerializerOptions) : IJobStepStorage
 {
+    const int StepDeleteChunkSize = 500;
+
     readonly JobStepStateSerialization _serialization = new(hostJsonSerializerOptions);
 
     /// <summary>
@@ -44,6 +46,27 @@ public class JobStepStorage(Func<JobsDbContext> contextFactory, JsonSerializerOp
 
     /// <inheritdoc/>
     public Task<Catch> RemoveUnstampedForJob(JobId jobId) => RemoveForStamp(jobId, null);
+
+    /// <inheritdoc/>
+    public async Task<Catch> RemoveUnstampedForJob(JobId jobId, IReadOnlyCollection<JobStepId> stepIds)
+    {
+        try
+        {
+            await using var dbContext = contextFactory();
+            foreach (var ids in stepIds.Select(id => id.Value).Chunk(StepDeleteChunkSize))
+            {
+                await dbContext.JobSteps
+                    .Where(step => step.JobId == jobId.Value && step.ExecutionStamp == null && ids.Contains(step.JobStepId))
+                    .ExecuteDeleteAsync();
+            }
+
+            return Catch.Success();
+        }
+        catch (Exception exception)
+        {
+            return exception;
+        }
+    }
 
     /// <inheritdoc/>
     public async Task<Catch<IReadOnlyCollection<JobId>>> GetJobIdsWithSteps()

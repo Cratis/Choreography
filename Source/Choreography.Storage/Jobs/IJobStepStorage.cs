@@ -36,6 +36,14 @@ public interface IJobStepStorage
     Task<Catch> RemoveUnstampedForJob(JobId jobId) => Task.FromResult(Catch.Success());
 
     /// <summary>
+    /// Removes only the specified steps of a job that are still unstamped at deletion time.
+    /// </summary>
+    /// <param name="jobId">The job the steps belong to.</param>
+    /// <param name="stepIds">The step IDs captured before releasing the job ID.</param>
+    /// <returns>The result of the conditional removal. The default leaves all steps untouched.</returns>
+    Task<Catch> RemoveUnstampedForJob(JobId jobId, IReadOnlyCollection<JobStepId> stepIds) => Task.FromResult(Catch.Success());
+
+    /// <summary>
     /// Finds the owners of stored steps that may need orphan cleanup.
     /// </summary>
     /// <returns>The job IDs with steps, or an empty collection when the provider does not support the sweep.</returns>

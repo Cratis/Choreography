@@ -1,6 +1,7 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
+using System.Collections.Immutable;
 using Cratis.Choreography.Storage.Jobs;
 
 using Catch = Cratis.Monads.Catch;
@@ -18,6 +19,8 @@ public class with_more_jobs_than_the_cleanup_page : given.the_manager
     readonly JobId _removingJob = Guid.Parse("0e4b5978-9f83-4415-aeaa-4c4bd77bffcf");
     readonly JobId _recentTerminalJob = Guid.Parse("de725a1a-6006-4628-91f5-85b9b2668999");
 
+    readonly JobStepId _legacyStep = JobStepId.New();
+
     protected override JobsOptions CreateOptions() => new()
     {
         TerminalJobRetention = TimeSpan.FromHours(1),
@@ -34,6 +37,8 @@ public class with_more_jobs_than_the_cleanup_page : given.the_manager
         AddStoredJob(_removingJob, JobStatus.Removing, DateTimeOffset.UtcNow.AddHours(-4));
         AddStoredJob(_recentTerminalJob, JobStatus.Failed, DateTimeOffset.UtcNow.AddMinutes(-30));
 
+        _jobStepStorage.GetForJob(_oldestTerminalJob).Returns(Task.FromResult(Catch.Success<IImmutableList<JobStepState>>(
+            [new() { Id = new(_oldestTerminalJob, _legacyStep) }])));
         _jobStorage.RemoveTerminal(Arg.Any<JobId>(), Arg.Any<Guid?>(), Arg.Any<DateTimeOffset?>()).Returns(call =>
         {
             _storedJobs.RemoveAll(job => job.Id == call.Arg<JobId>());
@@ -55,10 +60,11 @@ public class with_more_jobs_than_the_cleanup_page : given.the_manager
     [Fact] void should_remove_the_oldest_terminal_job_conditionally() => _jobStorage.Received(1).RemoveTerminal(_oldestTerminalJob, (Guid)_oldestTerminalJob, Arg.Any<DateTimeOffset?>());
 
     [Fact]
-    void should_remove_unstamped_steps_after_removing_the_terminal_job() => Received.InOrder(() =>
+    void should_only_remove_unstamped_steps_captured_before_the_terminal_row_delete() => Received.InOrder(() =>
     {
+        _ = _jobStepStorage.GetForJob(_oldestTerminalJob);
         _ = _jobStorage.RemoveTerminal(_oldestTerminalJob, (Guid)_oldestTerminalJob, Arg.Any<DateTimeOffset?>());
-        _ = _jobStepStorage.RemoveUnstampedForJob(_oldestTerminalJob);
+        _ = _jobStepStorage.RemoveUnstampedForJob(_oldestTerminalJob, Arg.Is<IReadOnlyCollection<JobStepId>>(ids => ids.SequenceEqual(new[] { _legacyStep })));
     });
 
     [Fact] void should_remove_the_second_oldest_terminal_job_conditionally() => _jobStorage.Received(1).RemoveTerminal(_secondOldestTerminalJob, (Guid)_secondOldestTerminalJob, Arg.Any<DateTimeOffset?>());
