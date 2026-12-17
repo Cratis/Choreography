@@ -10,12 +10,15 @@ using NSubstitute.Extensions;
 
 namespace Cratis.Choreography.Jobs.for_Job.when_completing;
 
+[PerFactSpecificationLifecycle]
 public class with_a_provider_without_stamped_removal : a_job_ready_to_complete
 {
     readonly JobStepPlanStorage _plans = new();
     readonly Guid _incarnation = Guid.NewGuid();
     readonly PlannedJobStep _step = new(JobStepId.New(), new JobStepType("step"), new(0), "type", "{}");
     IJobStorage _legacy;
+    bool _rejectNextTerminalWrite;
+    bool _wrapClearError;
 
     protected override IJobStepPlanStorage CreatePlanStore() => _plans;
 
@@ -34,13 +37,56 @@ public class with_a_provider_without_stamped_removal : a_job_ready_to_complete
         var grainId = GrainId.Create(GrainType.Create("job"), GrainIdKeyExtensions.CreateGuidKey(_jobId, _jobKey));
         var grainState = Substitute.For<IGrainState<SomeJobState>>();
         grainState.State.Returns(_ => _stateStorage.State);
-        _stateStorage.Configure().WriteStateAsync().Returns(_ => provider.WriteStateAsync("state", grainId, grainState));
-        _stateStorage.Configure().ClearStateAsync().Returns(_ => provider.ClearStateAsync("state", grainId, grainState));
+        _stateStorage.Configure().WriteStateAsync().Returns(_ =>
+        {
+            if (_rejectNextTerminalWrite && _job.CurrentState.Status is JobStatus.CompletedSuccessfully)
+            {
+                _rejectNextTerminalWrite = false;
+                return Task.FromException(new InvalidOperationException());
+            }
+            return provider.WriteStateAsync("state", grainId, grainState);
+        });
+        _stateStorage.Configure().ClearStateAsync().Returns(async _ =>
+        {
+            try
+            {
+                await provider.ClearStateAsync("state", grainId, grainState);
+            }
+            catch (JobGrainStorageProviderError error) when (_wrapClearError)
+            {
+                throw new OrleansException("Storage provider failed to clear state", error);
+            }
+        });
     }
 
-    Task Because() => _job.Resume();
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task should_keep_the_uncleared_job_and_plan_without_a_retry(bool wrap_clear_error)
+    {
+        _wrapClearError = wrap_clear_error;
+        await _job.Resume();
 
-    [Fact] async Task should_keep_the_completed_job() => (await _legacy.GetJob(_jobId)).AsT0.Status.ShouldEqual(JobStatus.CompletedSuccessfully);
-    [Fact] async Task should_keep_the_referenced_plan() => (await _plans.GetForJob(_jobId, _incarnation)).AsT0.ShouldEqual<PlannedJobStep>([_step]);
-    [Fact] void should_not_retry_unsupported_removal() => _silo.TimerRegistry.NumberOfActiveTimers.ShouldEqual(0);
+        (await _legacy.GetJob(_jobId)).AsT0.Status.ShouldEqual(JobStatus.CompletedSuccessfully);
+        await AssertReferencedPlan();
+        _silo.TimerRegistry.NumberOfActiveTimers.ShouldEqual(0);
+    }
+
+    [Fact]
+    public async Task should_keep_the_referenced_plan_when_a_duplicate_report_saves_the_terminal_state()
+    {
+        _job.CurrentState.StatusChanges.Add(new() { Status = JobStatus.StartingSteps });
+        _job.CurrentState.Progress.SuccessfulSteps = 0;
+        _rejectNextTerminalWrite = true;
+
+        (await _job.OnStepSucceeded(_step.Id, JobStepResult.Succeeded())).AsT1.ShouldEqual(JobError.PersistStateError);
+        (await _legacy.GetJob(_jobId)).AsT0.Status.ShouldEqual(JobStatus.Running);
+        (await _job.OnStepSucceeded(_step.Id, JobStepResult.Succeeded())).IsSuccess.ShouldBeTrue();
+        (await _legacy.GetJob(_jobId)).AsT0.Status.ShouldEqual(JobStatus.CompletedSuccessfully);
+        await _silo.TimerRegistry.FireAllAsync();
+
+        await AssertReferencedPlan();
+    }
+
+    async Task AssertReferencedPlan() => (await _plans.GetForJob(_jobId, _incarnation)).AsT0.ShouldEqual<PlannedJobStep>([_step]);
 }

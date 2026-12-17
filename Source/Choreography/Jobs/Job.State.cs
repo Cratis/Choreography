@@ -8,7 +8,11 @@ public abstract partial class Job<TRequest, TJobState>
 {
     bool _stateMayBeUnsaved;
 
-    bool CanRemoveStoredStepPlan => State.StoredStepPlanIncarnation is not null &&
+    /// <summary>
+    /// Gets a value indicating whether a write may remove the plan. Automatic clear waits for the row delete,
+    /// including when a duplicate outcome retries the terminal write.
+    /// </summary>
+    bool CanRemoveStoredStepPlan => !_clearCompletedState && State.StoredStepPlanIncarnation is not null &&
         (State.Status is JobStatus.CompletedSuccessfully or JobStatus.CompletedWithFailures or JobStatus.Failed ||
         (State.Status is JobStatus.Stopped && State.StopFinalized));
 
@@ -18,14 +22,14 @@ public abstract partial class Job<TRequest, TJobState>
     /// <returns>A task returning <see cref="Catch"/>.</returns>
     protected Task<Catch> WriteState() => WriteState(null);
 
-    async Task<Catch> WriteState(Func<Task>? write, bool removeStoredStepPlan = true)
+    async Task<Catch> WriteState(Func<Task>? write)
     {
         _logger.BeginJobScope(JobId, JobKey);
         try
         {
             await (write?.Invoke() ?? WriteStateAsync());
             _stateMayBeUnsaved = false;
-            if (removeStoredStepPlan && CanRemoveStoredStepPlan)
+            if (CanRemoveStoredStepPlan)
             {
                 await RemoveStoredStepPlan();
             }

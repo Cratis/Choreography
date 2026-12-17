@@ -2,8 +2,10 @@
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
 using Cratis.Choreography.Jobs.for_JobStep.given;
+using Cratis.Choreography.Jobs.Stages;
 using Cratis.Choreography.Storage;
 using Cratis.Choreography.Storage.Jobs;
+using Catch = Cratis.Monads.Catch;
 using JobStorageError = Cratis.Choreography.Storage.Jobs.JobError;
 
 namespace Cratis.Choreography.Jobs.for_JobGrainStorageProvider;
@@ -49,6 +51,8 @@ public class when_automatically_clearing_a_completed_job : Specification
         await SaveStep(jobs.JobSteps, jobId, executionId, JobStepStatus.Failed);
         await SaveStep(jobs.JobSteps, jobId, earlierExecution, JobStepStatus.Failed);
         await SaveStep(jobs.JobSteps, jobId, null, JobStepStatus.Failed);
+        await SaveEvidence(jobs.StepEvidence!, jobId, executionId);
+        await SaveEvidence(jobs.StepEvidence!, jobId, earlierExecution);
 
         await new JobGrainStorageProvider(storage).ClearStateAsync("state", grainId, grainState);
 
@@ -57,6 +61,8 @@ public class when_automatically_clearing_a_completed_job : Specification
         var remaining = (await jobs.JobSteps.GetForJob(jobId)).AsT0;
         remaining.Count.ShouldEqual(has_execution_stamp ? 2 : 4);
         remaining.Select(step => step.ExecutionStamp).Distinct().ShouldContainOnly(has_execution_stamp ? [earlierExecution, null] : [executionId, earlierExecution, null]);
+        (await jobs.StepEvidence!.Count(jobId, executionId)).AsT0.Count.ShouldEqual(has_execution_stamp ? 0 : 1);
+        (await jobs.StepEvidence.Count(jobId, earlierExecution)).AsT0.ShouldEqual<JobStepEvidenceCount>([new(JobStepStage.First, 1, 1)]);
     }
 
     [Theory]
@@ -64,7 +70,7 @@ public class when_automatically_clearing_a_completed_job : Specification
     [InlineData(true, false)]
     [InlineData(false, true)]
     [InlineData(false, false)]
-    public async Task should_keep_the_row_and_plan_when_the_conditional_delete_does_not_remove_it(bool supports_stamped_removal, bool has_execution_stamp)
+    public async Task should_keep_the_row_plan_steps_and_evidence_when_the_conditional_delete_does_not_remove_it(bool supports_stamped_removal, bool has_execution_stamp)
     {
         var key = new JobKey("scope", "namespace");
         var jobId = JobId.New();
@@ -92,19 +98,72 @@ public class when_automatically_clearing_a_completed_job : Specification
         var plan = new PlannedJobStep(JobStepId.New(), new JobStepType("step"), new(0), "type", "{}");
         (await builtIn.StepPlans!.Save(jobId, incarnation, [plan])).IsSuccess.ShouldBeTrue();
         (await builtIn.Jobs.Save(jobId, stored)).IsSuccess.ShouldBeTrue();
+        await SaveStep(builtIn.JobSteps, jobId, completed.ExecutionId, JobStepStatus.Failed);
+        if (completed.ExecutionId is { } execution)
+        {
+            await SaveEvidence(builtIn.StepEvidence!, jobId, execution);
+        }
         var storage = Substitute.For<IJobsStorage>();
         var jobs = supports_stamped_removal ? builtIn.Jobs : new job_storage_without_metadata(builtIn.Jobs);
-        storage.GetFor(key.Scope, key.Namespace).Returns(new JobsStorage(jobs, builtIn.JobSteps) { StepPlans = builtIn.StepPlans });
+        storage.GetFor(key.Scope, key.Namespace).Returns(builtIn with { Jobs = jobs });
 
         var error = await Record.ExceptionAsync(() => new JobGrainStorageProvider(storage).ClearStateAsync("state", grainId, grainState));
 
         (await builtIn.Jobs.GetJob(jobId)).AsT0.ExecutionId.ShouldEqual(stored.ExecutionId);
         (await builtIn.StepPlans.GetForJob(jobId, incarnation)).AsT0.ShouldEqual<PlannedJobStep>([plan]);
+        if (completed.ExecutionId is { } stamped)
+        {
+            (await builtIn.StepEvidence!.Count(jobId, stamped)).AsT0.ShouldEqual<JobStepEvidenceCount>([new(JobStepStage.First, 1, 1)]);
+        }
+        var remaining = Assert.Single((await builtIn.JobSteps.GetForJob(jobId)).AsT0);
+        remaining.Status.ShouldEqual(JobStepStatus.Failed);
+        remaining.ExecutionStamp.ShouldEqual(completed.ExecutionId);
         var clearError = Assert.IsType<JobGrainStorageProviderError>(error, exactMatch: false);
         if (!supports_stamped_removal)
         {
             clearError.InnerException.ShouldBeOfExactType<NotSupportedException>();
         }
+    }
+
+    [Fact]
+    public async Task should_clear_the_job_and_continue_cleanup_when_removing_its_steps_fails()
+    {
+        var key = new JobKey("scope", "namespace");
+        var jobId = JobId.New();
+        var executionId = Guid.NewGuid();
+        var incarnation = Guid.NewGuid();
+        var grainId = GrainId.Create(GrainType.Create("job"), GrainIdKeyExtensions.CreateGuidKey(jobId, key));
+        var completed = new JobState
+        {
+            Id = jobId,
+            Status = JobStatus.CompletedWithFailures,
+            ExecutionId = executionId,
+            StoredStepPlanIncarnation = incarnation,
+            HasStoredStepPlan = true
+        };
+        var grainState = Substitute.For<IGrainState<JobState>>();
+        grainState.State.Returns(completed);
+        var builtIn = new InMemoryJobsStorage(Substitute.For<IJobTypes>()).GetFor(key.Scope, key.Namespace);
+        (await builtIn.Jobs.Save(jobId, completed)).IsSuccess.ShouldBeTrue();
+        (await builtIn.StepPlans!.Save(jobId, incarnation, [new(JobStepId.New(), new JobStepType("step"), new(0), "type", "{}")])).RethrowError();
+        await SaveEvidence(builtIn.StepEvidence!, jobId, executionId);
+        var steps = Substitute.For<IJobStepStorage>();
+        steps.RemoveAllForJob(jobId, executionId).Returns(Task.FromResult<Catch>(new InvalidOperationException()));
+        var storage = Substitute.For<IJobsStorage>();
+        storage.GetFor(key.Scope, key.Namespace).Returns(builtIn with { JobSteps = steps });
+
+        await new JobGrainStorageProvider(storage).ClearStateAsync("state", grainId, grainState);
+
+        (await builtIn.Jobs.GetJob(jobId)).AsT1.ShouldEqual(JobStorageError.NotFound);
+        (await builtIn.StepPlans.GetForJob(jobId, incarnation)).AsT0.ShouldBeEmpty();
+        (await builtIn.StepEvidence!.Count(jobId, executionId)).AsT0.ShouldBeEmpty();
+    }
+
+    static async Task SaveEvidence(IJobStepEvidenceStorage evidence, JobId jobId, Guid executionId)
+    {
+        var stepId = JobStepId.New();
+        (await evidence.RecordPlan(jobId, executionId, [(stepId, JobStepStage.First)])).RethrowError();
+        (await evidence.RecordSuccess(jobId, executionId, stepId)).RethrowError();
     }
 
     static async Task SaveStep(IJobStepStorage steps, JobId jobId, Guid? executionId, JobStepStatus status)

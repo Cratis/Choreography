@@ -14,12 +14,24 @@ public abstract partial class Job<TRequest, TJobState>
     bool _completionFinalized;
     int _completionClearAttempts;
 
+    static bool IsUnsupportedClear(Exception exception)
+    {
+        // Orleans can wrap the storage provider's error before returning it to the grain.
+        for (var cause = exception; cause is not null; cause = cause.InnerException)
+        {
+            if (cause is NotSupportedException)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
     async Task<Result<HandleCompletionSuccess, JobError>> FinalizeCompletion()
     {
         if (!_completionStateWritten)
         {
-            // An automatic clear can remove the plan only after it wins the conditional row delete.
-            if ((await WriteState(null, removeStoredStepPlan: !_clearCompletedState)).TryGetException(out _))
+            if ((await WriteState()).TryGetException(out _))
             {
                 ScheduleCompletionRetry();
                 return JobError.PersistStateError;
@@ -40,8 +52,7 @@ public abstract partial class Job<TRequest, TJobState>
             catch (Exception exception)
             {
                 _logger.FailedClearingCompletedState(exception, _completionClearAttempts);
-                if (_completionClearAttempts < 2 &&
-                    exception is not (NotSupportedException or JobGrainStorageProviderError { InnerException: NotSupportedException }))
+                if (_completionClearAttempts < 2 && !IsUnsupportedClear(exception))
                 {
                     ScheduleCompletionRetry();
                     return JobError.PersistStateError;
