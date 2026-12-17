@@ -305,8 +305,15 @@ public abstract partial class Job<TRequest, TJobState>
         }
 
         var decision = State.AppliedStepDispatches.FirstOrDefault(_ => _.StepId == stepId && _.Attempt == attempt);
-        if (counted)
+
+        // Counted may mean the attempt was checkpointed for retry, not that its failure counted toward progress.
+        var finalizingRetry = duringDrain && decision?.RetryAt is not null;
+        if (counted && !finalizingRetry)
         {
+            if (duringDrain && await SaveUnsavedOutcome() is { } unsavedCounted)
+            {
+                return unsavedCounted;
+            }
             RestoreJournaledRetry(decision);
             if (decision?.RetryAt is null && !_pendingRetries.ContainsKey(stepId))
             {
@@ -329,11 +336,11 @@ public abstract partial class Job<TRequest, TJobState>
         {
             return Result.Success<JobError>();
         }
-        if (decision is null)
+        if (decision is null || finalizingRetry)
         {
             var succeeded = outcome == JobStepDispatchOutcome.Succeeded;
             var result = JobStepResult.RestoreFromDispatch(outcome.Value, payload, StepPlanSerializerOptions);
-            var retryAt = outcome == JobStepDispatchOutcome.Failed && DecidesToRetry(stepId, result, attempt)
+            var retryAt = !duringDrain && outcome == JobStepDispatchOutcome.Failed && DecidesToRetry(stepId, result, attempt)
                 ? DateTimeOffset.UtcNow + GetStepRetryDelay(attempt)
                 : (DateTimeOffset?)null;
             decision = new AppliedJobStepDispatch(stepId, attempt, retryAt);
@@ -380,11 +387,14 @@ public abstract partial class Job<TRequest, TJobState>
             return unsaved;
         }
 
-        var checkpoint = await store.RecordCounted(JobId, execution, stepId, attempt);
-        if (checkpoint.TryGetException(out var exception))
+        if (!counted)
         {
-            _logger.WatchdogFailed(exception);
-            return JobError.PersistStateError;
+            var checkpoint = await store.RecordCounted(JobId, execution, stepId, attempt);
+            if (checkpoint.TryGetException(out var exception))
+            {
+                _logger.WatchdogFailed(exception);
+                return JobError.PersistStateError;
+            }
         }
         _uncertainDispatches.Remove(stepId);
         RestoreJournaledRetry(decision);

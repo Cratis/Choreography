@@ -37,8 +37,9 @@ public abstract partial class JobStep<TRequest, TResult, TState>
     /// <inheritdoc/>
     /// <remarks>
     /// Stops the step like a stop through its job, then waits - bounded by <paramref name="timeout"/> - until the
-    /// outcome is claimed and persists it under the gate. Waiting never closes admission: the stop does that at its
-    /// own deadline. The outcome is still reported to the job, which ignores it once the drain has accounted for it.
+    /// outcome is claimed and journaled, then persists it under the gate. Waiting never closes admission: the stop
+    /// does that at its own deadline. The outcome is still reported to the job, which ignores it once the drain has
+    /// accounted for it.
     /// A persisted success removes the step's record, so its result cannot be read back from step storage later.
     /// A drain that reaches an activation while it deactivates answers not drained once its wait ends: deactivating
     /// leaves the step to recovery rather than claiming its outcome. The next drain reaches the new activation.
@@ -105,6 +106,9 @@ public abstract partial class JobStep<TRequest, TResult, TState>
         return error.Cancelled ? JobStepStatus.Stopped : JobStepStatus.CompletedWithFailure;
     }
 
+    static bool NeedsJournaledOutcome(JobStepRun run) =>
+        run.DispatchIdentity is not null && run.JournaledOutcome is null && StatusOf(run.Outcome) != JobStepStatus.Stopped;
+
     static bool IsLaterGeneration(long? generation, long? than) =>
         generation is { } value && (than is not { } other || value > other);
 
@@ -133,7 +137,7 @@ public abstract partial class JobStep<TRequest, TResult, TState>
         }
 
         using var wait = new CancellationTokenSource(timeout);
-        if (!await Settled(run.StopClaimed, wait.Token))
+        if (!await OutcomeSettledForDrain(run, wait.Token))
         {
             logger.NotDrainedInTime(timeout);
             return new(false, State.Status, null);
@@ -152,6 +156,19 @@ public abstract partial class JobStep<TRequest, TResult, TState>
         {
             _gate.Release();
         }
+    }
+
+    async Task<bool> OutcomeSettledForDrain(JobStepRun run, CancellationToken deadline)
+    {
+        if (!await Settled(run.StopClaimed, deadline))
+        {
+            return false;
+        }
+        if (!IsCurrent(run) || !NeedsJournaledOutcome(run))
+        {
+            return true;
+        }
+        return await Settled(run.JournalPersistenceSettled, deadline);
     }
 
     Task AcceptStop(bool removing, long? generation)
@@ -248,14 +265,14 @@ public abstract partial class JobStep<TRequest, TResult, TState>
 
     async Task<JobStepDrainResult> PersistDrainedOutcome(JobStepRun run)
     {
-        var outcome = run.JournaledOutcome ?? run.Outcome;
-        var status = StatusOf(outcome);
-
-        // Delivery owns the journal write. Leave the run and row alone while it is still making the result durable.
-        if (run.DispatchIdentity is not null && run.JournaledOutcome is null && status != JobStepStatus.Stopped)
+        // Delivery can settle without a durable result if its journal write was fenced out.
+        if (NeedsJournaledOutcome(run))
         {
             return new(false, State.Status, null);
         }
+
+        var outcome = run.JournaledOutcome ?? run.Outcome;
+        var status = StatusOf(outcome);
         if (HasPersistedTerminalOutcome)
         {
             run.OutcomePersisted = true;
@@ -499,6 +516,7 @@ public abstract partial class JobStep<TRequest, TResult, TState>
         }
         finally
         {
+            run.JournalPersistenceFinished();
             if (IsCurrent(run))
             {
                 TryDeactivateOnIdle();
@@ -534,8 +552,10 @@ public abstract partial class JobStep<TRequest, TResult, TState>
 
     async Task DeliverTerminalOutcome(JobStepRun run, JobStepDispatchOutcome outcome, JobStepResult result)
     {
-        // Journal before moving or removing the row: a lost reply must not erase the proof.
-        if (await PersistDeliveredDispatchOutcome(run, outcome, result) is not { } recorded)
+        // Signal the drain after journaling, without making it wait for the parent callback below.
+        var recorded = await PersistDeliveredDispatchOutcome(run, outcome, result);
+        run.JournalPersistenceFinished();
+        if (recorded is null)
         {
             return;
         }

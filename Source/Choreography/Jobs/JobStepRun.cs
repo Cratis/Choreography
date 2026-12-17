@@ -24,6 +24,7 @@ internal sealed class JobStepRun(long id, TaskScheduler scheduler, long? generat
     readonly TaskCompletionSource _startup = new(TaskCreationOptions.RunContinuationsAsynchronously);
     readonly CancellationTokenSource _admissionClosed = new();
     readonly TaskCompletionSource _stopClaimed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    readonly TaskCompletionSource _journalPersistenceSettled = new(TaskCreationOptions.RunContinuationsAsynchronously);
     int _admittedCallbacks;
     TaskCompletionSource? _callbacksSettled;
 
@@ -99,6 +100,11 @@ internal sealed class JobStepRun(long id, TaskScheduler scheduler, long? generat
     public Task DeliverySettled { get; set; } = Task.CompletedTask;
 
     /// <summary>
+    /// Gets the task that finishes when delivery has settled the journal write, before it reports to the job.
+    /// </summary>
+    public Task JournalPersistenceSettled => _journalPersistenceSettled.Task;
+
+    /// <summary>
     /// Gets or sets the task that finishes a stop of the run: it waits for the work, claims the outcome, delivers
     /// it and removes the step if its job is removed. Null until the run is stopped; there is only ever one.
     /// </summary>
@@ -167,6 +173,11 @@ internal sealed class JobStepRun(long id, TaskScheduler scheduler, long? generat
     /// Records that a stop has claimed the outcome, or that there is nothing for it to claim.
     /// </summary>
     public void Claimed() => _stopClaimed.TrySetResult();
+
+    /// <summary>
+    /// Records that delivery persisted the journal or will not write to it again.
+    /// </summary>
+    public void JournalPersistenceFinished() => _journalPersistenceSettled.TrySetResult();
 
     /// <summary>
     /// Records that the run's work has been launched and owns its outcome.

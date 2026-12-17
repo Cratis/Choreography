@@ -184,6 +184,13 @@ public abstract partial class Job<TRequest, TJobState>
         _startStepsTimer?.Dispose();
         _startStepsTimer = null;
         DisposeStageAdmissionTimer();
+        if (DispatchIsJournaled)
+        {
+            // The durable decisions, not the retry timer, settle failed attempts during drain.
+            _retryTimer?.Dispose();
+            _retryTimer = null;
+            _pendingRetries.Clear();
+        }
     }
 
     async Task<List<(JobStepId StepId, JobStepDrainResult Result)>> DrainEach(Dictionary<JobStepId, IJobStep> steps, TimeSpan timeout, Stopwatch elapsed)
@@ -241,14 +248,10 @@ public abstract partial class Job<TRequest, TJobState>
             // A successful step may already have removed its row before a cold drain finds its targets.
             // Only the attempt journal proves and checkpoints a terminal outcome, not the drain reply.
             var pendingRetries = State.AppliedStepDispatches.Where(_ => _.RetryAt is not null)
-                .ToDictionary(_ => _.StepId, _ => _.Attempt);
+                .Select(_ => _.StepId).ToHashSet();
             var terminal = new HashSet<JobStepId>();
             foreach (var record in read.AsT0.Where(IsJournaledRunOutcome))
             {
-                if (pendingRetries.GetValueOrDefault(record.StepId) == record.Attempt)
-                {
-                    continue;
-                }
                 if (!(await ApplyJournaledOutcome(store, execution, record, duringDrain: true)).IsSuccess)
                 {
                     return false;
@@ -259,7 +262,7 @@ public abstract partial class Job<TRequest, TJobState>
 
             foreach (var (stepId, result) in drained)
             {
-                await AccountForJournaledDrainReply(stepId, result, terminal.Contains(stepId), pendingRetries.ContainsKey(stepId));
+                await AccountForJournaledDrainReply(stepId, result, terminal.Contains(stepId), pendingRetries.Contains(stepId));
             }
             return true;
         }
