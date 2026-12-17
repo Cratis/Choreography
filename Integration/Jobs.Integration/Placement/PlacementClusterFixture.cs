@@ -91,6 +91,24 @@ public sealed class PlacementClusterFixture : IDisposable
         }
     }
 
+    /// <summary>
+    /// Inspects the job once it has recorded a completed status. <see cref="PlacementSignals.Completed"/> is signalled
+    /// from <c>OnAllStepsCompleted</c>, before the job records its completed status, so inspecting right after it races.
+    /// </summary>
+    /// <param name="job">The job to inspect.</param>
+    /// <returns>The job state once its status is completed, or the last state seen when the deadline passes.</returns>
+    public async Task<JobState> InspectWhenCompleted(IPlacementJob job)
+    {
+        var until = DateTime.UtcNow + Deadline;
+        var state = await job.Inspect();
+        while (state.Status is not (JobStatus.CompletedSuccessfully or JobStatus.CompletedWithFailures or JobStatus.Failed) && DateTime.UtcNow < until)
+        {
+            await Task.Delay(50);
+            state = await job.Inspect();
+        }
+        return state;
+    }
+
     public void Dispose()
     {
         Signals.ReleaseAll();

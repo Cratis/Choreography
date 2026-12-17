@@ -40,4 +40,15 @@ public sealed record JobQuery
     /// Summary pages use this cursor instead of <see cref="Skip"/>.
     /// </summary>
     public (DateTimeOffset Created, JobId Id)? After { get; init; }
+
+    /// <summary>
+    /// Gets the inclusive upper cursor for <see cref="IJobStorage.GetJobSummaries"/>.
+    /// </summary>
+    public (DateTimeOffset Created, JobId Id)? Through { get; init; }
+
+    /// <summary>
+    /// Gets whether <see cref="IJobStorage.GetJobSummaries"/> returns the newest rows first.
+    /// Reverses the sort order, not the bounds: <see cref="After"/> remains exclusive and <see cref="Through"/> remains inclusive.
+    /// </summary>
+    public bool NewestFirst { get; init; }
 }

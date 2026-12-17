@@ -25,4 +25,9 @@ public record JobsStorage(IJobStorage Jobs, IJobStepStorage JobSteps)
     /// <see cref="JobState.SuccessEvidenceExecutionId"/> and <see cref="JobState.PlannedSteps"/>.
     /// </remarks>
     public IJobStepEvidenceStorage? StepEvidence { get; init; }
+
+    /// <summary>
+    /// Gets the optional storage capability for the unresolvable job window.
+    /// </summary>
+    public IJobWindowStorage? JobWindow { get; init; }
 }

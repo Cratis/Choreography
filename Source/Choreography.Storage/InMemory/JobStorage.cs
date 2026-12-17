@@ -99,7 +99,13 @@ public sealed class JobStorage(IJobTypes jobTypes) : IJobStorage, IDisposable
 
     /// <inheritdoc/>
     public Task<Catch<bool>> RemoveTerminal(JobId jobId, Guid? expectedExecutionId, DateTimeOffset? createdBefore) =>
-        RemoveTerminal(jobId, job => job.ExecutionId == expectedExecutionId && (createdBefore is null || job.Created < createdBefore));
+        RemoveTerminal(jobId, job => MatchesTerminalExecution(job, expectedExecutionId, createdBefore));
+
+    /// <inheritdoc/>
+    public Task<Catch<bool>> RemoveTerminal(JobId jobId, Guid? expectedExecutionId, DateTimeOffset? createdBefore, int expectedStatusChanges) =>
+        expectedStatusChanges < 0
+            ? Task.FromResult(Catch.Success(false))
+            : RemoveTerminal(jobId, job => job.StatusChanges.Count == expectedStatusChanges && MatchesTerminalExecution(job, expectedExecutionId, createdBefore));
 
     /// <inheritdoc/>
     public Task<Catch<bool>> TryReopenFailed<TJobState>(JobId jobId, Guid? expectedExecutionId, TJobState reopened) =>
@@ -206,6 +212,9 @@ public sealed class JobStorage(IJobTypes jobTypes) : IJobStorage, IDisposable
         statuses.Length == 0 ? jobs : jobs.Where(_ => statuses.Contains(_.Status));
 
     static bool IsTerminal(JobStatus status) => status is JobStatus.CompletedSuccessfully or JobStatus.CompletedWithFailures or JobStatus.Failed;
+
+    static bool MatchesTerminalExecution(JobState job, Guid? expectedExecutionId, DateTimeOffset? createdBefore) =>
+        job.ExecutionId == expectedExecutionId && (createdBefore is null || job.Created < createdBefore);
 
     Task<Catch<bool>> RemoveTerminal(JobId jobId, Func<JobState, bool> matches)
     {

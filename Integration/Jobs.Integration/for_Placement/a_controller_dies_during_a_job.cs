@@ -32,7 +32,7 @@ public class a_controller_dies_during_a_job : Specification
         await _fixture.Signals.Completed.Task.WaitAsync(PlacementClusterFixture.Deadline, TimeProvider.System);
         _controllerAfter = await job.Silo();
         _entries = _fixture.Signals.EntriesOn().ToList();
-        _state = await job.Inspect();
+        _state = await _fixture.InspectWhenCompleted(job);
     }
 
     [Fact] void should_resume_the_job_on_the_remaining_controller() => _controllerAfter.ShouldEqual(_fixture.AddressOf("Primary"));

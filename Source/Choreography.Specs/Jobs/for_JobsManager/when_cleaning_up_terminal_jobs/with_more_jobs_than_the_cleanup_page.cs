@@ -43,7 +43,7 @@ public class with_more_jobs_than_the_cleanup_page : given.the_manager
 
     Task Because() => _manager.CleanupDeadJobs();
 
-    [Fact] void should_select_bounded_oldest_first_terminal_pages_until_one_is_not_full() => _jobStorage.Received(2).GetJobs(Arg.Is<JobQuery>(query => MatchesTerminalQuery(query)));
+    [Fact] void should_select_bounded_oldest_first_terminal_pages_until_one_is_not_full() => _jobStorage.Received(2).GetJobSummaries(Arg.Is<JobQuery>(query => MatchesTerminalQuery(query)));
 
     static bool MatchesTerminalQuery(JobQuery query) =>
         query.Statuses.SequenceEqual(_terminalStatuses) &&

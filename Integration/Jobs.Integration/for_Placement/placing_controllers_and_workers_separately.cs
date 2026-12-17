@@ -28,7 +28,7 @@ public class placing_controllers_and_workers_separately : Specification
         _jobSilo = await job.Silo();
         _fixture.Signals.ReleaseAll();
         await _fixture.Signals.Completed.Task.WaitAsync(PlacementClusterFixture.Deadline, TimeProvider.System);
-        _state = await job.Inspect();
+        _state = await _fixture.InspectWhenCompleted(job);
     }
 
     [Fact] void should_place_the_job_on_the_preferred_controller() => _jobSilo.ShouldEqual(_fixture.AddressOf("Secondary_1"));

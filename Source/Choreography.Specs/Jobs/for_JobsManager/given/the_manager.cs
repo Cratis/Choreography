@@ -25,6 +25,7 @@ public class the_manager : Specification
     protected JobsManagerKey _managerKey;
     protected IJobsStorage _jobsStorage;
     protected IJobStorage _jobStorage;
+    protected IJobWindowStorage _windowStorage;
     protected IJobStepStorage _jobStepStorage;
     protected IJobTypes _jobTypes;
     protected IJobTypeCoverage _jobTypeCoverage;
@@ -45,11 +46,18 @@ public class the_manager : Specification
         _storedJobs = [];
         _jobsStorage = Substitute.For<IJobsStorage>();
         _jobStorage = Substitute.For<job_storage>();
+        _windowStorage = Substitute.For<IJobWindowStorage>();
+        _windowStorage.Capabilities.Returns(WindowCapabilities);
+        _windowStorage.GetSummaries(Arg.Any<JobQuery>()).Returns(call => ReadSummaries(call.Arg<JobQuery>()));
         _jobStepStorage = Substitute.For<step_storage>();
         _jobTypes = Substitute.For<IJobTypes>();
         _jobTypeCoverage = Substitute.For<IJobTypeCoverage>();
         _jobTypeCoverage.IsAdvertised(Arg.Any<JobType>()).Returns((bool?)null);
-        _jobsStorage.GetFor(Arg.Any<string>(), Arg.Any<string>()).Returns(new JobsStorage(_jobStorage, _jobStepStorage) { StepPlans = CreatePlanStore() });
+        _jobsStorage.GetFor(Arg.Any<string>(), Arg.Any<string>()).Returns(new JobsStorage(_jobStorage, _jobStepStorage)
+        {
+            StepPlans = CreatePlanStore(),
+            JobWindow = HasWindowStorage ? _windowStorage : null
+        });
         _jobTypes.GetClrTypeFor(Arg.Any<JobType>()).Returns(Result.Failed<Type, IJobTypes.GetClrTypeForError>(IJobTypes.GetClrTypeForError.CouldNotFindType));
 
         _jobStorage.GetJobs(Arg.Any<JobStatus[]>()).Returns(_ => Task.FromResult(Catch.Success<IImmutableList<JobState>>([.. _storedJobs])));
@@ -70,22 +78,13 @@ public class the_manager : Specification
                 .ToImmutableList();
             return Task.FromResult(Catch.Success<IImmutableList<JobState>>(jobs));
         });
-        _jobStorage.GetJobSummaries(Arg.Any<JobQuery>()).Returns(callInfo =>
-        {
-            var query = callInfo.Arg<JobQuery>();
-            var summaries = _storedJobs.Where(job => query.Statuses.Contains(job.Status) &&
-                    (query.After is not { } after || job.Created > after.Created || (job.Created == after.Created && job.Id.Value.CompareTo(after.Id.Value) > 0)))
-                .OrderBy(job => job.Created)
-                .ThenBy(job => job.Id)
-                .Take(query.Take)
-                .Select(job => new JobSummary(job.Id, job.Type, job.Status, job.Created, job.StatusChanges.Count, job.StatusChanges.LastOrDefault()?.Occurred, job.ExecutionId))
-                .ToImmutableList();
-            return Task.FromResult(Catch.Success<IImmutableList<JobSummary>>(summaries));
-        });
+        _jobStorage.GetJobSummaries(Arg.Any<JobQuery>()).Returns(call => ReadSummaries(call.Arg<JobQuery>()));
         _jobStorage.GetJob(Arg.Any<JobId>()).Returns(callInfo => Task.FromResult(
             _storedJobs.SingleOrDefault(job => job.Id == callInfo.Arg<JobId>()) ?? Catch.Failed<JobState, Storage.Jobs.JobError>(Storage.Jobs.JobError.NotFound)));
         _jobStorage.Remove(Arg.Any<JobId>()).Returns(Task.FromResult(Catch.Success()));
         _jobStorage.RemoveTerminal(Arg.Any<JobId>(), Arg.Any<Guid?>(), Arg.Any<DateTimeOffset?>()).Returns(Task.FromResult(Catch.Success(false)));
+        _jobStorage.RemoveTerminal(Arg.Any<JobId>(), Arg.Any<Guid?>(), Arg.Any<DateTimeOffset?>(), Arg.Any<int>())
+            .Returns(Task.FromResult<Catch<bool>>(new NotSupportedException()));
 
         _jobStepStorage.RemoveAllForJob(Arg.Any<JobId>(), Arg.Any<Guid>()).Returns(Task.FromResult(Catch.Success()));
         _jobStepStorage.RemoveUnstampedForJob(Arg.Any<JobId>()).Returns(Task.FromResult(Catch.Success()));
@@ -119,6 +118,25 @@ public class the_manager : Specification
             await _manager.OnDeactivateAsync(new DeactivationReason(DeactivationReasonCode.None, string.Empty), CancellationToken.None);
         }
         _applicationStopping.Dispose();
+    }
+
+    Task<Catch<IImmutableList<JobSummary>>> ReadSummaries(JobQuery query)
+    {
+        var matching = _storedJobs.Where(job => query.Statuses.Contains(job.Status) &&
+            (query.CreatedBefore is null || job.Created < query.CreatedBefore));
+        if (query.After is { } after)
+        {
+            matching = matching.Where(job => (job.Created, job.Id.Value).CompareTo((after.Created, after.Id.Value)) > 0);
+        }
+        if (query.Through is { } through)
+        {
+            matching = matching.Where(job => (job.Created, job.Id.Value).CompareTo((through.Created, through.Id.Value)) <= 0);
+        }
+        var ordered = query.NewestFirst
+            ? matching.OrderByDescending(job => job.Created).ThenByDescending(job => job.Id)
+            : matching.OrderBy(job => job.Created).ThenBy(job => job.Id);
+        var summaries = ordered.Take(query.Take).Select(JobSummary.FromState).ToImmutableList();
+        return Task.FromResult(Catch.Success<IImmutableList<JobSummary>>(summaries));
     }
 
     /// <summary>
@@ -155,6 +173,7 @@ public class the_manager : Specification
         public abstract Task<Catch> Remove(JobId jobId);
         public abstract Task<Catch<bool>> RemoveTerminal(JobId jobId);
         public abstract Task<Catch<bool>> RemoveTerminal(JobId jobId, Guid? expectedExecutionId, DateTimeOffset? createdBefore);
+        public abstract Task<Catch<bool>> RemoveTerminal(JobId jobId, Guid? expectedExecutionId, DateTimeOffset? createdBefore, int expectedStatusChanges);
         public abstract Task<Catch<bool>> TryReopenFailed<TJobState>(JobId jobId, Guid? expectedExecutionId, TJobState reopened);
         public abstract Task<Catch<bool>> TryReopen<TJobState>(JobId jobId, Guid? expectedExecutionId, JobStatus expectedStatus, TJobState reopened);
         public abstract Task<Catch<TJobState, Storage.Jobs.JobError>> Read<TJobState>(JobId jobId);
@@ -163,6 +182,11 @@ public class the_manager : Specification
     }
 
     protected virtual JobsOptions CreateOptions() => new();
+
+    protected virtual bool HasWindowStorage => false;
+
+    protected virtual JobWindowCapabilities WindowCapabilities =>
+        JobWindowCapabilities.OrderedSummaries | JobWindowCapabilities.ConditionalFail | JobWindowCapabilities.FencedRemoval;
 
     protected virtual TimeProvider CreateTimeProvider() => TimeProvider.System;
 

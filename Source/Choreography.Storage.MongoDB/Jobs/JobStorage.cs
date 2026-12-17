@@ -27,7 +27,7 @@ namespace Cratis.Choreography.Storage.MongoDB.Jobs;
 /// </remarks>
 /// <param name="database"><see cref="IMongoDatabase"/> for persistence.</param>
 /// <param name="jobTypes"><see cref="IJobTypes"/> that knows about <see cref="JobType"/>.</param>
-public class JobStorage(IMongoDatabase database, IJobTypes jobTypes) : IJobStorage
+public class JobStorage(IMongoDatabase database, IJobTypes jobTypes) : IJobStorage, IJobWindowStorage
 {
     const string StatusElementName = "status";
     const string TypeElementName = "type";
@@ -57,6 +57,10 @@ public class JobStorage(IMongoDatabase database, IJobTypes jobTypes) : IJobStora
     /// <param name="retry">The <see cref="TransientRetry"/> applied to storage operations.</param>
     public JobStorage(IMongoDatabase database, IJobTypes jobTypes, ILogger<JobStorage> logger, TransientRetry retry)
         : this(database, jobTypes, logger) => _retry = retry;
+
+    /// <inheritdoc/>
+    public JobWindowCapabilities Capabilities => JobWindowCapabilities.OrderedSummaries | JobWindowCapabilities.ConditionalFail |
+        JobWindowCapabilities.FencedRemoval | JobWindowCapabilities.ReasonCode;
 
     /// <summary>
     /// Gets the indexes maintained on the jobs collection.
@@ -238,6 +242,12 @@ public class JobStorage(IMongoDatabase database, IJobTypes jobTypes) : IJobStora
     /// <inheritdoc/>
     public Task<Catch<bool>> RemoveTerminal(JobId jobId, Guid? expectedExecutionId, DateTimeOffset? createdBefore) =>
         RemoveTerminal(jobId, TerminalFilter(createdBefore) & ExecutionFilter<JobState>(expectedExecutionId));
+
+    /// <inheritdoc/>
+    public Task<Catch<bool>> RemoveTerminal(JobId jobId, Guid? expectedExecutionId, DateTimeOffset? createdBefore, int expectedStatusChanges) =>
+        expectedStatusChanges < 0
+            ? Task.FromResult(Catch.Success(false))
+            : RemoveTerminal(jobId, TerminalFilter(createdBefore) & ExecutionFilter<JobState>(expectedExecutionId) & StatusHistorySizeFilter(expectedStatusChanges));
 
     /// <inheritdoc/>
     public Task<Catch<bool>> TryReopenFailed<TJobState>(JobId jobId, Guid? expectedExecutionId, TJobState reopened) =>
@@ -523,6 +533,19 @@ public class JobStorage(IMongoDatabase database, IJobTypes jobTypes) : IJobStora
 
 #pragma warning disable SA1202 // Keep these additions at the end to avoid conflicts with concurrent changes.
     /// <inheritdoc/>
+    public Task<Catch<IImmutableList<JobSummary>>> GetSummaries(JobQuery query) => query.Take > 0
+        ? GetJobSummaries(query)
+        : Task.FromResult(Catch.Success<IImmutableList<JobSummary>>([]));
+
+    /// <inheritdoc/>
+    public Task<Catch<bool>> TryFail(JobId jobId, Guid? expectedExecutionId, JobStatus[] expectedStatuses, int expectedStatusChanges, JobStatusChanged change) =>
+        TryFailJob(jobId, expectedExecutionId, expectedStatuses, expectedStatusChanges, change);
+
+    /// <inheritdoc/>
+    public Task<Catch<bool>> TryRemoveTerminal(JobId jobId, Guid? expectedExecutionId, DateTimeOffset? createdBefore, int expectedStatusChanges) =>
+        RemoveTerminal(jobId, expectedExecutionId, createdBefore, expectedStatusChanges);
+
+    /// <inheritdoc/>
     public async Task<Catch<IImmutableList<JobSummary>>> GetJobSummaries(JobQuery query)
     {
         try
@@ -534,10 +557,13 @@ public class JobStorage(IMongoDatabase database, IJobTypes jobTypes) : IJobStora
                     QueryFilter<JobState>(query) & SummaryCursorFilter(query),
                     new FindOptions<JobState, BsonDocument>
                     {
-                        Sort = Builders<JobState>.Sort.Ascending(CreatedElementName).Ascending("_id"),
+                        Sort = query.NewestFirst
+                            ? Builders<JobState>.Sort.Descending(CreatedElementName).Descending("_id")
+                            : Builders<JobState>.Sort.Ascending(CreatedElementName).Ascending("_id"),
                         Limit = query.Take > 0 ? query.Take : null,
                         Projection = Builders<JobState>.Projection.Include("_id").Include(TypeElementName).Include(StatusElementName)
-                            .Include(CreatedElementName).Include(ExecutionIdElementName).Include("statusChanges.occurred")
+                            .Include(CreatedElementName).Include(ExecutionIdElementName).Include("statusChanges.occurred").Include("statusChanges.status")
+                            .Include("statusChanges.exceptionMessages").Include("statusChanges.reasonCode")
                     }).ConfigureAwait(false);
                 var summaries = ImmutableList.CreateBuilder<JobSummary>();
                 while (await cursor.MoveNextAsync().ConfigureAwait(false))
@@ -545,8 +571,7 @@ public class JobStorage(IMongoDatabase database, IJobTypes jobTypes) : IJobStora
                     foreach (var document in cursor.Current)
                     {
                         // The projection omits the request, so the state serializer does not resolve its CLR type.
-                        var job = BsonSerializer.Deserialize<JobState>(document);
-                        summaries.Add(new(job.Id, job.Type, job.Status, job.Created, job.StatusChanges.Count, job.StatusChanges.LastOrDefault()?.Occurred, job.ExecutionId));
+                        summaries.Add(JobSummary.FromState(BsonSerializer.Deserialize<JobState>(document)));
                     }
                 }
                 return summaries.ToImmutable();
@@ -570,13 +595,8 @@ public class JobStorage(IMongoDatabase database, IJobTypes jobTypes) : IJobStora
             }
 
             var filters = Builders<JobState>.Filter;
-            var history = filters.Size("statusChanges", expectedStatusChanges);
-            if (expectedStatusChanges == 0)
-            {
-                history |= filters.Exists("statusChanges", false);
-            }
             var filter = GetIdFilter<JobState>(jobId) & ExecutionFilter<JobState>(expectedExecutionId) &
-                         filters.In(new StringFieldDefinition<JobState, JobStatus>(StatusElementName), expectedStatuses) & history;
+                         filters.In(new StringFieldDefinition<JobState, JobStatus>(StatusElementName), expectedStatuses) & StatusHistorySizeFilter(expectedStatusChanges);
             var patch = Builders<JobState>.Update.Set(StatusElementName, JobStatus.Failed).Push("statusChanges", change);
             var updated = await Collection.UpdateOneAsync(filter, patch, new UpdateOptions { IsUpsert = false }).ConfigureAwait(false);
             return updated.MatchedCount == 1;
@@ -588,16 +608,27 @@ public class JobStorage(IMongoDatabase database, IJobTypes jobTypes) : IJobStora
     }
 #pragma warning restore SA1202
 
+    static FilterDefinition<JobState> StatusHistorySizeFilter(int expectedStatusChanges)
+    {
+        var filters = Builders<JobState>.Filter;
+        var history = filters.Size("statusChanges", expectedStatusChanges);
+        return expectedStatusChanges == 0 ? history | filters.Exists("statusChanges", false) : history;
+    }
+
     static FilterDefinition<JobState> SummaryCursorFilter(JobQuery query)
     {
         var filters = Builders<JobState>.Filter;
-        if (query.After is not { } after)
-        {
-            return filters.Empty;
-        }
-
         var created = new StringFieldDefinition<JobState, DateTimeOffset>(CreatedElementName);
         var id = new StringFieldDefinition<JobState, Guid>("_id");
-        return filters.Gt(created, after.Created) | (filters.Eq(created, after.Created) & filters.Gt(id, after.Id.Value));
+        var bounds = filters.Empty;
+        if (query.After is { } after)
+        {
+            bounds &= filters.Gt(created, after.Created) | (filters.Eq(created, after.Created) & filters.Gt(id, after.Id.Value));
+        }
+        if (query.Through is { } through)
+        {
+            bounds &= filters.Lt(created, through.Created) | (filters.Eq(created, through.Created) & filters.Lte(id, through.Id.Value));
+        }
+        return bounds;
     }
 }

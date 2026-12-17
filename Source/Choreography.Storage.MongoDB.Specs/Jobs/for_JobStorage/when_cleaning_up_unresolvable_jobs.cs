@@ -15,6 +15,7 @@ public class when_cleaning_up_unresolvable_jobs : given.a_job_storage
 {
     static readonly JobStatus[] _interrupted = [JobStatus.Running, JobStatus.StartingSteps];
     readonly Guid _executionId = Guid.NewGuid();
+    readonly JobStatusChanged _starting = new() { Status = JobStatus.StartingSteps, Occurred = DateTimeOffset.UnixEpoch.AddSeconds(-1) };
     readonly JobStatusChanged _previous = new() { Status = JobStatus.Running, Occurred = DateTimeOffset.UnixEpoch };
     readonly JobStatusChanged _failure = new() { Status = JobStatus.Failed, Occurred = DateTimeOffset.UnixEpoch.AddHours(1) };
     Catch<IImmutableList<JobSummary>> _summaries;
@@ -33,7 +34,7 @@ public class when_cleaning_up_unresolvable_jobs : given.a_job_storage
     {
         _unknownJob.Remove("request");
         _unknownJob["executionId"] = new BsonBinaryData(_executionId, GuidRepresentation.Standard);
-        _unknownJob["statusChanges"] = new BsonArray { _previous.ToBsonDocument() };
+        _unknownJob["statusChanges"] = new BsonArray { _starting.ToBsonDocument(), _previous.ToBsonDocument() };
         _collection.FindAsync(
             Arg.Do<FilterDefinition<JobState>>(filter => _cursorFilter = filter.Render(RenderArgs)),
             Arg.Do<FindOptions<JobState, BsonDocument>>(options => _findOptions = options),
@@ -48,14 +49,14 @@ public class when_cleaning_up_unresolvable_jobs : given.a_job_storage
     async Task Because()
     {
         _summaries = await _storage.GetJobSummaries(new JobQuery { Statuses = _interrupted, After = (_secondJob.Created, _secondJob.Id), Take = 2 });
-        _notApplied = await _storage.TryFailJob(_firstJob.Id, null, _interrupted, 1, _failure);
+        _notApplied = await _storage.TryFailJob(_firstJob.Id, null, _interrupted, 2, _failure);
         _legacyFilter = _filter;
-        _applied = await _storage.TryFailJob(_firstJob.Id, _executionId, _interrupted, 1, _failure);
+        _applied = await _storage.TryFailJob(_firstJob.Id, _executionId, _interrupted, 2, _failure);
     }
 
     [Fact]
     void should_list_an_unknown_type_and_its_status_history() => _summaries.AsT0.Single().ShouldEqual(
-        new JobSummary(_firstJob.Id, new JobType("RemovedJob"), JobStatus.Running, _firstJob.Created, 1, _previous.Occurred, _executionId));
+        new JobSummary(_firstJob.Id, new JobType("RemovedJob"), JobStatus.Running, _firstJob.Created, 2, _previous.Occurred, _executionId) { HasRunningCheckpoint = true });
 
     [Fact]
     void should_project_only_metadata_from_the_requested_page()
@@ -63,6 +64,7 @@ public class when_cleaning_up_unresolvable_jobs : given.a_job_storage
         var projection = _findOptions.Projection.Render(RenderArgs).Document;
         projection.Contains("request").ShouldBeFalse();
         projection["statusChanges.occurred"].AsInt32.ShouldEqual(1);
+        projection["statusChanges.status"].AsInt32.ShouldEqual(1);
         _findOptions.Skip.ShouldBeNull();
         var after = _cursorFilter["$and"].AsBsonArray.Select(clause => clause["$or"].AsBsonArray)
             .Single(branches => branches.Any(branch => branch.AsBsonDocument.Contains("created")));
@@ -82,7 +84,7 @@ public class when_cleaning_up_unresolvable_jobs : given.a_job_storage
         _filter["executionId"].ShouldEqual(_unknownJob["executionId"]);
         _legacyFilter["executionId"].ShouldEqual(BsonNull.Value);
         _filter["status"]["$in"].AsBsonArray.ShouldEqual(new BsonArray { (int)JobStatus.Running, (int)JobStatus.StartingSteps });
-        _filter["statusChanges"]["$size"].AsInt32.ShouldEqual(1);
+        _filter["statusChanges"]["$size"].AsInt32.ShouldEqual(2);
         _patch["$set"].AsBsonDocument.ShouldEqual(new BsonDocument("status", (int)JobStatus.Failed));
         _patch["$push"].AsBsonDocument.ShouldEqual(new BsonDocument("statusChanges", _failure.ToBsonDocument()));
     }

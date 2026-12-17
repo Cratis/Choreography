@@ -81,25 +81,40 @@ public class JobsOptions
     /// Gets the minimum time since the last stored status change (or creation) before cleanup can fail a job of an unregistered type.
     /// </summary>
     /// <remarks>
-    /// Cleanup moves only <see cref="JobStatus.PreparingJob"/> jobs to <see cref="JobStatus.Failed"/> rather than deleting them.
-    /// A host that knows the type but joins after the window may find such a job already failed; it can be restarted.
-    /// Jobs in <see cref="JobStatus.PreparingSteps"/>, <see cref="JobStatus.Running"/>, or <see cref="JobStatus.StartingSteps"/>
-    /// may have persisted steps and stay resumable until a host that knows their type joins. Warnings cover only the first few
-    /// pages of those jobs per scan. A fail-safe terminal state and checkpoint-preserving restart remain follow-up work.
+    /// This timeout applies only to <see cref="JobStatus.PreparingJob"/> jobs. Cleanup moves them to <see cref="JobStatus.Failed"/>
+    /// rather than deleting them, so a host that later knows the type can restart them.
+    /// Warnings cover only the first few pages of jobs in <see cref="JobStatus.PreparingSteps"/>, <see cref="JobStatus.Running"/>,
+    /// or <see cref="JobStatus.StartingSteps"/> per scan. See <see cref="UnresolvableJobWindow"/> for opting in to failing running jobs.
     /// Rechecking the active roster and manifest immediately before the write narrows, but cannot close, the race with a joining host.
     /// Cleanup runs on a timer while the jobs manager is active. After idle collection, the next scan needs reactivation
     /// (for example, by rehydration or a job call) and a timer tick.
-    /// Defaults to 1 hour. Zero or less, including <see cref="Timeout.InfiniteTimeSpan"/>, disables these scans.
+    /// Defaults to 1 hour. Zero or less, including <see cref="Timeout.InfiniteTimeSpan"/>, disables this timeout and the warnings.
     /// </remarks>
     public TimeSpan UnresolvableJobTimeout { get; init; } = TimeSpan.FromHours(1);
+
+    /// <summary>
+    /// Gets the minimum time since the last stored status change (or creation) before cleanup can fail a running job of an unregistered type.
+    /// </summary>
+    /// <remarks>
+    /// This window applies only to <see cref="JobStatus.Running"/> jobs with a stamped execution and a stored running checkpoint.
+    /// The bounded scan continues across timer ticks. Failure requires confirmation that no active silo advertises the type.
+    /// A host that later knows the type can continue the job via <see cref="IJob.ResumeFailed"/>. Jobs in
+    /// <see cref="JobStatus.PreparingSteps"/> and <see cref="JobStatus.StartingSteps"/> remain warn-only because they cannot continue after failure.
+    /// The window is ignored if storage does not declare ordered summaries, conditional failure, and fenced terminal removal.
+    /// SQLite does not declare ordered summaries, so the window remains off while terminal retention still uses fenced removal.
+    /// Enable it only after every silo supports both fenced removal and continuing failed jobs from checkpoints.
+    /// Defaults to <see cref="TimeSpan.Zero"/>. Zero or less, including <see cref="Timeout.InfiniteTimeSpan"/>, disables this window.
+    /// </remarks>
+    public TimeSpan UnresolvableJobWindow { get; init; } = TimeSpan.Zero;
 
     /// <summary>
     /// Gets how long immutable terminal jobs are retained before cleanup.
     /// </summary>
     /// <remarks>
     /// Completed-with-failures and failed jobs are retained for diagnostics, then removed with their regular and
-    /// failed job steps. Preparing, running, stopped, and removing jobs are never retention candidates. Defaults
-    /// to 7 days; set to <see cref="Timeout.InfiniteTimeSpan"/> to retain terminal jobs indefinitely.
+    /// failed job steps. Jobs failed by <see cref="UnresolvableJobWindow"/> are retained from the time of failure
+    /// and can only be removed with a history fence. Preparing, running, stopped, and removing jobs
+    /// are never retention candidates. Defaults to 7 days; set to <see cref="Timeout.InfiniteTimeSpan"/> to retain terminal jobs indefinitely.
     /// </remarks>
     public TimeSpan TerminalJobRetention { get; init; } = TimeSpan.FromDays(7);
 
