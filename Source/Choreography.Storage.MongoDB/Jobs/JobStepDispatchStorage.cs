@@ -1,6 +1,7 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
+using System.Collections.Concurrent;
 using Cratis.Choreography.Jobs;
 using Cratis.Choreography.Storage.Jobs;
 using Cratis.Monads;
@@ -10,14 +11,19 @@ using MongoDB.Driver;
 namespace Cratis.Choreography.Storage.MongoDB.Jobs;
 
 /// <summary>
-/// Stores a job's execution fence and dispatch records together so a standalone MongoDB can update them atomically.
+/// Stores the durable dispatch and result for each step in a separate document.
 /// </summary>
 /// <param name="database">The database for this scope.</param>
 /// <param name="retry">The transient retry policy for storage operations.</param>
-public class JobStepDispatchStorage(IMongoDatabase database, TransientRetry retry) : IJobStepDispatchStorage
+public partial class JobStepDispatchStorage(IMongoDatabase database, TransientRetry retry) : IJobStepDispatchStorage
 {
-    const string ActiveExecution = "activeExecution";
-    const string Executions = "executions";
+    const string Id = "_id";
+    const string Journal = "journal";
+    const string Execution = "execution";
+    const string Step = "step";
+    const string Reservation = "reservation";
+    const string ReservationExpires = "reservationExpires";
+    const string FencedThrough = "fencedThrough";
     const string Stage = "stage";
     const string Attempt = "attempt";
     const string Confirmed = "confirmed";
@@ -29,117 +35,80 @@ public class JobStepDispatchStorage(IMongoDatabase database, TransientRetry retr
     static readonly FilterDefinitionBuilder<BsonDocument> _filter = Builders<BsonDocument>.Filter;
     static readonly UpdateDefinitionBuilder<BsonDocument> _update = Builders<BsonDocument>.Update;
 
-    IMongoCollection<BsonDocument> Collection => database.GetCollection<BsonDocument>(WellKnownCollectionNames.JobStepDispatch);
+    readonly ConcurrentDictionary<string, byte> _indexes = new();
 
-    /// <inheritdoc/>
-    public Task<Catch<bool>> SetActiveExecution(JobId jobId, Guid executionId) => Execute("activating a dispatch execution", async () =>
-    {
-        var execution = executionId.ToString("N");
-        var allowed = ForJob(jobId) & (_filter.Eq(ActiveExecution, execution) | _filter.Eq(ActiveExecution, BsonNull.Value));
-        var activate = _update.Set(ActiveExecution, execution);
-        try
-        {
-            var result = await Collection.UpdateOneAsync(allowed, activate, new UpdateOptions { IsUpsert = true }).ConfigureAwait(false);
-            return result.MatchedCount == 1 || result.UpsertedId is not null;
-        }
-        catch (MongoWriteException exception) when (exception.WriteError.Category == ServerErrorCategory.DuplicateKey)
-        {
-            // A marker already exists. Retry only the conditional update, without trying to insert again.
-            return (await Collection.UpdateOneAsync(allowed, activate).ConfigureAwait(false)).MatchedCount == 1;
-        }
-    });
-
-    /// <inheritdoc/>
-    public Task<Catch> FenceExecution(JobId jobId, Guid executionId) => Command("fencing a dispatch execution", () =>
-        Collection.UpdateOneAsync(Active(jobId, executionId), _update.Set(ActiveExecution, BsonNull.Value)));
+    IMongoCollection<BsonDocument> Collection => database.GetCollection<BsonDocument>(WellKnownCollectionNames.JobStepDispatch)
+        .WithReadPreference(ReadPreference.Primary).WithReadConcern(ReadConcern.Majority).WithWriteConcern(WriteConcern.WMajority);
 
     /// <inheritdoc/>
     public Task<Catch<bool>> RecordDispatch(JobId jobId, Guid executionId, JobStepId stepId, int attempt, int stage = 0) =>
         Execute("recording step dispatch", async () =>
         {
-            var path = StepPath(executionId, stepId);
-            var attemptPath = $"{path}.{Attempt}";
-            var current = Active(jobId, executionId) & (_filter.Exists(attemptPath, false) | _filter.Lte(attemptPath, attempt));
-            return (await Collection.UpdateOneAsync(current, BuildDispatchUpdate(path, attempt, stage)).ConfigureAwait(false)).MatchedCount == 1;
+            var marker = await ReadActiveMarker(jobId, executionId).ConfigureAwait(false);
+            if (marker is null)
+            {
+                return false;
+            }
+
+            var step = ForStep(marker, executionId, stepId);
+            var reservation = await ReserveStep(marker, executionId, stepId, step).ConfigureAwait(false);
+            if (!await MarkerIsStillActive(jobId, marker).ConfigureAwait(false))
+            {
+                return false;
+            }
+
+            var current = ForWrite(step, marker, reservation) & _filter.Lte(Attempt, attempt);
+            return (await Collection.UpdateOneAsync(current, BuildDispatchUpdate(attempt, stage)).ConfigureAwait(false)).MatchedCount == 1;
         });
 
     /// <inheritdoc/>
     public Task<Catch> RecordConfirmed(JobId jobId, Guid executionId, JobStepId stepId, int attempt) =>
-        Command("confirming step dispatch", () => Collection.UpdateOneAsync(
-            Current(jobId, executionId, stepId, attempt),
-            _update.Set($"{StepPath(executionId, stepId)}.{Confirmed}", true)));
+        Command("confirming step dispatch", () => UpdateCurrentStep(
+            new(jobId, executionId, stepId, attempt),
+            _filter.Empty,
+            _update.Set(Confirmed, true)));
 
     /// <inheritdoc/>
     public Task<Catch<bool>> RecordOutcome(JobId jobId, Guid executionId, JobStepId stepId, int attempt, JobStepDispatchOutcome outcome, string? result) =>
-        Execute("recording step outcome", async () =>
-        {
-            var path = StepPath(executionId, stepId);
-            return (await Collection.UpdateOneAsync(
-                Current(jobId, executionId, stepId, attempt) & _filter.Eq($"{path}.{Outcome}", BsonNull.Value),
-                _update.Set($"{path}.{Outcome}", (int)outcome).Set($"{path}.{Result}", result)).ConfigureAwait(false)).ModifiedCount == 1;
-        });
+        Execute("recording step outcome", () => UpdateCurrentStep(
+            new(jobId, executionId, stepId, attempt),
+            _filter.Eq(Outcome, BsonNull.Value),
+            _update.Set(Outcome, (int)outcome).Set(Result, result)));
 
     /// <inheritdoc/>
     public Task<Catch<bool>> RecordCounted(JobId jobId, Guid executionId, JobStepId stepId, int attempt) =>
-        Execute("checkpointing a step outcome", async () =>
-        {
-            var path = StepPath(executionId, stepId);
-            var countable = _filter.Ne($"{path}.{Outcome}", BsonNull.Value) & _filter.Eq($"{path}.{Counted}", false);
-            return (await Collection.UpdateOneAsync(
-                Current(jobId, executionId, stepId, attempt) & countable,
-                _update.Set($"{path}.{Counted}", true)).ConfigureAwait(false)).ModifiedCount == 1;
-        });
+        Execute("checkpointing a step outcome", () => UpdateCurrentStep(
+            new(jobId, executionId, stepId, attempt),
+            _filter.Ne(Outcome, BsonNull.Value) & _filter.Eq(Counted, false),
+            _update.Set(Counted, true)));
 
     /// <inheritdoc/>
     public Task<Catch<IReadOnlyList<JobStepDispatchRecord>>> Read(JobId jobId, Guid executionId) =>
-        Execute<IReadOnlyList<JobStepDispatchRecord>>("reading step dispatches", async () =>
+        Execute("reading step dispatches", () => ReadForJob<IReadOnlyList<JobStepDispatchRecord>>(jobId, [], async marker =>
         {
-            var rows = await ReadPart(jobId, ExecutionPath(executionId)).ConfigureAwait(false);
-            return rows is null ? [] : [.. rows.Select(row => ToRecord(new JobStepId(Guid.ParseExact(row.Name, "N")), row.Value.AsBsonDocument))];
-        });
+            var rows = await Collection.Find(ForExecution(marker, executionId) & _filter.Gt(Attempt, 0)).ToListAsync().ConfigureAwait(false);
+            return rows.ConvertAll(ToRecord);
+        }));
 
     /// <inheritdoc/>
     public Task<Catch<JobStepDispatchRecord?>> ReadStep(JobId jobId, Guid executionId, JobStepId stepId) =>
-        Execute<JobStepDispatchRecord?>("reading a step dispatch", async () =>
+        Execute("reading a step dispatch", () => ReadForJob<JobStepDispatchRecord?>(jobId, null, async marker =>
         {
-            var row = await ReadPart(jobId, StepPath(executionId, stepId)).ConfigureAwait(false);
-            return row is null ? null : ToRecord(stepId, row);
-        });
+            var row = await Collection.Find(ForStep(marker, executionId, stepId) & _filter.Gt(Attempt, 0)).FirstOrDefaultAsync().ConfigureAwait(false);
+            return row is null ? null : ToRecord(row);
+        }));
 
-    /// <inheritdoc/>
-    public Task<Catch> RemoveForExecution(JobId jobId, Guid executionId) => Command("removing step dispatches for an execution", () =>
-    {
-        var active = new BsonDocument("$cond", new BsonArray
-        {
-            new BsonDocument("$eq", new BsonArray { $"${ActiveExecution}", executionId.ToString("N") }), BsonNull.Value, $"${ActiveExecution}"
-        });
-        return Collection.UpdateOneAsync(ForJob(jobId), _update.Pipeline(PipelineDefinition<BsonDocument, BsonDocument>.Create(
-            [new BsonDocument("$set", new BsonDocument(ActiveExecution, active)), new BsonDocument("$unset", ExecutionPath(executionId))])));
-    });
+    static FilterDefinition<BsonDocument> ForExecution(BsonDocument marker, Guid execution) =>
+        _filter.Eq(Journal, marker[Journal]) & _filter.Eq(Execution, execution.ToString("N")) & _filter.Exists(Step);
 
-    /// <inheritdoc/>
-    public Task<Catch> RemoveForJob(JobId jobId) => Command("removing step dispatches for a job", () => Collection.DeleteOneAsync(ForJob(jobId)));
+    static FilterDefinition<BsonDocument> ForStep(BsonDocument marker, Guid execution, JobStepId step) =>
+        _filter.Eq(Id, $"{marker[Journal].AsString}:{execution:N}:{step.Value:N}");
 
-    static UpdateDefinition<BsonDocument> BuildDispatchUpdate(string path, int attempt, int stage)
-    {
-        var previousAttempt = new BsonDocument("$ifNull", new BsonArray { $"${path}.{Attempt}", 0 });
-        var newer = new BsonDocument("$lt", new BsonArray { previousAttempt, attempt });
-        BsonDocument WhenNewer(string field, BsonValue value) => new("$cond", new BsonArray { newer, value, $"${path}.{field}" });
-        var changes = new BsonDocument("$set", new BsonDocument
-        {
-            { $"{path}.{Attempt}", WhenNewer(Attempt, attempt) },
-            { $"{path}.{Stage}", WhenNewer(Stage, stage) },
-            { $"{path}.{Confirmed}", WhenNewer(Confirmed, false) },
-            { $"{path}.{PreviousOutcome}", WhenNewer(PreviousOutcome, new BsonDocument("$ifNull", new BsonArray { $"${path}.{Outcome}", BsonNull.Value })) },
-            { $"{path}.{Outcome}", WhenNewer(Outcome, BsonNull.Value) },
-            { $"{path}.{Result}", WhenNewer(Result, BsonNull.Value) },
-            { $"{path}.{Counted}", WhenNewer(Counted, false) }
-        });
-        return _update.Pipeline(PipelineDefinition<BsonDocument, BsonDocument>.Create([changes]));
-    }
+    static FilterDefinition<BsonDocument> ForWrite(FilterDefinition<BsonDocument> step, BsonDocument marker, BsonValue reservation) =>
+        step & _filter.Eq(Reservation, reservation) & _filter.Lt(FencedThrough, marker[Epoch]);
 
-    static JobStepDispatchRecord ToRecord(JobStepId stepId, BsonDocument row) => new(
-        stepId,
+    static JobStepDispatchRecord ToRecord(BsonDocument row) => new(
+        new JobStepId(Guid.ParseExact(row[Step].AsString, "N")),
         row[Attempt].AsInt32,
         row[Confirmed].AsBoolean,
         ReadOutcome(row, Outcome),
@@ -151,33 +120,75 @@ public class JobStepDispatchStorage(IMongoDatabase database, TransientRetry retr
     static JobStepDispatchOutcome? ReadOutcome(BsonDocument row, string field) =>
         row[field].IsBsonNull ? null : (JobStepDispatchOutcome)row[field].AsInt32;
 
-    static string ExecutionPath(Guid executionId) => $"{Executions}.{executionId:N}";
-
-    static string StepPath(Guid executionId, JobStepId stepId) => $"{ExecutionPath(executionId)}.{stepId.Value:N}";
-
-    static FilterDefinition<BsonDocument> ForJob(JobId jobId) => _filter.Eq("_id", $"job:{jobId.Value:N}");
-
-    static FilterDefinition<BsonDocument> Active(JobId jobId, Guid executionId) =>
-        ForJob(jobId) & _filter.Eq(ActiveExecution, executionId.ToString("N"));
-
-    static FilterDefinition<BsonDocument> Current(JobId jobId, Guid executionId, JobStepId stepId, int attempt) =>
-        Active(jobId, executionId) & _filter.Eq($"{StepPath(executionId, stepId)}.{Attempt}", attempt);
-
-    async Task<BsonDocument?> ReadPart(JobId jobId, string path)
+    static UpdateDefinition<BsonDocument> BuildDispatchUpdate(int attempt, int stage)
     {
-        var row = await Collection.Find(ForJob(jobId)).Project<BsonDocument>(Builders<BsonDocument>.Projection.Include(path))
-            .FirstOrDefaultAsync().ConfigureAwait(false);
-        foreach (var segment in path.Split('.'))
+        var newer = new BsonDocument("$lt", new BsonArray { $"${Attempt}", attempt });
+        BsonDocument WhenNewer(string field, BsonValue value) => new("$cond", new BsonArray { newer, value, $"${field}" });
+        var changes = new BsonDocument("$set", new BsonDocument
         {
-            row = row is not null && row.TryGetValue(segment, out var value) ? value.AsBsonDocument : null;
+            { Attempt, WhenNewer(Attempt, attempt) },
+            { Stage, WhenNewer(Stage, stage) },
+            { Confirmed, WhenNewer(Confirmed, false) },
+            { PreviousOutcome, WhenNewer(PreviousOutcome, new BsonDocument("$ifNull", new BsonArray { $"${Outcome}", BsonNull.Value })) },
+            { Outcome, WhenNewer(Outcome, BsonNull.Value) },
+            { Result, WhenNewer(Result, BsonNull.Value) },
+            { Counted, WhenNewer(Counted, false) }
+        });
+        return _update.Pipeline(PipelineDefinition<BsonDocument, BsonDocument>.Create([changes, new BsonDocument("$unset", ReservationExpires)]));
+    }
+
+    async Task<BsonValue> ReserveStep(BsonDocument marker, Guid execution, JobStepId stepId, FilterDefinition<BsonDocument> step)
+    {
+        var fields = _update.SetOnInsert(Journal, marker[Journal])
+            .SetOnInsert(Execution, execution.ToString("N"))
+            .SetOnInsert(Step, stepId.Value.ToString("N"))
+            .SetOnInsert(Reservation, Guid.NewGuid().ToString("N"))
+            .SetOnInsert(ReservationExpires, DateTime.UtcNow.AddDays(1))
+            .SetOnInsert(FencedThrough, 0L)
+            .SetOnInsert(Attempt, 0);
+        var options = new FindOneAndUpdateOptions<BsonDocument> { IsUpsert = true, ReturnDocument = ReturnDocument.After };
+        var row = await Collection.FindOneAndUpdateAsync(step, fields, options).ConfigureAwait(false);
+        return row[Reservation];
+    }
+
+    async Task<bool> UpdateCurrentStep(
+        DispatchAttempt dispatch,
+        FilterDefinition<BsonDocument> required,
+        UpdateDefinition<BsonDocument> update)
+    {
+        var marker = await ReadActiveMarker(dispatch.JobId, dispatch.Execution).ConfigureAwait(false);
+        if (marker is null)
+        {
+            return false;
         }
-        return row;
+
+        var step = ForStep(marker, dispatch.Execution, dispatch.StepId);
+        var row = await Collection.Find(step).Project<BsonDocument>(Builders<BsonDocument>.Projection.Include(Reservation))
+            .FirstOrDefaultAsync().ConfigureAwait(false);
+        if (row is null || !await MarkerIsStillActive(dispatch.JobId, marker).ConfigureAwait(false))
+        {
+            return false;
+        }
+
+        var current = ForWrite(step, marker, row[Reservation]) & _filter.Eq(Attempt, dispatch.Attempt) & required;
+        return (await Collection.UpdateOneAsync(current, update).ConfigureAwait(false)).ModifiedCount == 1;
+    }
+
+    async Task<T> ReadForJob<T>(JobId jobId, T empty, Func<BsonDocument, Task<T>> read)
+    {
+        var marker = await ReadMarker(jobId).ConfigureAwait(false);
+        return marker is null ? empty : await read(marker).ConfigureAwait(false);
     }
 
     async Task<Catch<T>> Execute<T>(string operation, Func<Task<T>> action)
     {
         try
         {
+            await Collection.EnsureIndexesOnceAsync(
+                _indexes,
+                new CreateIndexModel<BsonDocument>(Builders<BsonDocument>.IndexKeys.Ascending(Journal).Ascending(Execution), new() { Name = "journal-execution" }),
+                new CreateIndexModel<BsonDocument>(Builders<BsonDocument>.IndexKeys.Ascending(ReservationExpires), new() { Name = "expired-reservations", ExpireAfter = TimeSpan.Zero }))
+                .ConfigureAwait(false);
             return Catch<T>.Success(await retry.Execute(operation, action).ConfigureAwait(false));
         }
         catch (Exception exception)
@@ -191,4 +202,6 @@ public class JobStepDispatchStorage(IMongoDatabase database, TransientRetry retr
         var result = await Execute(operation, action).ConfigureAwait(false);
         return result.TryGetException(out var exception) ? exception : Catch.Success();
     }
+
+    readonly record struct DispatchAttempt(JobId JobId, Guid Execution, JobStepId StepId, int Attempt);
 }
