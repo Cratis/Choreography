@@ -61,11 +61,16 @@ public class with_a_provider_without_stamped_removal : a_job_ready_to_complete
         });
     }
 
-    [Theory]
-    [InlineData(false, false)]
-    [InlineData(true, false)]
-    [InlineData(true, true)]
-    public async Task should_keep_the_uncleared_job_and_plan_without_a_retry(bool wrap_clear_error, bool aggregate_clear_error)
+    [Fact]
+    public Task should_keep_the_uncleared_job_and_plan_without_a_retry() => KeepTheUnclearedJobAndPlanWithoutARetry(false, false);
+
+    [Fact]
+    public Task should_keep_the_uncleared_job_and_plan_without_a_retry_when_orleans_wraps_the_error() => KeepTheUnclearedJobAndPlanWithoutARetry(true, false);
+
+    [Fact]
+    public Task should_keep_the_uncleared_job_and_plan_without_a_retry_when_the_wrapped_error_is_aggregated() => KeepTheUnclearedJobAndPlanWithoutARetry(true, true);
+
+    async Task KeepTheUnclearedJobAndPlanWithoutARetry(bool wrap_clear_error, bool aggregate_clear_error)
     {
         _wrapClearError = wrap_clear_error;
         _aggregateClearError = aggregate_clear_error;
