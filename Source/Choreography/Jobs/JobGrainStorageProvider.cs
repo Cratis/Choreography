@@ -41,7 +41,7 @@ public partial class JobGrainStorageProvider(IJobsStorage jobsStorage) : IGrainS
         if (grainId.TryGetGuidKey(out var jobId, out var keyExtension))
         {
             var key = (JobKey)keyExtension!;
-            var storage = jobsStorage.GetFor(key.Scope, key.Namespace);
+            var storage = await jobsStorage.ResolveAsync(key.Scope, key.Namespace);
             var jobStorage = storage.Jobs;
             var jobStepStorage = storage.JobSteps;
 
@@ -93,7 +93,7 @@ public partial class JobGrainStorageProvider(IJobsStorage jobsStorage) : IGrainS
         {
             var key = (JobKey)keyExtension!;
 
-            var jobStorage = jobsStorage.GetFor(key.Scope, key.Namespace).Jobs;
+            var jobStorage = (await jobsStorage.ResolveAsync(key.Scope, key.Namespace)).Jobs;
             var readStateResult = await jobStorage.Read<T>(jobId);
             await readStateResult.Match(
                 state =>
@@ -115,7 +115,7 @@ public partial class JobGrainStorageProvider(IJobsStorage jobsStorage) : IGrainS
         if (grainId.TryGetGuidKey(out var jobId, out var keyExtension))
         {
             var key = (JobKey)keyExtension!;
-            var jobStorage = jobsStorage.GetFor(key.Scope, key.Namespace).Jobs;
+            var jobStorage = (await jobsStorage.ResolveAsync(key.Scope, key.Namespace)).Jobs;
             var state = (grainState.State as JobState)!;
             state.Id = jobId;
             await HandleCatchNone(jobStorage.Save(jobId, grainState.State), type, nameof(WriteStateAsync));

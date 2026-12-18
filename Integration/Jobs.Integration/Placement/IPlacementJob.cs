@@ -8,6 +8,3 @@ public interface IPlacementJob : IJob<PlacementRequest>
     Task<SiloAddress> Silo();
     Task<JobState> Inspect();
 }
-
-[GenerateSerializer]
-public sealed record PlacementRequest([property: Id(0)] int Steps) : IJobRequest;

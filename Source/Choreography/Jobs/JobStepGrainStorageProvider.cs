@@ -66,7 +66,7 @@ public class JobStepGrainStorageProvider(IJobsStorage jobsStorage, TimeSpan writ
         if (grainId.TryGetGuidKey(out var jobStepId, out var keyExtension))
         {
             var key = (JobStepKey)keyExtension!;
-            var jobStepStorage = jobsStorage.GetFor(key.Scope, key.Namespace).JobSteps;
+            var jobStepStorage = (await jobsStorage.ResolveAsync(key.Scope, key.Namespace)).JobSteps;
 
             var readStateResult = await jobStepStorage.Read<T>(key.JobId, jobStepId);
 
@@ -91,7 +91,7 @@ public class JobStepGrainStorageProvider(IJobsStorage jobsStorage, TimeSpan writ
         }
 
         var key = (JobStepKey)keyExtension!;
-        var jobStepStorage = jobsStorage.GetFor(key.Scope, key.Namespace).JobSteps;
+        var jobStepStorage = (await jobsStorage.ResolveAsync(key.Scope, key.Namespace)).JobSteps;
 
         var actualState = (grainState.State as JobStepState)!;
         if (actualState.StatusChanges.SkipLast(1).Any(change => change.Status == JobStepStatus.Removing))
@@ -153,7 +153,7 @@ public class JobStepGrainStorageProvider(IJobsStorage jobsStorage, TimeSpan writ
 
     async Task RecordSuccessAndRemove(JobStepKey key, JobStepId jobStepId, JobStepState state, Type type, string methodName)
     {
-        var storage = jobsStorage.GetFor(key.Scope, key.Namespace);
+        var storage = await jobsStorage.ResolveAsync(key.Scope, key.Namespace);
         if (storage.StepEvidence is { } evidence && state.ExecutionStamp is { } stamp)
         {
             await HandleCatch(evidence.RecordSuccess(key.JobId, stamp, jobStepId), type, methodName);

@@ -48,8 +48,15 @@ public class when_the_silo_dies_while_resuming_a_stopped_job : Specification
         _state = await job.Inspect();
     }
 
-    // The step persists its Stopped row only after the job has accepted the stop, so the job reading Stopped does not
-    // yet mean the step row is: await that persisted fact instead of reading it once.
+    /// <summary>
+    /// Waits until the stored step has the expected status. The step persists its Stopped row only after the job has
+    /// accepted the stop, so the job reading Stopped does not yet mean the step row is: await that persisted fact instead
+    /// of reading it once.
+    /// </summary>
+    /// <param name="storage">The jobs storage to read from.</param>
+    /// <param name="id">The job whose step to read.</param>
+    /// <param name="expected">The status to wait for.</param>
+    /// <returns>Awaitable task.</returns>
     static async Task WaitForStoredStepStatus(JobsStorage storage, JobId id, JobStepStatus expected)
     {
         using var cts = new CancellationTokenSource(RecoveryClusterFixture.Deadline);

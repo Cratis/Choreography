@@ -91,7 +91,7 @@ internal sealed class ExistingDatabaseSpelling(TimeProvider timeProvider)
         }
 
         var requestStamp = Interlocked.Increment(ref _requestStamp);
-        await _listingGate.WaitAsync(cancellationToken);
+        await _listingGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             if (TryResolve(name, out spelling))
@@ -106,8 +106,8 @@ internal sealed class ExistingDatabaseSpelling(TimeProvider timeProvider)
                 listingStamp = Volatile.Read(ref _requestStamp);
                 try
                 {
-                    using var cursor = await client.ListDatabaseNamesAsync(cancellationToken);
-                    while (await cursor.MoveNextAsync(cancellationToken))
+                    using var cursor = await client.ListDatabaseNamesAsync(cancellationToken).ConfigureAwait(false);
+                    while (await cursor.MoveNextAsync(cancellationToken).ConfigureAwait(false))
                     {
                         names.AddRange(cursor.Current);
                     }
@@ -125,6 +125,26 @@ internal sealed class ExistingDatabaseSpelling(TimeProvider timeProvider)
         {
             _listingGate.Release();
         }
+    }
+
+    /// <summary>
+    /// Remembers the spelling confirmed by a claim without waiting for the next listing.
+    /// </summary>
+    /// <param name="name">The confirmed database name.</param>
+    internal void Pin(string name)
+    {
+        _found[name] = name;
+        _missing.TryRemove(name, out _);
+    }
+
+    /// <summary>
+    /// Clears the cached spelling and any backoff so the next lookup can list again.
+    /// </summary>
+    /// <param name="name">The database name.</param>
+    internal void Forget(string name)
+    {
+        _found.TryRemove(name, out _);
+        _missing.TryRemove(name, out _);
     }
 
     bool TryResolve(string name, out string spelling)

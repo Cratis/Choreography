@@ -5,7 +5,6 @@ using System.Collections;
 using Cratis.Choreography.Hosting;
 using Cratis.Choreography.Setup;
 using Cratis.Choreography.Storage;
-using Cratis.Types;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
