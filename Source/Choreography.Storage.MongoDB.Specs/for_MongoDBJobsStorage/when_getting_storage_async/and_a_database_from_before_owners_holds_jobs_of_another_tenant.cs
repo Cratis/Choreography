@@ -14,6 +14,9 @@ public class and_a_database_from_before_owners_holds_jobs_of_another_tenant : gi
 
     protected override bool HoldsJobs => true;
 
+    // Before owners were recorded, both namespaces were admitted to the database that already held jobs.
+    private protected override IReadOnlyList<NamespaceRecord> ExistingRecords => [new("app", "acme", Adopted: true), new("app", "Acme", Adopted: true)];
+
     protected override ITenancy Tenancy
     {
         get
@@ -26,8 +29,8 @@ public class and_a_database_from_before_owners_holds_jobs_of_another_tenant : gi
 
     async Task Because()
     {
-        _owner = await _storage.GetForAsync("app", "Acme");
         _refusal = await Assert.ThrowsAsync<NamespaceCollisionRefused>(() => _storage.GetForAsync("app", "acme").AsTask());
+        _owner = await _storage.GetForAsync("app", "Acme");
     }
 
     [Fact] void should_serve_the_namespace_spelled_like_the_database() => _owner.ShouldNotBeNull();

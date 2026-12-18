@@ -14,9 +14,15 @@ internal sealed class MongoDBNamespaceRecords(IMongoDatabase database) : INamesp
 {
     const int DatabaseDifferCase = 13297;
     const string OwnerId = "owner";
+    const int OwnerClaimAttempts = 3;
 
     readonly IMongoCollection<BsonDocument> _records = database.GetCollection<BsonDocument>(WellKnownCollectionNames.Namespaces);
-    readonly IMongoCollection<BsonDocument> _owner = database.GetCollection<BsonDocument>(WellKnownCollectionNames.DatabaseOwner);
+    // The owner decides tenant isolation: it must survive a failover and every process must read the same winner,
+    // whatever the client's own write concern, read concern or read preference is.
+    readonly IMongoCollection<BsonDocument> _owner = database.GetCollection<BsonDocument>(WellKnownCollectionNames.DatabaseOwner)
+        .WithWriteConcern(WriteConcern.WMajority)
+        .WithReadConcern(ReadConcern.Majority)
+        .WithReadPreference(ReadPreference.Primary);
 
     /// <inheritdoc/>
     public async Task<IReadOnlyList<NamespaceRecord>> ReadAll(CancellationToken cancellationToken)
@@ -65,7 +71,7 @@ internal sealed class MongoDBNamespaceRecords(IMongoDatabase database) : INamesp
             { "scope", BsonValue.Create(candidate.Scope) },
             { "namespace", BsonValue.Create(candidate.Namespace) }
         };
-        while (true)
+        for (var attempt = 0; attempt < OwnerClaimAttempts; attempt++)
         {
             if (await InsertUnlessPresent(_owner, document, cancellationToken).ConfigureAwait(false))
             {
@@ -79,6 +85,9 @@ internal sealed class MongoDBNamespaceRecords(IMongoDatabase database) : INamesp
                 return owner;
             }
         }
+
+        // Fail closed: without a known owner no namespace is admitted.
+        throw new DatabaseOwnerUnknown(database.DatabaseNamespace.DatabaseName);
     }
 
     static string StringOrNull(BsonValue value) => value.IsBsonNull ? null! : value.AsString;

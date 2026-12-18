@@ -303,8 +303,8 @@ public class MongoDBJobsStorage(
                 return;
             }
 
-            var databaseOwner = await OwnerOf(store, claim, opened.Name, cancellationToken).ConfigureAwait(false);
             var tenant = tenancy.TenantFor(key.Scope, key.Namespace);
+            var databaseOwner = await OwnerOf(store, claim, opened.Name, tenancy, tenant, cancellationToken).ConfigureAwait(false);
             if ((databaseOwner.Scope, databaseOwner.Namespace) == key ||
                 string.Equals(tenancy.TenantFor(databaseOwner.Scope, databaseOwner.Namespace), tenant, StringComparison.Ordinal))
             {
@@ -326,12 +326,14 @@ public class MongoDBJobsStorage(
         /// Finds the namespace that owns the database, recording it on the first claim.
         /// </summary>
         /// <remarks>
-        /// Without a recorded owner, the owner is the first namespace recorded before owners existed whose own database
-        /// name is the database's exact spelling, then the claiming namespace when its name is that spelling, then the
-        /// namespace as it is spelled inside the database name. Only when none of these applies does the claiming
-        /// namespace become the owner.
+        /// Without a recorded owner, the namespaces recorded before owners existed decide. A namespace recorded as the
+        /// claimant of an empty database comes first; when several were recorded, the one whose own database name is the
+        /// database's exact spelling. Then a namespace recorded for a database that already held jobs, with that exact
+        /// spelling. Then the claiming namespace when its database name is that spelling, and finally the namespace as it
+        /// is spelled inside the database name. When earlier claimants of different tenants cannot be told apart, no
+        /// owner is recorded and a claimant of another tenant than any of them is refused.
         /// </remarks>
-        async Task<DatabaseOwner> OwnerOf(INamespaceRecords store, NamespaceClaim claim, string database, CancellationToken cancellationToken)
+        async Task<DatabaseOwner> OwnerOf(INamespaceRecords store, NamespaceClaim claim, string database, ITenancy tenancy, string tenant, CancellationToken cancellationToken)
         {
             var recorded = await store.ReadOwner(cancellationToken).ConfigureAwait(false);
             if (recorded is not null)
@@ -339,31 +341,42 @@ public class MongoDBJobsStorage(
                 return recorded;
             }
 
-            var candidate = await OwnerCandidate(store, claim, database, cancellationToken).ConfigureAwait(false);
+            var records = await store.ReadAll(cancellationToken).ConfigureAwait(false);
+            var claimants = records.Where(record => !record.Adopted).ToList();
+            var candidate = OwnerAmong(claimants, database);
+            if (candidate is null && claimants.Count > 0)
+            {
+                var tenants = claimants.Select(record => tenancy.TenantFor(record.Scope, record.Namespace)).Distinct(StringComparer.Ordinal).ToList();
+                if (tenants.Count > 1)
+                {
+                    // Ambiguous: fail closed without recording anyone, naming an earlier claimant of another tenant.
+                    var other = claimants.FirstOrDefault(record => !string.Equals(tenancy.TenantFor(record.Scope, record.Namespace), tenant, StringComparison.Ordinal)) ?? claimants[0];
+                    return new(other.Scope, other.Namespace);
+                }
+                candidate = new(claimants[0].Scope, claimants[0].Namespace);
+            }
+
+            candidate ??= OwnerAmong(records, database) ?? ClaimantOrSpelled(claim, database);
 
             // The first owner written wins across processes; a losing claim reads the winner back.
             return await store.ClaimOwner(candidate, cancellationToken).ConfigureAwait(false);
         }
 
-        async Task<DatabaseOwner> OwnerCandidate(INamespaceRecords store, NamespaceClaim claim, string database, CancellationToken cancellationToken)
+        static DatabaseOwner ClaimantOrSpelled(NamespaceClaim claim, string database)
         {
-            var key = claim.Key;
-            var records = await store.ReadAll(cancellationToken).ConfigureAwait(false);
-            var earlier = records
-                .OrderBy(record => record.Adopted)
-                .FirstOrDefault(record => ResolvesExactlyTo(record.Scope, record.Namespace, database));
-            if (earlier is not null)
-            {
-                return new(earlier.Scope, earlier.Namespace);
-            }
-
             if (string.Equals(claim.RequestedName, database, StringComparison.Ordinal))
             {
-                return new(key.Scope, key.Namespace);
+                return new(claim.Key.Scope, claim.Key.Namespace);
             }
 
             // The database was created under another spelling of this namespace (for example 'Acme' for 'acme').
-            return new(key.Scope, NamespaceInDatabaseName(key.Namespace, claim.RequestedName, database));
+            return new(claim.Key.Scope, NamespaceInDatabaseName(claim.Key.Namespace, claim.RequestedName, database));
+        }
+
+        DatabaseOwner? OwnerAmong(IEnumerable<NamespaceRecord> records, string database)
+        {
+            var match = records.FirstOrDefault(record => ResolvesExactlyTo(record.Scope, record.Namespace, database));
+            return match is null ? null : new(match.Scope, match.Namespace);
         }
 
         bool ResolvesExactlyTo(string scope, string @namespace, string database)

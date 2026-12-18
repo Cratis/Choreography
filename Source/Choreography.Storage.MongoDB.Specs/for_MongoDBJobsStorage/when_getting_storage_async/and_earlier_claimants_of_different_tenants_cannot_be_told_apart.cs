@@ -1,0 +1,33 @@
+// Copyright (c) Cratis. All rights reserved.
+// Licensed under the MIT license. See LICENSE file in the project root for full license information.
+
+using Cratis.Choreography.Tenancy;
+
+namespace Cratis.Choreography.Storage.MongoDB.for_MongoDBJobsStorage.when_getting_storage_async;
+
+public class and_earlier_claimants_of_different_tenants_cannot_be_told_apart : given.a_jobs_storage
+{
+    NamespaceCollisionRefused _refusal;
+
+    protected override IReadOnlyList<string> ExistingDatabases => ["app+jobs+Acme"];
+
+    protected override bool HoldsJobs => true;
+
+    // Two claims raced on the empty database before owners were recorded; neither is spelled like the database.
+    private protected override IReadOnlyList<NamespaceRecord> ExistingRecords => [new("app", "acme", Adopted: false), new("app", "ACME", Adopted: false)];
+
+    protected override ITenancy Tenancy
+    {
+        get
+        {
+            var tenancy = Substitute.For<ITenancy>();
+            tenancy.TenantFor("app", Arg.Any<string>()).Returns(call => call.ArgAt<string>(1));
+            return tenancy;
+        }
+    }
+
+    async Task Because() => _refusal = await Assert.ThrowsAsync<NamespaceCollisionRefused>(() => _storage.GetForAsync("app", "acme").AsTask());
+
+    [Fact] void should_refuse_naming_the_other_tenant() => _refusal.OtherNamespace.ShouldEqual("ACME");
+    [Fact] void should_not_record_an_owner() => _namespaceRecords.OwnerOf("app+jobs+Acme").ShouldBeNull();
+}
