@@ -327,11 +327,11 @@ public class MongoDBJobsStorage(
         /// </summary>
         /// <remarks>
         /// Without a recorded owner, the namespaces recorded before owners existed decide. A namespace recorded as the
-        /// claimant of an empty database comes first; when several were recorded, the one whose own database name is the
-        /// database's exact spelling. Then a namespace recorded for a database that already held jobs, with that exact
-        /// spelling. Then the claiming namespace when its database name is that spelling, and finally the namespace as it
-        /// is spelled inside the database name. When earlier claimants of different tenants cannot be told apart, no
-        /// owner is recorded and a claimant of another tenant than any of them is refused.
+        /// claimant of an empty database comes first; when several of one tenant were recorded, the one whose own database
+        /// name is the database's exact spelling. Then a namespace recorded for a database that already held jobs, with
+        /// that exact spelling. Then the claiming namespace when its database name is that spelling, and finally the
+        /// namespace as it is spelled inside the database name. When earlier claimants of different tenants were recorded,
+        /// no owner is recorded and every claimant is refused unless the database is shared.
         /// </remarks>
         async Task<DatabaseOwner> OwnerOf(INamespaceRecords store, NamespaceClaim claim, string database, ITenancy tenancy, string tenant, CancellationToken cancellationToken)
         {
@@ -343,16 +343,19 @@ public class MongoDBJobsStorage(
 
             var records = await store.ReadAll(cancellationToken).ConfigureAwait(false);
             var claimants = records.Where(record => !record.Adopted).ToList();
+            var claimantTenants = claimants.Select(record => tenancy.TenantFor(record.Scope, record.Namespace)).Distinct(StringComparer.Ordinal).ToList();
+            if (claimantTenants.Count > 1)
+            {
+                // Earlier claims of different tenants raced on the empty database, and which of them wrote jobs is
+                // unknown, even for the one spelled like the database. Fail closed without recording an owner,
+                // naming an earlier claimant of another tenant.
+                var other = claimants.First(record => !string.Equals(tenancy.TenantFor(record.Scope, record.Namespace), tenant, StringComparison.Ordinal));
+                return new(other.Scope, other.Namespace);
+            }
+
             var candidate = OwnerAmong(claimants, database);
             if (candidate is null && claimants.Count > 0)
             {
-                var tenants = claimants.Select(record => tenancy.TenantFor(record.Scope, record.Namespace)).Distinct(StringComparer.Ordinal).ToList();
-                if (tenants.Count > 1)
-                {
-                    // Ambiguous: fail closed without recording anyone, naming an earlier claimant of another tenant.
-                    var other = claimants.FirstOrDefault(record => !string.Equals(tenancy.TenantFor(record.Scope, record.Namespace), tenant, StringComparison.Ordinal)) ?? claimants[0];
-                    return new(other.Scope, other.Namespace);
-                }
                 candidate = new(claimants[0].Scope, claimants[0].Namespace);
             }
 

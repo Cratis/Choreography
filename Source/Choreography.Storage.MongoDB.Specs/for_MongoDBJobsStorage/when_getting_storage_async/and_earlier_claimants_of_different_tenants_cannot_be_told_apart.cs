@@ -13,8 +13,8 @@ public class and_earlier_claimants_of_different_tenants_cannot_be_told_apart : g
 
     protected override bool HoldsJobs => true;
 
-    // Two claims raced on the empty database before owners were recorded; neither is spelled like the database.
-    private protected override IReadOnlyList<NamespaceRecord> ExistingRecords => [new("app", "acme", Adopted: false), new("app", "ACME", Adopted: false)];
+    // Two claims raced on the empty database before owners were recorded; only one of them may have written jobs.
+    private protected override IReadOnlyList<NamespaceRecord> ExistingRecords => [new("app", "acme", Adopted: false), new("app", "Acme", Adopted: false)];
 
     protected override ITenancy Tenancy
     {
@@ -26,8 +26,8 @@ public class and_earlier_claimants_of_different_tenants_cannot_be_told_apart : g
         }
     }
 
-    async Task Because() => _refusal = await Assert.ThrowsAsync<NamespaceCollisionRefused>(() => _storage.GetForAsync("app", "acme").AsTask());
+    async Task Because() => _refusal = await Assert.ThrowsAsync<NamespaceCollisionRefused>(() => _storage.GetForAsync("app", "Acme").AsTask());
 
-    [Fact] void should_refuse_naming_the_other_tenant() => _refusal.OtherNamespace.ShouldEqual("ACME");
+    [Fact] void should_refuse_even_the_namespace_spelled_like_the_database() => _refusal.OtherNamespace.ShouldEqual("acme");
     [Fact] void should_not_record_an_owner() => _namespaceRecords.OwnerOf("app+jobs+Acme").ShouldBeNull();
 }

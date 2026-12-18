@@ -64,16 +64,17 @@ and no namespace is admitted.
 - A namespace of another tenant is refused with `NamespaceCollisionRefused`, which names both namespaces.
 - A database from before owners were recorded gets its owner on the first claim after the upgrade, from what the
   database already shows:
-  1. A namespace recorded as the claimant of the empty database. When several were recorded, the one whose own
-     database name is the database's exact spelling.
+  1. A namespace recorded as the claimant of the empty database. When several of one tenant were recorded, the one
+     whose own database name is the database's exact spelling.
   2. Otherwise a namespace recorded for a database that already held jobs, whose own database name is that exact
      spelling.
   3. Otherwise the claiming namespace when its database name is that exact spelling, or else the namespace as it is
      spelled in the database name. A database `app+jobs+Acme` without records belongs to `Acme`, so a tenant `acme`
      is refused even when it arrives first.
 
-  When earlier claimants of different tenants cannot be told apart, no owner is recorded and each claimant is
-  refused while a claimant of another tenant is on record. List the database in `SharedDatabases` to keep serving it.
+  When claimants of different tenants were recorded, which of them wrote jobs is unknown. No owner is recorded and
+  each claimant is refused while a claimant of another tenant is on record. List the database in `SharedDatabases` to
+  keep serving it.
 - A database listed in `MongoDBJobsStorageOptions.SharedDatabases` keeps serving every namespace that reaches it.
   List a database there only when it already holds jobs of several tenants and they cannot be separated yet. Listing
   it removes tenant isolation for that database: job and step reads do not filter by namespace, so each tenant there

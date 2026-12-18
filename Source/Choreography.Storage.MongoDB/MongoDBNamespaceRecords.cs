@@ -16,7 +16,11 @@ internal sealed class MongoDBNamespaceRecords(IMongoDatabase database) : INamesp
     const string OwnerId = "owner";
     const int OwnerClaimAttempts = 3;
 
-    readonly IMongoCollection<BsonDocument> _records = database.GetCollection<BsonDocument>(WellKnownCollectionNames.Namespaces);
+    // The records decide the owner of a database from before owners existed, so they are read and written as the owner is.
+    readonly IMongoCollection<BsonDocument> _records = database.GetCollection<BsonDocument>(WellKnownCollectionNames.Namespaces)
+        .WithWriteConcern(WriteConcern.WMajority)
+        .WithReadConcern(ReadConcern.Majority)
+        .WithReadPreference(ReadPreference.Primary);
     // The owner decides tenant isolation: it must survive a failover and every process must read the same winner,
     // whatever the client's own write concern, read concern or read preference is.
     readonly IMongoCollection<BsonDocument> _owner = database.GetCollection<BsonDocument>(WellKnownCollectionNames.DatabaseOwner)
