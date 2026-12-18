@@ -19,6 +19,11 @@ public static class WellKnownCollectionNames
     public const string Namespaces = "namespaces";
 
     /// <summary>
+    /// The name of the collection holding the one namespace that owns the database.
+    /// </summary>
+    public const string DatabaseOwner = "database-owner";
+
+    /// <summary>
     /// The name of the collection holding job step state.
     /// </summary>
     public const string JobSteps = "job-steps";

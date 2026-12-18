@@ -54,13 +54,17 @@ The provider opens the spelling that already exists and logs this warning:
 With the default naming rule, a job reached in either casing runs once, with its jobs manager and job key in the spelling
 the existing database uses. The first spelling is kept from the call that creates the database.
 
-When the host registers [`ITenancy`](../tenancy.md), the provider also checks whether the two spellings are one tenant.
-It records which namespaces use each jobs database in its `namespaces` collection.
+When the host registers [`ITenancy`](../tenancy.md), each jobs database has one owning namespace, stored in its
+`database-owner` collection. The first claim on a database writes the owner. When several processes claim at once,
+the first write wins and the others read the winner back.
 
-- The same tenant in another casing shares the database, as above.
-- A different tenant that would share a database is refused with `NamespaceCollisionRefused`, which names both namespaces.
-- A database created before these records existed that already holds jobs is still served, so no job is stranded. Each
-  other namespace that reaches it is logged at Error level, once per process:
+- A namespace of the owner's tenant shares the database, including the same tenant in another casing.
+- A namespace of another tenant is refused with `NamespaceCollisionRefused`, which names both namespaces.
+- A database from before owners were recorded gets as owner the namespace whose own database name is that database's
+  exact spelling. A database `app+jobs+Acme` belongs to `Acme`, so a tenant `acme` is refused even when it arrives first.
+- A database listed in `MongoDBJobsStorageOptions.SharedDatabases` keeps serving every namespace that reaches it.
+  List a database there only when it already holds jobs of several tenants. Each other tenant is logged at Error
+  level, once per process:
 
   > Database '{Database}' already holds jobs of namespace '{Namespace}' in scope '{Scope}' and namespace '{OtherNamespace}' in scope '{OtherScope}'. It is still served so no job is stranded. Set MongoDBJobsStorageOptions.DatabaseNameResolver to return distinct database names for them.
 

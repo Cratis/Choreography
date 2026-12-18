@@ -20,7 +20,8 @@ namespace Cratis.Choreography.Storage.MongoDB;
 /// </summary>
 /// <remarks>
 /// Database names that differ only by ASCII letter case are one database in MongoDB. When the host registers
-/// <see cref="ITenancy"/>, new collisions between different tenants are refused and existing collisions are logged.
+/// <see cref="ITenancy"/>, each jobs database has one owning namespace and a namespace of another tenant is refused,
+/// unless the database is listed in <see cref="MongoDBJobsStorageOptions.SharedDatabases"/>.
 /// A <see cref="MongoDBJobsStorageOptions.DatabaseNameResolver"/> can keep such namespaces apart by returning
 /// distinct database names. When the existing database identifies a stable spelling for the namespace, jobs use
 /// that spelling for their keys.
@@ -176,6 +177,8 @@ public class MongoDBJobsStorage(
         return DatabaseNameComparer.Instance.Equals(candidate, @namespace) ? candidate : @namespace;
     }
 
+    bool IsShared(string database) => options.Value.SharedDatabases.Contains(database, DatabaseNameComparer.Instance);
+
     string ResolveDatabaseName(string scope, string @namespace) =>
         options.Value.DatabaseNameResolver?.Invoke(scope, @namespace) ?? DatabaseNames.ForJobs(scope, @namespace);
 
@@ -292,23 +295,88 @@ public class MongoDBJobsStorage(
         {
             var store = _records ??= owner.NamespaceRecordsFor(opened.Database);
             var key = claim.Key;
-            var records = await ReadOrClaim(store, key, cancellationToken).ConfigureAwait(false);
-            var other = OtherNamespace(records, key);
-            if (other is null)
+            var tenancy = owner._services?.GetService<ITenancy>();
+            if (tenancy is null)
             {
+                await ReadOrClaim(store, key, cancellationToken).ConfigureAwait(false);
                 WarnIfShared(claim, opened.Name);
                 return;
             }
 
-            if (!records.Any(record => (record.Scope, record.Namespace) == key))
+            var databaseOwner = await OwnerOf(store, claim, opened.Name, cancellationToken).ConfigureAwait(false);
+            var tenant = tenancy.TenantFor(key.Scope, key.Namespace);
+            if ((databaseOwner.Scope, databaseOwner.Namespace) == key ||
+                string.Equals(tenancy.TenantFor(databaseOwner.Scope, databaseOwner.Namespace), tenant, StringComparison.Ordinal))
             {
-                if (!records.Any(record => record.Adopted))
-                {
-                    throw new NamespaceCollisionRefused(key.Scope, key.Namespace, other.Scope, other.Namespace, opened.Name, claim.RequestedName);
-                }
-                await store.Record(new NamespaceRecord(key.Scope, key.Namespace, Adopted: true), cancellationToken).ConfigureAwait(false);
+                await store.Record(new NamespaceRecord(key.Scope, key.Namespace, Adopted: false), cancellationToken).ConfigureAwait(false);
+                WarnIfShared(claim, opened.Name);
+                return;
             }
-            owner._logger.ServesCollidingNamespaces(key.Scope, key.Namespace, other.Scope, other.Namespace, opened.Name);
+
+            if (!owner.IsShared(opened.Name))
+            {
+                throw new NamespaceCollisionRefused(key.Scope, key.Namespace, databaseOwner.Scope, databaseOwner.Namespace, opened.Name, claim.RequestedName);
+            }
+
+            await store.Record(new NamespaceRecord(key.Scope, key.Namespace, Adopted: true), cancellationToken).ConfigureAwait(false);
+            owner._logger.ServesCollidingNamespaces(key.Scope, key.Namespace, databaseOwner.Scope, databaseOwner.Namespace, opened.Name);
+        }
+
+        /// <summary>
+        /// Finds the namespace that owns the database, recording it on the first claim.
+        /// </summary>
+        /// <remarks>
+        /// Without a recorded owner, the owner is the first namespace recorded before owners existed whose own database
+        /// name is the database's exact spelling, then the claiming namespace when its name is that spelling, then the
+        /// namespace as it is spelled inside the database name. Only when none of these applies does the claiming
+        /// namespace become the owner.
+        /// </remarks>
+        async Task<DatabaseOwner> OwnerOf(INamespaceRecords store, NamespaceClaim claim, string database, CancellationToken cancellationToken)
+        {
+            var recorded = await store.ReadOwner(cancellationToken).ConfigureAwait(false);
+            if (recorded is not null)
+            {
+                return recorded;
+            }
+
+            var candidate = await OwnerCandidate(store, claim, database, cancellationToken).ConfigureAwait(false);
+
+            // The first owner written wins across processes; a losing claim reads the winner back.
+            return await store.ClaimOwner(candidate, cancellationToken).ConfigureAwait(false);
+        }
+
+        async Task<DatabaseOwner> OwnerCandidate(INamespaceRecords store, NamespaceClaim claim, string database, CancellationToken cancellationToken)
+        {
+            var key = claim.Key;
+            var records = await store.ReadAll(cancellationToken).ConfigureAwait(false);
+            var earlier = records
+                .OrderBy(record => record.Adopted)
+                .FirstOrDefault(record => ResolvesExactlyTo(record.Scope, record.Namespace, database));
+            if (earlier is not null)
+            {
+                return new(earlier.Scope, earlier.Namespace);
+            }
+
+            if (string.Equals(claim.RequestedName, database, StringComparison.Ordinal))
+            {
+                return new(key.Scope, key.Namespace);
+            }
+
+            // The database was created under another spelling of this namespace (for example 'Acme' for 'acme').
+            return new(key.Scope, NamespaceInDatabaseName(key.Namespace, claim.RequestedName, database));
+        }
+
+        bool ResolvesExactlyTo(string scope, string @namespace, string database)
+        {
+            try
+            {
+                return string.Equals(owner.ResolveDatabaseName(scope, @namespace), database, StringComparison.Ordinal);
+            }
+            catch (Exception)
+            {
+                // A custom resolver may reject a recorded namespace; it then cannot be the owner of this spelling.
+                return false;
+            }
         }
 
         static async Task<IReadOnlyList<NamespaceRecord>> ReadOrClaim(INamespaceRecords store, (string Scope, string Namespace) key, CancellationToken cancellationToken)
@@ -332,20 +400,6 @@ public class MongoDBJobsStorage(
             {
                 owner._logger.SharesDatabaseByCase(claim.Key.Scope, claim.Key.Namespace, database, claim.RequestedName);
             }
-        }
-
-        NamespaceRecord? OtherNamespace(IReadOnlyList<NamespaceRecord> records, (string Scope, string Namespace) key)
-        {
-            var tenancy = owner._services?.GetService<ITenancy>();
-            if (tenancy is null)
-            {
-                return null;
-            }
-
-            var tenant = tenancy.TenantFor(key.Scope, key.Namespace);
-            return records.FirstOrDefault(record =>
-                (record.Scope, record.Namespace) != key &&
-                !string.Equals(tenancy.TenantFor(record.Scope, record.Namespace), tenant, StringComparison.Ordinal));
         }
     }
 

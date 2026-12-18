@@ -13,8 +13,10 @@ namespace Cratis.Choreography.Storage.MongoDB;
 internal sealed class MongoDBNamespaceRecords(IMongoDatabase database) : INamespaceRecords
 {
     const int DatabaseDifferCase = 13297;
+    const string OwnerId = "owner";
 
     readonly IMongoCollection<BsonDocument> _records = database.GetCollection<BsonDocument>(WellKnownCollectionNames.Namespaces);
+    readonly IMongoCollection<BsonDocument> _owner = database.GetCollection<BsonDocument>(WellKnownCollectionNames.DatabaseOwner);
 
     /// <inheritdoc/>
     public async Task<IReadOnlyList<NamespaceRecord>> ReadAll(CancellationToken cancellationToken)
@@ -40,9 +42,53 @@ internal sealed class MongoDBNamespaceRecords(IMongoDatabase database) : INamesp
             { "_id", new BsonDocument { { "scope", BsonValue.Create(record.Scope) }, { "namespace", BsonValue.Create(record.Namespace) } } },
             { "adopted", record.Adopted }
         };
+
+        // An equivalent claim already exists when the key is taken; its adoption state is preserved.
+        await InsertUnlessPresent(_records, document, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
+    public async Task<DatabaseOwner?> ReadOwner(CancellationToken cancellationToken)
+    {
+        var filter = Builders<BsonDocument>.Filter.Eq("_id", OwnerId);
+        var document = await _owner.Find(filter).FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false);
+        return document is null ? null : new DatabaseOwner(StringOrNull(document["scope"]), StringOrNull(document["namespace"]));
+    }
+
+    /// <inheritdoc/>
+    public async Task<DatabaseOwner> ClaimOwner(DatabaseOwner candidate, CancellationToken cancellationToken)
+    {
+        var document = new BsonDocument
+        {
+            // One fixed key per database: when two processes claim at once, the duplicate key decides the winner.
+            { "_id", OwnerId },
+            { "scope", BsonValue.Create(candidate.Scope) },
+            { "namespace", BsonValue.Create(candidate.Namespace) }
+        };
+        while (true)
+        {
+            if (await InsertUnlessPresent(_owner, document, cancellationToken).ConfigureAwait(false))
+            {
+                return candidate;
+            }
+
+            // Never assume ownership after losing: read the winner, and claim again only if it was removed meanwhile.
+            var owner = await ReadOwner(cancellationToken).ConfigureAwait(false);
+            if (owner is not null)
+            {
+                return owner;
+            }
+        }
+    }
+
+    static string StringOrNull(BsonValue value) => value.IsBsonNull ? null! : value.AsString;
+
+    async Task<bool> InsertUnlessPresent(IMongoCollection<BsonDocument> collection, BsonDocument document, CancellationToken cancellationToken)
+    {
         try
         {
-            await _records.InsertOneAsync(document, cancellationToken: cancellationToken).ConfigureAwait(false);
+            await collection.InsertOneAsync(document, cancellationToken: cancellationToken).ConfigureAwait(false);
+            return true;
         }
         catch (MongoWriteException exception) when (exception.WriteError.Code == DatabaseDifferCase)
         {
@@ -54,9 +100,7 @@ internal sealed class MongoDBNamespaceRecords(IMongoDatabase database) : INamesp
         }
         catch (MongoWriteException exception) when (exception.WriteError.Category == ServerErrorCategory.DuplicateKey)
         {
-            // An equivalent claim already exists; preserve its adoption state.
+            return false;
         }
     }
-
-    static string StringOrNull(BsonValue value) => value.IsBsonNull ? null! : value.AsString;
 }

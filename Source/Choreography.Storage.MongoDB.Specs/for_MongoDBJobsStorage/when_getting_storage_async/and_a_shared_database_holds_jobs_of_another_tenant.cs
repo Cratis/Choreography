@@ -6,7 +6,7 @@ using Microsoft.Extensions.Logging;
 
 namespace Cratis.Choreography.Storage.MongoDB.for_MongoDBJobsStorage.when_getting_storage_async;
 
-public class and_a_database_from_before_records_holds_another_namespace : given.a_jobs_storage
+public class and_a_shared_database_holds_jobs_of_another_tenant : given.a_jobs_storage
 {
     JobsStorage _first;
     JobsStorage _second;
@@ -16,6 +16,8 @@ public class and_a_database_from_before_records_holds_another_namespace : given.
     protected override IReadOnlyList<string> ExistingDatabases => ["app+jobs+Acme"];
 
     protected override bool HoldsJobs => true;
+
+    protected override IReadOnlyList<string> SharedDatabases => ["app+jobs+acme"];
 
     protected override ITenancy Tenancy
     {

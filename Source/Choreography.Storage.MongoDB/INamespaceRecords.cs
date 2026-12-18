@@ -29,4 +29,19 @@ internal interface INamespaceRecords
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>A task that completes when the namespace is recorded.</returns>
     Task Record(NamespaceRecord record, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Reads the owner of the database.
+    /// </summary>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The owner, or <see langword="null"/> when no owner is recorded yet.</returns>
+    Task<DatabaseOwner?> ReadOwner(CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Records the owner of the database unless one is already recorded. The first write across all processes wins.
+    /// </summary>
+    /// <param name="candidate">The owner to record.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The recorded owner: the candidate, or the owner another claim recorded first.</returns>
+    Task<DatabaseOwner> ClaimOwner(DatabaseOwner candidate, CancellationToken cancellationToken);
 }
