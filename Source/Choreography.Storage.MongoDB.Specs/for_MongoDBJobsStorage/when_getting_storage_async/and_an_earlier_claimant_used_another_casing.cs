@@ -10,7 +10,9 @@ public class and_an_earlier_claimant_used_another_casing : given.a_jobs_storage
     NamespaceCollisionRefused _refusal;
     JobsStorage _owner;
 
-    // The database was created empty under 'Acme', then 'acme' claimed it first and wrote its jobs.
+    /// <summary>
+    /// The database was created empty under 'Acme', then 'acme' claimed it first and wrote its jobs.
+    /// </summary>
     protected override IReadOnlyList<string> ExistingDatabases => ["app+jobs+Acme"];
 
     protected override bool HoldsJobs => true;

@@ -13,7 +13,9 @@ public class and_earlier_claimants_of_different_tenants_cannot_be_told_apart : g
 
     protected override bool HoldsJobs => true;
 
-    // Two claims raced on the empty database before owners were recorded; only one of them may have written jobs.
+    /// <summary>
+    /// Two claims raced on the empty database before owners were recorded; only one of them may have written jobs.
+    /// </summary>
     private protected override IReadOnlyList<NamespaceRecord> ExistingRecords => [new("app", "acme", Adopted: false), new("app", "Acme", Adopted: false)];
 
     protected override ITenancy Tenancy
