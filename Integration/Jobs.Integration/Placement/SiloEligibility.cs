@@ -20,7 +20,9 @@ public static class SiloEligibility
             .Select(silo => (Silo: silo, cache.GetSiloMetadata(silo).Metadata))
             .Where(candidate => candidate.Metadata.TryGetValue(SiloPlan.RoleKey, out var found) && found == role)
             .OrderByDescending(candidate => candidate.Metadata.TryGetValue(SiloPlan.PreferenceKey, out var preference)
-                && int.TryParse(preference, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) ? parsed : 0)
+                && int.TryParse(preference, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed)
+                    ? parsed
+                    : 0)
             .ThenBy(candidate => candidate.Silo.ToString(), StringComparer.Ordinal)
             .Select(candidate => candidate.Silo)
             .ToList();
