@@ -62,6 +62,7 @@ and no namespace is admitted.
 
 - A namespace of the owner's tenant shares the database, including the same tenant in another casing.
 - A namespace of another tenant is refused with `NamespaceCollisionRefused`, which names both namespaces.
+  `IJobs.Start` reports it as `StartJobError.NamespaceRefused` and logs the exception as a warning.
 - A database from before owners were recorded gets its owner on the first claim after the upgrade, from what the
   database already shows:
   1. A namespace recorded as the claimant of the empty database. When several of one tenant were recorded, the one

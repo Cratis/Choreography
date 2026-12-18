@@ -74,4 +74,9 @@ public enum StartJobError
     /// The stored failed execution was removed or changed before it could be restarted.
     /// </summary>
     RestartConflict = 12,
+
+    /// <summary>
+    /// The jobs storage refused the job's scope and namespace, for example because its database belongs to another tenant.
+    /// </summary>
+    NamespaceRefused = 13,
 }

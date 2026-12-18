@@ -13,7 +13,7 @@ namespace Cratis.Choreography.Storage.MongoDB;
 /// <param name="database">The name of the jobs database.</param>
 /// <param name="requestedDatabase">The database name resolved for the requested namespace, when known.</param>
 public sealed class NamespaceCollisionRefused(string scope, string @namespace, string otherScope, string otherNamespace, string database, string? requestedDatabase)
-    : Exception(MessageFor(scope, @namespace, otherScope, otherNamespace, database, requestedDatabase))
+    : NamespaceRefused(scope, @namespace, MessageFor(scope, @namespace, otherScope, otherNamespace, database, requestedDatabase))
 {
     /// <summary>
     /// Initializes a new instance of the <see cref="NamespaceCollisionRefused"/> class for names that differ only by case.
@@ -27,16 +27,6 @@ public sealed class NamespaceCollisionRefused(string scope, string @namespace, s
         : this(scope, @namespace, otherScope, otherNamespace, database, null)
     {
     }
-
-    /// <summary>
-    /// Gets the requested scope.
-    /// </summary>
-    public string Scope { get; } = scope;
-
-    /// <summary>
-    /// Gets the requested namespace.
-    /// </summary>
-    public string Namespace { get; } = @namespace;
 
     /// <summary>
     /// Gets the scope that already claims the database.
