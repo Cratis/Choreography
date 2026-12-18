@@ -14,7 +14,9 @@ public class and_a_database_from_before_owners_holds_jobs_of_another_tenant : gi
 
     protected override bool HoldsJobs => true;
 
-    // Before owners were recorded, the namespace spelled like the database was admitted to it as it already held jobs.
+    /// <summary>
+    /// Before owners were recorded, the namespace spelled like the database was admitted to it as it already held jobs.
+    /// </summary>
     private protected override IReadOnlyList<NamespaceRecord> ExistingRecords => [new("app", "Acme", Adopted: true)];
 
     protected override ITenancy Tenancy

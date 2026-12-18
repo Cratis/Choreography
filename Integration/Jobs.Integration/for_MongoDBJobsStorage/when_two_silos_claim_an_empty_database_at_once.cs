@@ -28,7 +28,9 @@ public class when_two_silos_claim_an_empty_database_at_once : Specification
         _services = new ServiceCollection().AddSingleton(tenancy).BuildServiceProvider();
     }
 
-    // Both cases at once: the same database name, and names that differ only by case.
+    /// <summary>
+    /// Both cases at once: the same database name, and names that differ only by case.
+    /// </summary>
     async Task Because() => _outcomes = await Task.WhenAll(
         Claim("first", sameName: true),
         Claim("second", sameName: true),
@@ -49,7 +51,7 @@ public class when_two_silos_claim_an_empty_database_at_once : Specification
 
     string SharedName => DatabaseNames.ForJobs(_scope, "shared");
 
-    Task<Exception?> Claim(string @namespace, bool sameName)
+    async Task<Exception?> Claim(string @namespace, bool sameName)
     {
         var options = new MongoDBJobsStorageOptions();
         if (sameName)
@@ -65,6 +67,6 @@ public class when_two_silos_claim_an_empty_database_at_once : Specification
             Options.Create(options),
             NullLoggerFactory.Instance,
             _services);
-        return Record.ExceptionAsync(() => storage.GetForAsync(_scope, @namespace).AsTask());
+        return await Record.ExceptionAsync(() => storage.GetForAsync(_scope, @namespace).AsTask());
     }
 }
