@@ -36,6 +36,14 @@ public class MongoDBJobsStorage(
     ICustomSerializers customSerializers,
     IOptions<MongoDBJobsStorageOptions> options) : IJobsStorage, ICanonicalNamespaces, IAsyncJobsStorage
 {
+    /// <summary>
+    /// The number of spelling lookups for one claim. Another process creating the database under another spelling
+    /// raises MongoDB's case refusal before the database is listed, so the spelling is looked up again a few times
+    /// before the refusal reaches the caller.
+    /// </summary>
+    const int SpellingAttempts = 5;
+    static readonly TimeSpan _spellingRetryDelay = TimeSpan.FromMilliseconds(50);
+
     readonly ILoggerFactory _loggerFactory = NullLoggerFactory.Instance;
     readonly ILogger<MongoDBJobsStorage> _logger = NullLogger<MongoDBJobsStorage>.Instance;
     readonly IServiceProvider? _services;
@@ -244,10 +252,15 @@ public class MongoDBJobsStorage(
                 caches.StorageByDatabase.TryRemove(KeyValuePair.Create(spelling, cached));
                 claims.DiscardRecords();
                 caches.Spelling.Forget(claim.RequestedName);
-                if (attempt > 0)
+                if (attempt + 1 >= SpellingAttempts)
                 {
                     // The internal signal must not reach callers: surface MongoDB's own refusal, as before the claim.
                     ExceptionDispatchInfo.Throw(refused.InnerException!);
+                }
+
+                if (attempt > 0)
+                {
+                    await Task.Delay(_spellingRetryDelay * attempt, cancellationToken).ConfigureAwait(false);
                 }
             }
         }
