@@ -5,7 +5,7 @@ namespace Cratis.Choreography.Storage;
 
 /// <summary>
 /// The base for exceptions a jobs storage throws when it refuses to serve a scope and namespace, for example to keep
-/// tenants apart. <c>IJobs.Start</c> reports it as <c>StartJobError.NamespaceRefused</c> instead of throwing.
+/// tenants apart. IJobs.Start reports it as StartJobError.NamespaceRefused instead of throwing.
 /// </summary>
 /// <param name="scope">The refused scope.</param>
 /// <param name="namespace">The refused namespace.</param>
