@@ -93,7 +93,7 @@ public sealed class PlacementClusterFixture : IDisposable
 
     /// <summary>
     /// Inspects the job once it has recorded a completed status. <see cref="PlacementSignals.Completed"/> is signalled
-    /// from <c>OnAllStepsCompleted</c>, before the job records its completed status, so inspecting right after it races.
+    /// from <see cref="PlacementJob.OnAllStepsCompleted"/>, before the job records its completed status, so inspecting right after it races.
     /// </summary>
     /// <param name="job">The job to inspect.</param>
     /// <returns>The job state once its status is completed, or the last state seen when the deadline passes.</returns>

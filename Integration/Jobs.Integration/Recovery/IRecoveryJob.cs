@@ -8,6 +8,3 @@ public interface IRecoveryJob : IJob<RecoveryRequest>
     Task<SiloAddress> Silo();
     Task<JobState> Inspect();
 }
-
-[GenerateSerializer]
-public sealed record RecoveryRequest : IJobRequest;

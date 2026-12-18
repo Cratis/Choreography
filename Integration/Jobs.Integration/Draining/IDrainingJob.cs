@@ -14,9 +14,3 @@ public interface IDrainingJob : IJob<DrainingRequest>
     /// <returns>The <see cref="JobState"/>.</returns>
     Task<JobState> Inspect();
 }
-
-/// <summary>
-/// The request for a <see cref="IDrainingJob"/>.
-/// </summary>
-[GenerateSerializer]
-public sealed record DrainingRequest : IJobRequest;
