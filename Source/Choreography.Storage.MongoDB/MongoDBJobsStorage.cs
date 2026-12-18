@@ -322,6 +322,32 @@ public class MongoDBJobsStorage(
             owner._logger.ServesCollidingNamespaces(key.Scope, key.Namespace, databaseOwner.Scope, databaseOwner.Namespace, opened.Name);
         }
 
+        static async Task<IReadOnlyList<NamespaceRecord>> ReadOrClaim(INamespaceRecords store, (string Scope, string Namespace) key, CancellationToken cancellationToken)
+        {
+            var records = await store.ReadAll(cancellationToken).ConfigureAwait(false);
+            if (records.Count > 0)
+            {
+                return records;
+            }
+
+            var adopted = await store.HoldsJobs(cancellationToken).ConfigureAwait(false);
+            await store.Record(new NamespaceRecord(key.Scope, key.Namespace, adopted), cancellationToken).ConfigureAwait(false);
+
+            // Another process may also have claimed the database before this insert was visible to it.
+            return await store.ReadAll(cancellationToken).ConfigureAwait(false);
+        }
+
+        static DatabaseOwner ClaimantOrSpelled(NamespaceClaim claim, string database)
+        {
+            if (string.Equals(claim.RequestedName, database, StringComparison.Ordinal))
+            {
+                return new(claim.Key.Scope, claim.Key.Namespace);
+            }
+
+            // The database was created under another spelling of this namespace (for example 'Acme' for 'acme').
+            return new(claim.Key.Scope, NamespaceInDatabaseName(claim.Key.Namespace, claim.RequestedName, database));
+        }
+
         /// <summary>
         /// Finds the namespace that owns the database, recording it on the first claim.
         /// </summary>
@@ -333,7 +359,14 @@ public class MongoDBJobsStorage(
         /// namespace as it is spelled inside the database name. When earlier claimants of different tenants were recorded,
         /// no owner is recorded and every claimant is refused unless the database is shared.
         /// </remarks>
-        async Task<DatabaseOwner> OwnerOf(INamespaceRecords store, NamespaceClaim claim, string database, ITenancy tenancy, string tenant, CancellationToken cancellationToken)
+        /// <param name="store">The namespace records of the database.</param>
+        /// <param name="claim">The claim being decided.</param>
+        /// <param name="database">The database name as it exists.</param>
+        /// <param name="tenancy">The host's <see cref="ITenancy"/>.</param>
+        /// <param name="tenant">The claiming namespace's tenant, or <see langword="null"/> when it names none.</param>
+        /// <param name="cancellationToken">The cancellation token.</param>
+        /// <returns>The owner of the database.</returns>
+        async Task<DatabaseOwner> OwnerOf(INamespaceRecords store, NamespaceClaim claim, string database, ITenancy tenancy, string? tenant, CancellationToken cancellationToken)
         {
             var recorded = await store.ReadOwner(cancellationToken).ConfigureAwait(false);
             if (recorded is not null)
@@ -365,17 +398,6 @@ public class MongoDBJobsStorage(
             return await store.ClaimOwner(candidate, cancellationToken).ConfigureAwait(false);
         }
 
-        static DatabaseOwner ClaimantOrSpelled(NamespaceClaim claim, string database)
-        {
-            if (string.Equals(claim.RequestedName, database, StringComparison.Ordinal))
-            {
-                return new(claim.Key.Scope, claim.Key.Namespace);
-            }
-
-            // The database was created under another spelling of this namespace (for example 'Acme' for 'acme').
-            return new(claim.Key.Scope, NamespaceInDatabaseName(claim.Key.Namespace, claim.RequestedName, database));
-        }
-
         DatabaseOwner? OwnerAmong(IEnumerable<NamespaceRecord> records, string database)
         {
             var match = records.FirstOrDefault(record => ResolvesExactlyTo(record.Scope, record.Namespace, database));
@@ -393,21 +415,6 @@ public class MongoDBJobsStorage(
                 // A custom resolver may reject a recorded namespace; it then cannot be the owner of this spelling.
                 return false;
             }
-        }
-
-        static async Task<IReadOnlyList<NamespaceRecord>> ReadOrClaim(INamespaceRecords store, (string Scope, string Namespace) key, CancellationToken cancellationToken)
-        {
-            var records = await store.ReadAll(cancellationToken).ConfigureAwait(false);
-            if (records.Count > 0)
-            {
-                return records;
-            }
-
-            var adopted = await store.HoldsJobs(cancellationToken).ConfigureAwait(false);
-            await store.Record(new NamespaceRecord(key.Scope, key.Namespace, adopted), cancellationToken).ConfigureAwait(false);
-
-            // Another process may also have claimed the database before this insert was visible to it.
-            return await store.ReadAll(cancellationToken).ConfigureAwait(false);
         }
 
         void WarnIfShared(NamespaceClaim claim, string database)
