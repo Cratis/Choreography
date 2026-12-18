@@ -23,7 +23,7 @@ internal sealed class MongoDBNamespaceRecords(IMongoDatabase database) : INamesp
         return documents.ConvertAll(document =>
         {
             var id = document["_id"].AsBsonDocument;
-            return new NamespaceRecord(id["scope"].AsString, id["namespace"].AsString, document["adopted"].AsBoolean);
+            return new NamespaceRecord(StringOrNull(id["scope"]), StringOrNull(id["namespace"]), document["adopted"].AsBoolean);
         });
     }
 
@@ -36,7 +36,8 @@ internal sealed class MongoDBNamespaceRecords(IMongoDatabase database) : INamesp
     {
         var document = new BsonDocument
         {
-            { "_id", new BsonDocument { { "scope", record.Scope }, { "namespace", record.Namespace } } },
+            // A silo without scopes asks for a null scope; it is stored as null so that reading it back gives the same key.
+            { "_id", new BsonDocument { { "scope", BsonValue.Create(record.Scope) }, { "namespace", BsonValue.Create(record.Namespace) } } },
             { "adopted", record.Adopted }
         };
         try
@@ -56,4 +57,6 @@ internal sealed class MongoDBNamespaceRecords(IMongoDatabase database) : INamesp
             // An equivalent claim already exists; preserve its adoption state.
         }
     }
+
+    static string StringOrNull(BsonValue value) => value.IsBsonNull ? null! : value.AsString;
 }
