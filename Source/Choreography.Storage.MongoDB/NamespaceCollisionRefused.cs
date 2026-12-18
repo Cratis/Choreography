@@ -11,9 +11,23 @@ namespace Cratis.Choreography.Storage.MongoDB;
 /// <param name="otherScope">The scope that already claims the database.</param>
 /// <param name="otherNamespace">The namespace that already claims the database.</param>
 /// <param name="database">The name of the jobs database.</param>
-public sealed class NamespaceCollisionRefused(string scope, string @namespace, string otherScope, string otherNamespace, string database)
-    : Exception($"Jobs for scope '{scope}' and namespace '{@namespace}' would use database '{database}', which holds the jobs of namespace '{otherNamespace}' in scope '{otherScope}'. MongoDB database names ignore case, so the two would share one jobs database. Set MongoDBJobsStorageOptions.DatabaseNameResolver to return distinct database names for them.")
+/// <param name="requestedDatabase">The database name resolved for the requested namespace, when known.</param>
+public sealed class NamespaceCollisionRefused(string scope, string @namespace, string otherScope, string otherNamespace, string database, string? requestedDatabase)
+    : Exception(MessageFor(scope, @namespace, otherScope, otherNamespace, database, requestedDatabase))
 {
+    /// <summary>
+    /// Initializes a new instance of the <see cref="NamespaceCollisionRefused"/> class for names that differ only by case.
+    /// </summary>
+    /// <param name="scope">The requested scope.</param>
+    /// <param name="namespace">The requested namespace.</param>
+    /// <param name="otherScope">The scope that already claims the database.</param>
+    /// <param name="otherNamespace">The namespace that already claims the database.</param>
+    /// <param name="database">The name of the jobs database.</param>
+    public NamespaceCollisionRefused(string scope, string @namespace, string otherScope, string otherNamespace, string database)
+        : this(scope, @namespace, otherScope, otherNamespace, database, null)
+    {
+    }
+
     /// <summary>
     /// Gets the requested scope.
     /// </summary>
@@ -38,4 +52,17 @@ public sealed class NamespaceCollisionRefused(string scope, string @namespace, s
     /// Gets the name of the jobs database.
     /// </summary>
     public string Database { get; } = database;
+
+    /// <summary>
+    /// Gets the database name resolved for the requested namespace, or <see langword="null"/> when it is not known.
+    /// </summary>
+    public string? RequestedDatabase { get; } = requestedDatabase;
+
+    static string MessageFor(string scope, string @namespace, string otherScope, string otherNamespace, string database, string? requestedDatabase)
+    {
+        var reason = string.Equals(requestedDatabase, database, StringComparison.Ordinal)
+            ? "Both resolve to the same database name, so the two would share one jobs database."
+            : "MongoDB database names ignore case, so the two would share one jobs database.";
+        return $"Jobs for scope '{scope}' and namespace '{@namespace}' would use database '{database}', which holds the jobs of namespace '{otherNamespace}' in scope '{otherScope}'. {reason} Set MongoDBJobsStorageOptions.DatabaseNameResolver to return distinct database names for them.";
+    }
 }
