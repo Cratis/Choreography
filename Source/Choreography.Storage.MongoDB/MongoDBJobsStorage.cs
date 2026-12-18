@@ -3,6 +3,7 @@
 
 using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
+using System.Runtime.ExceptionServices;
 using Cratis.Choreography.Jobs;
 using Cratis.Choreography.Storage.MongoDB.Serialization;
 using Cratis.Choreography.Tenancy;
@@ -235,14 +236,15 @@ public class MongoDBJobsStorage(
                 caches.Spelling.Pin(opened.Name);
                 return caches.StorageByPair.GetOrAdd(claim.Key, opened.Storage);
             }
-            catch (DatabaseSpelledDifferently)
+            catch (DatabaseSpelledDifferently refused)
             {
                 caches.StorageByDatabase.TryRemove(KeyValuePair.Create(spelling, cached));
                 claims.DiscardRecords();
                 caches.Spelling.Forget(claim.RequestedName);
                 if (attempt > 0)
                 {
-                    throw;
+                    // The internal signal must not reach callers: surface MongoDB's own refusal, as before the claim.
+                    ExceptionDispatchInfo.Throw(refused.InnerException!);
                 }
             }
         }
@@ -302,7 +304,7 @@ public class MongoDBJobsStorage(
             {
                 if (!records.Any(record => record.Adopted))
                 {
-                    throw new NamespaceCollisionRefused(key.Scope, key.Namespace, other.Scope, other.Namespace, opened.Name);
+                    throw new NamespaceCollisionRefused(key.Scope, key.Namespace, other.Scope, other.Namespace, opened.Name, claim.RequestedName);
                 }
                 await store.Record(new NamespaceRecord(key.Scope, key.Namespace, Adopted: true), cancellationToken).ConfigureAwait(false);
             }

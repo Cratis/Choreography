@@ -11,6 +11,7 @@
     </PropertyGroup>
     <ItemGroup>
         <InternalsVisibleTo Include="Cratis.Choreography.Storage.MongoDB.Specs" />
+        <InternalsVisibleTo Include="Cratis.Choreography.Jobs.Integration" />
         <InternalsVisibleTo Include="DynamicProxyGenAssembly2" />
     </ItemGroup>
     <ItemGroup>
