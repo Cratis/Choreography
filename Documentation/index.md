@@ -46,7 +46,7 @@ are looking at, start with [Troubleshooting](reference/troubleshooting.md).
 
 ## Packages
 
-Six packages carry the library. They all target `net10.0` and `net11.0`.
+Six packages carry the library. Five target `net10.0` and `net11.0`; `Cratis.Choreography.Storage.Sql` targets `net11.0` only.
 
 | Package | Holds |
 | --- | --- |
