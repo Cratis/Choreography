@@ -5,7 +5,7 @@ description: Register SQL Server, PostgreSQL or SQLite for job state and patch r
 
 The SQL provider ships in the `Cratis.Choreography.Storage.Sql` package and uses EF Core. It is provider-agnostic: your
 resolver returns `DbContextOptions`, so you choose SQL Server, PostgreSQL or SQLite and the connection. The package targets
-`net10.0` and `net11.0` when packaged, using EF Core 10 on both frameworks to stay within Npgsql's supported EF Core range.
+`net11.0` only, because it uses EF Core 11.
 
 ## Register jobs storage
 
@@ -13,7 +13,7 @@ The jobs resolver receives the scope and namespace, so you can map each pair to 
 
 ```csharp
 using Cratis.Choreography.Setup;
-using Cratis.Choreography.Storage.Sql;
+using Cratis.Choreography.Storage.Sql.Jobs;
 using Microsoft.EntityFrameworkCore;
 
 builder.Services.AddCratisChoreographySqlJobsStorage(options =>
