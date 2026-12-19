@@ -76,6 +76,9 @@ and no namespace is admitted.
   When claimants of different tenants were recorded, which of them wrote jobs is unknown. No owner is recorded and
   each claimant is refused while a claimant of another tenant is on record. List the database in `SharedDatabases` to
   keep serving it.
+
+  Before upgrading, list every legacy jobs database that is already shared by several tenants in `SharedDatabases`.
+  Otherwise every tenant that is not its owner is refused, and so are its jobs that are still running.
 - A database listed in `MongoDBJobsStorageOptions.SharedDatabases` keeps serving every namespace that reaches it.
   List a database there only when it already holds jobs of several tenants and they cannot be separated yet. Listing
   it removes tenant isolation for that database: job and step reads do not filter by namespace, so each tenant there

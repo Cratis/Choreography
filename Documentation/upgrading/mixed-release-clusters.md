@@ -81,6 +81,10 @@ Each of these is safe to deploy while releases are mixed, but takes full effect 
 | Finalized stops | It writes a stop without the finalized flag, so `OnStopped` runs once more on the first rehydration afterwards. | 1.26.0 or later |
 | Job and step placement | Placement is a cluster-wide agreement, so a silo without it cannot honor the strategy. Enable it only once every silo has it. | 1.30.0 or later |
 
+## Jobs databases already shared by several tenants
+
+With MongoDB jobs storage and a registered `ITenancy`, each jobs database admits only the tenant that owns it. Before you upgrade to a release that records database owners, list every existing jobs database that already holds jobs of several tenants in `MongoDBJobsStorageOptions.SharedDatabases`. Otherwise tenants are refused with `NamespaceCollisionRefused`, including their jobs that are still running: every tenant except the one recorded as owner, or all of them when the database's history cannot tell which tenant owns it. [MongoDB storage](../storage/mongodb.md) explains how the owner is chosen and what sharing a database gives up.
+
 ## Next steps
 
 - [Upgrading](index.md) explains the grain interface rules behind all of this.
