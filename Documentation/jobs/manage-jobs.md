@@ -98,6 +98,16 @@ is still being finalized; wait for it to settle before retrying. `StartJobError.
 was removed or changed before the restart could be stored. Read the current job before deciding what to do next. A refused
 restart does not recreate a removed job or overwrite a newer execution.
 
+## Continue a failed job from its checkpoint
+
+`IJobs.ResumeFailed(jobKey, jobId)` reopens a job that is `Failed` and continues it from its prepared checkpoint under the
+same execution, without repeating completed steps. It answers `ResumeFailedJobResult.Resumed(JobId)`, `NotFound`,
+`UnknownJobType`, or `Refused(JobId, ResumeJobError)`. The job refuses with `CannotResumeJobError.NotFailed` when it is not
+failed, `JobIsNotPrepared` when it never finished preparing, and `JobCannotBeResumed` when it failed before its steps were
+dispatched or completion is still pending. A registered `IJobAdmission` is asked first. `IJob.ResumeFailed()` is the same
+operation on the grain. Lost replies from step start or retry are not reconciled beyond existing recovery, so call it only
+after every silo runs a release that supports it.
+
 ## Stop a job and wait until it is drained
 
 `Stop` is accepted as soon as the job has persisted it, and its steps finish stopping afterwards. When you need to

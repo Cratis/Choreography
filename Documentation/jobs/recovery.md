@@ -26,8 +26,11 @@ the write. Missing coverage, including during a rolling upgrade, prevents failur
 Cleanup checks coverage again immediately before writing. This narrows but cannot close the race with a joining
 silo. A host that knows the type but joins after the window may find the job already failed; it can be restarted.
 `PreparingSteps`, `Running`, and `StartingSteps` jobs may already have persisted steps, so they stay resumable
-until a host that knows the type joins. A fail-safe terminal state and checkpoint-preserving restart for those
-jobs remain follow-up work in [#259](https://github.com/Cratis/Choreography/issues/259).
+until a host that knows the type joins. Set `JobsOptions.UnresolvableJobWindow` to also fail `Running` jobs of an
+unregistered type after that long; a host that later knows the type continues them from their checkpoint with
+`IJob.ResumeFailed` or `IJobs.ResumeFailed`. The window is off by default, applies only to running jobs with a stored
+running checkpoint, and is ignored when job storage lacks the capabilities it needs. `PreparingSteps` and
+`StartingSteps` jobs stay warn-only.
 
 Each cleanup starts at the oldest `PreparingJob` and logs if it reaches the 50-page failure-scan limit.
 Separately, it warns once per job found in the first four pages of `PreparingSteps`, `Running`, or `StartingSteps`

@@ -62,6 +62,8 @@ Namespace `Cratis.Choreography.Jobs`. Values below 1 are treated as 1 for `MaxCo
 | `StepCheckpointFlushInterval` | 5 seconds | How long a step may hold an unpersisted checkpoint before it is flushed; zero or less disables the timed flush. |
 | `MaxConcurrentRehydration` | 8 | Stored jobs resumed at once when the jobs manager rehydrates, oldest first. |
 | `MaxConcurrentCleanup` | 4 | Dead jobs the cleanup deletes at once. |
+| `UnresolvableJobTimeout` | 1 hour | Time since a `PreparingJob` job's last status change before cleanup fails it when no active silo advertises its type; zero or less turns this and the related warnings off. |
+| `UnresolvableJobWindow` | zero | Time since a `Running` job's last status change before cleanup fails it when no active silo advertises its type, so a host that knows the type can later continue it with `ResumeFailed`; zero or less (the default) turns it off, and it is ignored when job storage lacks the capabilities it needs. |
 | `TerminalJobRetention` | 7 days | How long completed and failed jobs stay before cleanup removes them with their steps; `Timeout.InfiniteTimeSpan` keeps them. |
 | `MaxTerminalJobsPerCleanup` | 100 | Most terminal jobs selected, oldest first, in one cleanup pass. |
 | `MaxConcurrentStepStarts` | 16 | Steps of one job started at once when it starts or resumes. |

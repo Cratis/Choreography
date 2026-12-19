@@ -15,7 +15,10 @@ keep a dashboard on it. Each name is a constant you can reference in code.
 | `Jobs` | `jobs` | The job database of a scope and namespace | Job state |
 | `JobSteps` | `job-steps` | The job database | Job step state |
 | `FailedJobSteps` | `failed-job-steps` | The job database | Failed job steps |
+| `Namespaces` | `namespaces` | The job database | Namespace records |
 | `JobStepPlans` | `job-step-plans` | The job database | Step plans too large to live inside the job document |
+| `JobStepEvidence` | `job-step-evidence` | The job database | Evidence recorded for job steps |
+| `JobStepDispatch` | `job-step-dispatch` | The job database | Step dispatch records |
 | `Patches` | `patches` | The patch database | One document per applied patch |
 | `PatchVersions` | `patch-versions` | The patch database | The `patched` and `host` version documents |
 
@@ -39,6 +42,9 @@ keep a dashboard on it. Each name is a constant you can reference in code.
 | --- | --- | --- | --- |
 | `Jobs` | `Jobs` | `JobsDbContext` | Job state |
 | `JobSteps` | `JobSteps` | `JobsDbContext` | Job steps, failed ones included, told apart by `Status` |
+| `JobStepEvidence` | `JobStepEvidence` | `JobsDbContext` | Evidence recorded for job steps |
+| `JobStepDispatch` | `JobStepDispatch` | `JobsDbContext` | Step dispatch records |
+| `JobDispatchExecutions` | `JobDispatchExecutions` | `JobsDbContext` | Job dispatch execution records |
 | `Patches` | `Patches` | `PatchesDbContext` | One row per applied patch |
 | `PatchVersions` | `PatchVersions` | `PatchesDbContext` | The `patched` and `host` version rows |
 

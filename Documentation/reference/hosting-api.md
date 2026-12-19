@@ -75,6 +75,15 @@ Receiver `IServiceCollection` for all methods. See [Storage](../storage/index.md
 | `AddCratisChoreographyInMemoryJobsStorage()` | `Cratis.Choreography.Storage` in package `Cratis.Choreography.Storage` | The in-memory `IJobsStorage`. | Nothing survives the process. |
 | `AddCratisChoreographyInMemoryPatchStorage()` | `Cratis.Choreography.Storage` in package `Cratis.Choreography.Storage` | The in-memory `IPatchStorage`. | Nothing survives the process. |
 
+## Operation history
+
+Receiver `IServiceCollection` for both methods. See [Operation history and undo/redo](../operations/index.md).
+
+| Method | Namespace and package | Registers | Prerequisites |
+| --- | --- | --- | --- |
+| `AddCratisChoreographyOperations()` | `Cratis.Choreography.Operations` in package `Cratis.Choreography` | `IOperationHistory`, `IOperationDefinitions`, the operation locks and the scoped `IOperationEngine`. All with `TryAdd`. | An `IOperationExecutor` and an `IOperationHistoryStorage`. |
+| `AddCratisChoreographyInMemoryOperationHistory()` | `Cratis.Choreography.Storage` in package `Cratis.Choreography.Storage` | The in-memory `IOperationHistoryStorage`. | Nothing survives the process. |
+
 ## Chronicle integration
 
 Namespace `Cratis.Choreography.Chronicle.Hosting`, package `Cratis.Choreography.Chronicle`. Each method has an
