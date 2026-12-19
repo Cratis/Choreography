@@ -1,3 +1,5 @@
+First, read the shared rules at `.cratis/ai/rules/general.md` from the repository root.
+
 # Cratis Choreography — project context
 
 The canonical project context for this repository: what is true only here. Shared guidance arrives through the Cratis AI profiles recorded in `.cratis/ai.json`.
