@@ -16,6 +16,10 @@ public class WorkflowClusterConfigurator : ISiloConfigurator, IClientBuilderConf
     public void Configure(ISiloBuilder siloBuilder)
     {
         siloBuilder.Services.AddCratisChoreographySerializers();
+
+        // Both silos run in one process and report the same load, so resource-optimized placement can keep every run on
+        // one silo. Random placement spreads runs over both, so a silo that goes away holds some of them.
+        siloBuilder.Services.AddSingleton<PlacementStrategy, RandomPlacement>();
         siloBuilder.AddMemoryGrainStorage(WellKnownGrainStorageProviders.Workflows);
         siloBuilder.UseInMemoryReminderService();
         siloBuilder.Services.AddSingleton<IStateMachineEventStores>(InMemoryEventLog.Instance);
