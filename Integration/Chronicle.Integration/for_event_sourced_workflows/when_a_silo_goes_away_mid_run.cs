@@ -17,7 +17,8 @@ namespace Cratis.Choreography.Chronicle.Integration.for_event_sourced_workflows;
 /// </summary>
 public class when_a_silo_goes_away_mid_run : Specification
 {
-    const int Runs = 16;
+    const int RunsPerBatch = 16;
+    const int MaxRuns = 128;
 
     static readonly WorkflowScope _scope = new("tenant-1");
 
@@ -30,16 +31,21 @@ public class when_a_silo_goes_away_mid_run : Specification
     async Task Establish()
     {
         _fixture = new();
-        _runs = [.. Enumerable.Range(0, Runs).Select(index => new WorkflowRunKey(_scope, new WorkflowRunId($"run-{index}-{Guid.NewGuid():N}")))];
-        foreach (var key in _runs)
-        {
-            await Run(key).Admit(Definition(), Trigger(key));
-        }
-
         var management = _fixture.GrainFactory.GetGrain<IManagementGrain>(0);
         var secondary = _fixture.Cluster.SecondarySilos[0].SiloAddress;
-        _heldBySecondary = (await management.GetDetailedGrainStatistics())
-            .Count(statistic => statistic.SiloAddress.Equals(secondary) && statistic.GrainType.Contains("WorkflowRunGrain", StringComparison.Ordinal));
+
+        // Placement decides where a run is activated, so admit runs in batches until the silo that goes away holds some.
+        while (_heldBySecondary == 0 && _runs.Count < MaxRuns)
+        {
+            var batch = Enumerable.Range(_runs.Count, RunsPerBatch).Select(index => new WorkflowRunKey(_scope, new WorkflowRunId($"run-{index}-{Guid.NewGuid():N}"))).ToList();
+            foreach (var key in batch)
+            {
+                await Run(key).Admit(Definition(), Trigger(key));
+            }
+            _runs.AddRange(batch);
+            _heldBySecondary = (await management.GetDetailedGrainStatistics())
+                .Count(statistic => statistic.SiloAddress.Equals(secondary) && statistic.GrainType.Contains("WorkflowRunGrain", StringComparison.Ordinal));
+        }
     }
 
     async Task Because()
