@@ -27,6 +27,10 @@ public class a_jobs_storage : Specification
 
     private protected virtual IReadOnlyList<NamespaceRecord> ExistingRecords => [];
 
+    protected virtual IReadOnlyList<string> SharedDatabases => [];
+
+    IServiceProvider _services;
+
     void Establish()
     {
         _client = Substitute.For<IMongoClient>();
@@ -41,17 +45,32 @@ public class a_jobs_storage : Specification
 
         // Evaluate first: an override that configures its own substitute must not run inside Returns().
         var tenancy = Tenancy;
-        var services = Substitute.For<IServiceProvider>();
-        services.GetService(typeof(ITenancy)).Returns(tenancy);
+        _services = Substitute.For<IServiceProvider>();
+        _services.GetService(typeof(ITenancy)).Returns(tenancy);
         _namespaceRecords = new(ExistingRecords, HoldsJobs);
         _logger = new RecordingLogger();
-        _storage = new(
+        _storage = AnotherSilo();
+    }
+
+    /// <summary>
+    /// Creates a storage with its own caches over the same databases, as another process would.
+    /// </summary>
+    /// <returns>The new storage.</returns>
+    protected MongoDBJobsStorage AnotherSilo()
+    {
+        var options = new MongoDBJobsStorageOptions { DatabaseNameResolver = Resolver };
+        foreach (var database in SharedDatabases)
+        {
+            options.SharedDatabases.Add(database);
+        }
+
+        return new(
             _client,
             Substitute.For<IJobTypes>(),
             Substitute.For<ICustomSerializers>(),
-            Options.Create(new MongoDBJobsStorageOptions { DatabaseNameResolver = Resolver }),
+            Options.Create(options),
             _logger,
-            services)
+            _services)
         {
             NamespaceRecordsFor = database => _namespaceRecords.For(database.DatabaseNamespace.DatabaseName)
         };

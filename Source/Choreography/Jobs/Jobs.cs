@@ -41,7 +41,15 @@ public class Jobs(
     {
         if (jobsStorage is IAsyncJobsStorage)
         {
-            await jobsStorage.ResolveAsync(key.Scope, key.Namespace);
+            try
+            {
+                await jobsStorage.ResolveAsync(key.Scope, key.Namespace);
+            }
+            catch (NamespaceRefused refused)
+            {
+                logger.NamespaceRefused(key.Scope, key.Namespace, refused);
+                return StartJobError.NamespaceRefused;
+            }
         }
         key = jobsStorage.Canonical(serviceProvider, key);
         var managerKey = new JobsManagerKey(key.Scope, key.Namespace);

@@ -17,7 +17,7 @@ public interface IJobs
     /// <param name="request">The request to pass to the job.</param>
     /// <typeparam name="TJob">The job grain interface.</typeparam>
     /// <typeparam name="TRequest">The request type.</typeparam>
-    /// <returns>The started identity or the job's refusal.</returns>
+    /// <returns>The started identity or the job's refusal; <see cref="StartJobError.NamespaceRefused"/> when the jobs storage refuses the namespace.</returns>
     Task<Result<JobId, StartJobError>> Start<TJob, TRequest>(JobKey key, TRequest request)
         where TJob : IJob<TRequest>
         where TRequest : class, IJobRequest;
@@ -30,7 +30,7 @@ public interface IJobs
     /// <param name="request">The request to pass to the job.</param>
     /// <typeparam name="TJob">The job grain interface.</typeparam>
     /// <typeparam name="TRequest">The request type.</typeparam>
-    /// <returns>The started identity or the job's refusal, including duplicate starts.</returns>
+    /// <returns>The started identity or the job's refusal, including duplicate starts; <see cref="StartJobError.NamespaceRefused"/> when the jobs storage refuses the namespace.</returns>
     Task<Result<JobId, StartJobError>> Start<TJob, TRequest>(JobKey key, JobId jobId, TRequest request)
         where TJob : IJob<TRequest>
         where TRequest : class, IJobRequest;

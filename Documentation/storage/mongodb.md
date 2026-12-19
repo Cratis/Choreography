@@ -54,13 +54,32 @@ The provider opens the spelling that already exists and logs this warning:
 With the default naming rule, a job reached in either casing runs once, with its jobs manager and job key in the spelling
 the existing database uses. The first spelling is kept from the call that creates the database.
 
-When the host registers [`ITenancy`](../tenancy.md), the provider also checks whether the two spellings are one tenant.
-It records which namespaces use each jobs database in its `namespaces` collection.
+When the host registers [`ITenancy`](../tenancy.md), each jobs database has one owning namespace, stored in its
+`database-owner` collection. The first claim on a database writes the owner. When several processes claim at once,
+the first write wins and the others read the winner back. The owner is written with majority write concern and read
+from the primary with majority read concern. When it can neither be written nor read, `DatabaseOwnerUnknown` is thrown
+and no namespace is admitted.
 
-- The same tenant in another casing shares the database, as above.
-- A different tenant that would share a database is refused with `NamespaceCollisionRefused`, which names both namespaces.
-- A database created before these records existed that already holds jobs is still served, so no job is stranded. Each
-  other namespace that reaches it is logged at Error level, once per process:
+- A namespace of the owner's tenant shares the database, including the same tenant in another casing.
+- A namespace of another tenant is refused with `NamespaceCollisionRefused`, which names both namespaces.
+  `IJobs.Start` reports it as `StartJobError.NamespaceRefused` and logs the exception as a warning.
+- A database from before owners were recorded gets its owner on the first claim after the upgrade, from what the
+  database already shows:
+  1. A namespace recorded as the claimant of the empty database. When several of one tenant were recorded, the one
+     whose own database name is the database's exact spelling.
+  2. Otherwise a namespace recorded for a database that already held jobs, whose own database name is that exact
+     spelling.
+  3. Otherwise the claiming namespace when its database name is that exact spelling, or else the namespace as it is
+     spelled in the database name. A database `app+jobs+Acme` without records belongs to `Acme`, so a tenant `acme`
+     is refused even when it arrives first.
+
+  When claimants of different tenants were recorded, which of them wrote jobs is unknown. No owner is recorded and
+  each claimant is refused while a claimant of another tenant is on record. List the database in `SharedDatabases` to
+  keep serving it.
+- A database listed in `MongoDBJobsStorageOptions.SharedDatabases` keeps serving every namespace that reaches it.
+  List a database there only when it already holds jobs of several tenants and they cannot be separated yet. Listing
+  it removes tenant isolation for that database: job and step reads do not filter by namespace, so each tenant there
+  can list, stop and remove the jobs of the others. Each other tenant is logged at Error level, once per process:
 
   > Database '{Database}' already holds jobs of namespace '{Namespace}' in scope '{Scope}' and namespace '{OtherNamespace}' in scope '{OtherScope}'. It is still served so no job is stranded. Set MongoDBJobsStorageOptions.DatabaseNameResolver to return distinct database names for them.
 

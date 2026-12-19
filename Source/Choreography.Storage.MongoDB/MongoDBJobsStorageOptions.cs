@@ -20,6 +20,17 @@ public class MongoDBJobsStorageOptions
     public Func<string, string, string>? DatabaseNameResolver { get; set; }
 
     /// <summary>
+    /// Gets the names of jobs databases that are known to hold the jobs of more than one tenant.
+    /// </summary>
+    /// <remarks>
+    /// Applies only when the host registers ITenancy. Each jobs database has one owning namespace, and a
+    /// namespace of another tenant is refused with <see cref="NamespaceCollisionRefused"/>. A database listed here
+    /// keeps serving every namespace that reaches it and logs an error for each other tenant, so jobs written before
+    /// the owner was recorded are not stranded. Names are compared ignoring case, as MongoDB does.
+    /// </remarks>
+    public IList<string> SharedDatabases { get; } = [];
+
+    /// <summary>
     /// Gets or sets how many times a storage operation is retried after failing with a transient error
     /// (wait queue full, timeout, connection failure). Defaults to 5; zero disables retrying.
     /// </summary>

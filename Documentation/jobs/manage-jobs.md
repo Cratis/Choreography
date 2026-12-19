@@ -53,6 +53,7 @@ usual refusal behavior instead of starting a second plan. On refusal, inspect th
 | --- | --- |
 | `AlreadyBeenPrepared`, `AlreadyCompleted` | The job already exists and was started or has finished |
 | `NotAdmitted` | The job's owner refused the start; nothing was written (see [Admission](admission-and-external-input.md)) |
+| `NamespaceRefused` | The jobs storage refused the scope and namespace, for example because its MongoDB database belongs to another tenant; nothing was written and a warning names the reason (see [MongoDB storage](../storage/mongodb.md)) |
 | `InvalidStepPlan`, `CouldNotPrepareJobSteps` | The plan could not be saved or a step refused preparation (see [Planning](planning.md)) |
 | `NoJobStepsToStart` | The plan was empty and the job completed |
 | `FailedStartingSomeJobSteps` | The job **is running**; steps that failed to start count as failed |
