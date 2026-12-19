@@ -66,7 +66,7 @@ Jobs run in the background, so a spec waits for a job to reach a terminal status
 
 The `Integration/` folder of the repository holds two projects that show the patterns.
 
-- `Jobs.Integration` starts a silo through the public `AddCratisChoreography` surface and registers MongoDB jobs storage against `mongodb://localhost:27017`, with a second fixture that uses SQL storage (SQLite by default; set `CRATIS_CHOREOGRAPHY_SQL_POSTGRES` to a connection string to use PostgreSQL). Its fixture exposes one shared silo and a reset method, and its specs sit in a collection with parallelization disabled, because every spec resets the same database.
+- `Jobs.Integration` starts a silo through the public `AddCratisChoreography` surface and registers MongoDB jobs storage against `mongodb://localhost:27017`, with a second fixture that uses SQL storage (SQLite by default; set `CRATIS_CHOREOGRAPHY_SQL_POSTGRES` to a connection string to use PostgreSQL). Its fixture exposes one shared silo and a reset method, and its assembly disables test parallelization, because every spec resets the same database.
 - `Chronicle.Integration` uses an Orleans `TestCluster` of two silos, so a grain call can cross silos, with in-memory read models instead of a Chronicle server.
 
 Run `Jobs.Integration` with a MongoDB instance reachable on that address. Reuse the shared fixture, reset state at the start of each spec, and give the cluster its own cluster id, service id and database name so a run cannot disturb another.
