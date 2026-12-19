@@ -116,7 +116,7 @@ only rebuilds what is in memory:
 - **Reactivation resumes; it does not re-enter.** When the grain activates in a state it was already in, only the running
   actions execute - the entry actions ran when the state was first entered. The first state of a machine that has never
   persisted one is a first entry, so its entry actions run. A machine whose stored state is not a `StateMachineState`
-  cannot tell and treats every activation as a resume.
+  cannot tell and treats every activation as a first entry, so its entry actions run again.
 - **Deactivation does not exit.** Exit actions execute when the machine transitions out of a state, not when the grain
   deactivates, although `OnLeave` still runs on deactivation.
 

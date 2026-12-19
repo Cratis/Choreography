@@ -90,6 +90,9 @@ Each job database holds these collections (see [Storage names](../reference/stor
 | `job-steps` | Job step state |
 | `failed-job-steps` | Failed job steps, moved out of `job-steps` |
 | `job-step-plans` | Step plans too large to live inside the job document |
+| `job-step-evidence` | Durable per-execution step success evidence |
+| `job-step-dispatch` | Durable step dispatch records |
+| `namespaces` | The namespaces that use the database |
 
 The storage ensures its indexes the first time it uses a collection: `status`, `type_status`, `status_created`,
 `type_status_created` and `status_stopFinalized` on `jobs`, `jobId` on `job-steps` and `failed-job-steps`, and
