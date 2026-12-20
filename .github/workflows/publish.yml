@@ -214,7 +214,9 @@ jobs:
     # because a manual run may legitimately resolve to no publish. A pull request labelled no-release published
     # nothing on purpose - it changed no shipped behavior - and verify-pull-request-policy guarantees the label is a
     # deliberate choice rather than an omission, which is what makes it safe to trust here.
-    if: always() && github.event_name == 'push' && needs.release.result == 'success' && needs.release.outputs.publish != 'true'
+    # The release action says why it published nothing; only the reasons that cost a release fail the run, so a
+    # pull request deliberately labelled no-release (or a batched or already-released range) stays green.
+    if: always() && github.event_name == 'push' && needs.release.result == 'success' && needs.release.outputs.publish != 'true' && contains(fromJSON('["no-label","error"]'), needs.release.outputs.reason)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     needs: [release]
