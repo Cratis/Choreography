@@ -11,5 +11,7 @@ public class SubscriptionJournal
 
     public Func<Task> OnEntry { get; set; } = () => Task.CompletedTask;
 
+    public Func<Task> OnRunning { get; set; } = () => Task.CompletedTask;
+
     public int ModelChanges { get; set; }
 }

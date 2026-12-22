@@ -53,7 +53,6 @@ public class EntryStorageForTesting : IGrainStorage
 
         Writes++;
         grainState.ETag = Guid.NewGuid().ToString();
-        grainState.RecordExists = true;
         _records[grainId] = new((StateMachineEntryState)(object)grainState.State!, grainState.ETag) { RecordExists = true };
         return Task.CompletedTask;
     }

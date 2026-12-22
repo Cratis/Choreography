@@ -14,18 +14,19 @@ public class SubscriptionMachine(SubscriptionJournal journal) : EventSourcedStat
 {
     protected override Type InitialState => typeof(Trial);
 
-    public override IImmutableList<IState<Subscription>> CreateStates() => [new Trial(), new Active(), new Paused()];
+    public override IImmutableList<IState<Subscription>> CreateStates() => [new Trial(), new Active(), new Paused(), new Cancelled()];
 
     protected override Type ResolveState(Subscription? model) => model?.State ?? InitialState;
 
     /// <summary>
-    /// Declares the transitions, reusing existing spec events for activation, pause, renewal, and resume.
+    /// Declares the transitions, reusing existing spec events for activation, pause, renewal, resume, and cancellation.
     /// </summary>
     /// <param name="transitions">The transitions to declare on.</param>
     protected override void DefineTransitions(IStateMachineTransitions<Subscription> transitions) => transitions
         .On<OrderApproved>().When(model => model.State == typeof(Active)).TransitionTo<Active>()
         .On<OrderEscalated>().TransitionTo<Paused>()
-        .On<OrderPlaced>().TransitionTo<Active>();
+        .On<OrderPlaced>().TransitionTo<Active>()
+        .On<OrderCancelled>().TransitionTo<Cancelled>();
 
     protected override Task OnModelChanged(Subscription? previous, Subscription? current, EventContext context)
     {
@@ -45,7 +46,9 @@ public class SubscriptionMachine(SubscriptionJournal journal) : EventSourcedStat
 
         protected override IEnumerable<IAction> RunningActions => [CodeAction.Run(async context =>
         {
-            context.Services.GetRequiredService<SubscriptionJournal>().Actions.Add($"{GetType().Name}.running");
+            var log = context.Services.GetRequiredService<SubscriptionJournal>();
+            log.Actions.Add($"{GetType().Name}.running");
+            await log.OnRunning();
             if (this is Active && context.State is Subscription { PauseOnRunning: true })
             {
                 await StateMachine.TransitionTo<Paused>();
@@ -68,6 +71,8 @@ public class SubscriptionMachine(SubscriptionJournal journal) : EventSourcedStat
 
     public class Paused : SubscriptionState
     {
-        protected override IImmutableList<Type> AllowedTransitions => [typeof(Active)];
+        protected override IImmutableList<Type> AllowedTransitions => [typeof(Active), typeof(Cancelled)];
     }
+
+    public class Cancelled : SubscriptionState;
 }
