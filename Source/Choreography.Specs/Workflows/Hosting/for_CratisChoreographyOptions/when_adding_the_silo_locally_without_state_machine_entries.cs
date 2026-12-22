@@ -2,22 +2,21 @@
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
 using Microsoft.AspNetCore.Builder;
-using Microsoft.Extensions.DependencyInjection;
 using Orleans.Storage;
 
 namespace Cratis.Choreography.Hosting.for_CratisChoreographyOptions;
 
 public class when_adding_the_silo_locally_without_state_machine_entries : Specification
 {
-    IGrainStorage? _storage;
+    bool _registered;
 
     void Because()
     {
         var builder = WebApplication.CreateBuilder();
         builder.AddCratisChoreography(new CratisChoreographyOptions { Clustering = ClusteringMode.Localhost, Storage = GrainStorageMode.InMemory });
-        using var provider = builder.Services.BuildServiceProvider();
-        _storage = provider.GetKeyedService<IGrainStorage>(WellKnownGrainStorageProviders.StateMachineEntries);
+        _registered = builder.Services.Any(service =>
+            service.ServiceType == typeof(IGrainStorage) && Equals(service.ServiceKey, WellKnownGrainStorageProviders.StateMachineEntries));
     }
 
-    [Fact] void should_not_register_storage_for_entries() => _storage.ShouldBeNull();
+    [Fact] void should_not_register_storage_for_entries() => _registered.ShouldBeFalse();
 }
