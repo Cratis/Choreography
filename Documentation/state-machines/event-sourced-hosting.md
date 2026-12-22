@@ -55,7 +55,7 @@ silo.AddEventSourcedStateMachines(options =>
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `Discover` | `true` | Register every concrete `EventSourcedStateMachine<TModel>` that type discovery finds |
-| `RecordEntries` | `false` | Record successful entries separately from the model so reactivation and redelivery do not repeat recorded entry actions |
+| `RecordEntries` | `false` | Record the state after successful deliveries and transitions, separately from the model |
 | `StateMachines` | empty | State machine types to register in addition to the discovered ones; a type listed twice is registered once |
 | `ModelCatchUpTimeout` | 30 seconds | How long a delivered event waits for a materialized model to catch up before the delivery fails |
 | `ModelCatchUpPollInterval` | 50 milliseconds | How often a materialized model is checked while waiting |
@@ -73,18 +73,22 @@ Set `RecordEntries = true` in `AddEventSourcedStateMachines` and register a grai
 `AddCratisChoreography`, set `CratisChoreographyOptions.StateMachineEntries = true`; this registers the provider in
 the chosen `Storage` mode. Otherwise register a named Orleans grain storage provider on the silo yourself.
 
+Recording requires non-reentrant state machines. Silo startup fails with `ReentrantStateMachineCannotRecordEntries`
+for a machine with `[Reentrant]`, including an inherited attribute. The check does not catch a grain method marked
+to interleave. Do not use such a method to change a recording machine.
+
 Use durable storage to retain entries across restarts. In-memory storage can lose its records, in which case entries
 run again. MongoDB keeps the records in the configured **grain storage database**, not in the jobs collections.
 `SharedDatabases` and `LegacyJobsOwners` only govern MongoDB jobs storage, not these records. The record key combines
 the Orleans grain type and the full machine key (`{eventStore}/{namespace}/{eventSourceId}`). Your provider's key
-length limit applies to this combined key, especially with ADO.NET grain storage. The record contains the state name,
-any known event sequence number, whether that delivery finished and had evaluated its declared transitions, and the
-name of the state the model resolved to, but no model content. Renaming the machine class
+length limit applies to this combined key, especially with ADO.NET grain storage. The record contains the state name
+and the last successful delivery's sequence number, if known. It contains no model content. Renaming the machine class
 can give it a new record key and reactor ID.
 
-Each machine overwrites one record when it enters a state and marks the delivery finished after its work completes.
-It does not keep a log, and there is no automatic cleanup. You can remove its record once the event source is finished.
-Removing a record for a machine that is still active in the system can repeat its entry on a later activation.
+Each machine overwrites one record after the whole delivery succeeds. See [Record state entries](event-sourced.md#record-state-entries)
+for what happens on a retry. The machine does not keep a log, and there is no automatic cleanup. You can remove its
+record once the event source is finished. Removing a record for a machine that is still active in the system can repeat
+its entry on a later activation.
 
 ## Read model lag
 

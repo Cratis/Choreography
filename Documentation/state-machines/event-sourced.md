@@ -176,50 +176,30 @@ nothing and runs entry actions every time it activates.
 
 ## Record state entries
 
-Enable [`RecordEntries`](event-sourced-hosting.md#configure-entry-recording) to remember the last completed entry
-separately from the model. If the state matches the record on reactivation and its delivery finished, only the running
-actions run. If a delivery is unfinished, activation waits for its retry or for a newer event, even when the states match.
-If the state differs from a finished record, entry and running actions wait for a newer event on the machine's own
-event source.
+Enable [`RecordEntries`](event-sourced-hosting.md#configure-entry-recording) to record the state and sequence number
+once after a delivery succeeds. Entry and running actions and any transitions they request finish before the write.
+An application-initiated transition outside a delivery records the final state once and keeps the previous number.
 
-A retry, or a newer event that arrives first, continues an unfinished delivery from the recorded state. It runs that
-state's running actions, does not repeat its entry, and then evaluates the event's declared transitions unless the
-record says that delivery already did. This also holds when transitions had moved the machine beyond the state
-`ResolveState` returns. If the model has since moved to a different state, the machine continues from that state instead.
+On activation, if `ResolveState` returns the recorded state, only running actions run. If the states differ, entry
+and running actions wait for a delivery. With no record, a plain activation with a model runs entry actions and
+records the state without a sequence number. Without a model or a record, no entry or running actions run on activation.
 
-A recording machine handles one delivery at a time. If the grain is reentrant, a delivery that arrives while another
-delivery or transition is running fails with `StateMachineIsBusy`, and Chronicle retries it. The running work is not affected.
+A failed delivery retires the activation. The retry starts from the model, not from a partial entry record. An entry
+that already succeeded can run again if a later step failed. Make its effects idempotent or deduplicate them at the
+destination using the same [entry key](../actions.md#actions-in-a-state-machine). Two activations can both run actions,
+but a stale read or write fails rather than overwriting the other activation's record.
 
-If there is no record yet, a plain activation in an existing model runs entry actions and records the state without
-a sequence number. An activation for a reactor delivery can record the sequence number even for the first entry.
-A machine without a model instance or an entry record runs neither entry nor running actions on activation.
+A delivery at or below the recorded number only refreshes the model and calls `OnModelChanged`. This also applies if
+the write succeeded but Chronicle did not acknowledge the delivery. A newer delivery can enter the same state again.
 
-Entry actions are **at-least-once**. A failed delivery resumes at the entry that failed. It does not repeat the last
-recorded state's entry actions, but may repeat running actions to reach the next entry. Use the
-[entry key](../actions.md#actions-in-a-state-machine) to deduplicate external effects where they are applied. Two
-activations that overlap while the actions run can both run them. A stale read fails the delivery before it proceeds,
-and a stale write fails rather than overwriting the other activation's record.
+Make `ResolveState` agree with the transitions, or a retry can miss work. A state the model passes through within one
+event can be skipped on retry or when the event itself activates the grain: the machine starts in the resolved state
+and enters intermediate states only if the transitions visit them. Put effects that must happen in the entry of a state
+`ResolveState` can return. If someone skips an event in Chronicle, the machine does not make up entries for that event.
 
-| Failure point | What happens next |
-| --- | --- |
-| Before an entry's actions | The delivery fails; the retry runs the pending entry actions. |
-| During or after entry actions, before the entry record is written | The retry runs all actions for that unrecorded entry again with the same entry key. |
-| The entry record write fails or its outcome is unknown | The retry reads the record. If the write landed, it skips those entry actions; otherwise it repeats them. |
-| In a declared transition, after the delivery recorded an earlier state | The retry continues from the recorded state and takes the declared transition from there. |
-| After writing an entry record, before all of the delivery's actions finish | The retry can run the recorded state's running actions with the original delivery number, but does not repeat its entry actions. A subsequent entry uses that same delivery number in its key. |
-| After all actions, before recording the delivery as finished | If the finish write did not land, the retry resumes from the last recorded entry. Its running actions can repeat. |
-| After recording the delivery as finished, before Chronicle acknowledges it | The retry refreshes the model and calls `OnModelChanged`, but skips recorded entry actions and declared transitions. |
-
-A replay still refreshes the model and calls `OnModelChanged`. Deliveries below the recorded sequence number, or equal
-to it when the record is finished, skip declared transitions and entry actions. An entry without a causing event does
-not advance the recorded number, so an older replayed event can still cause an entry if its number is not covered.
-A newer event can enter a state again, including a transition to the same state. If an action moves the machine on
-before a waiting entry, that waiting state's entry and exit actions are skipped.
-
-After a rebuild, a rewind, or a redaction that changes the resolved state, the grain waits for a newer delivery and
-resolves the model again before evaluating transitions. Drive state changes with the machine's own events: a model
-change through a join or a time-based `ResolveState` cannot complete the entry on its own. The same wait applies to
-running actions. A state the model has already passed through is entered only if the transitions visit it.
+After a rebuild, a rewind, or a redaction changes the resolved state, the grain waits for a newer delivery and resolves
+the model again before evaluating transitions. Drive state changes with the machine's own events: a model change through
+a join or a time-based `ResolveState` cannot complete the entry on its own.
 
 ## Grain keys and namespaces
 
