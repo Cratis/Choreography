@@ -1,6 +1,6 @@
 ---
 title: Event-sourced state machines
-description: Drive a grain's state machine from Chronicle events, with a Chronicle read model as its model and nothing persisted by the grain.
+description: Drive a grain's state machine from Chronicle events, with a Chronicle read model as its model and optional recording of completed entry actions.
 ---
 
 A grain that follows a business process - an order that is placed, approved and shipped, a ticket that is opened,
@@ -120,8 +120,8 @@ public class OrderProcess : EventSourcedStateMachine<Order>, IOrderProcess
 }
 ```
 
-There is no `[StorageProvider]` attribute and no storage to configure. The grain's storage reads the model through
-Chronicle and never writes anything. Inside the grain, the protected `Model` property gives the model as the grain
+The model needs no `[StorageProvider]` attribute: it is read from Chronicle and never written by the grain.
+No grain storage provider is needed unless you opt in to recording entries. Inside the grain, the protected `Model` property gives the model as the grain
 last read it, and `Key` gives its `StateMachineKey`.
 
 ## Declare the transitions
@@ -169,10 +169,40 @@ can be the same instance, and `ResolveState` has already put it in the state tha
 transition is then usually refused, because the state the grain is already in does not allow its own target, and
 nothing happens. Do not rely on `previous` differing from `current`.
 
-Nothing about the current state is persisted. When the grain activates, `ResolveState(model)` - by default
-`InitialState` - decides the state it enters, so the state after a restart, a deactivation or a move to another silo
-is always what the authoritative model says. Make `ResolveState` agree with your transitions, because it is what the
-state machine becomes the next time it activates. `ResolveActivationState()` is sealed here and calls `ResolveState`.
+When the grain activates, `ResolveState(model)` (by default `InitialState`) decides its state. The model is still
+what determines the state after a restart, deactivation, or move to another silo. Make `ResolveState` agree with your
+transitions. `ResolveActivationState()` is sealed here and calls `ResolveState`. By default, the grain persists
+nothing and runs entry actions every time it activates.
+
+## Record state entries
+
+Enable [`RecordEntries`](event-sourced-hosting.md#configure-entry-recording) to remember the last completed entry
+separately from the model. If the state matches the record on reactivation, only the running actions run. Otherwise,
+entry and running actions wait for the next newer event on the machine's own event source. If there is no record yet,
+a plain activation in an existing model runs entry actions and records the state without a sequence number. An activation
+for a reactor delivery can record the sequence number even for the first entry. A machine without a model instance or
+an entry record runs neither entry nor running actions on activation.
+
+Entry actions are **at-least-once**. Use the [entry key](../actions.md#actions-in-a-state-machine) to deduplicate external
+effects where they are applied. Two activations that overlap while the actions run can both run them; a stale write
+fails rather than overwriting the other activation's record.
+
+| Failure point | What happens next |
+| --- | --- |
+| Before entry actions | The delivery fails; the retry runs the actions. |
+| During or after entry actions, before the record is written | The retry runs all the entry actions again. |
+| The record write fails or its outcome is unknown | The retry reads the record. If the write landed, it skips the recorded entry; otherwise it repeats the actions. |
+| After writing the record, before running actions | The next activation resumes the recorded state and runs its running actions, without repeating entry actions. |
+| After all actions, before Chronicle acknowledges the delivery | The retry refreshes the model and calls `OnModelChanged`, but skips the recorded entry and declared transitions. |
+
+A replay still refreshes the model and calls `OnModelChanged`, but deliveries at or below the recorded sequence number
+skip declared transitions and entry actions. A newer event can enter a state again, including a transition to the same
+state. If an action moves the machine on before a waiting entry, that waiting state's entry and exit actions are skipped.
+
+After a rebuild, a rewind, or a redaction that changes the resolved state, the grain waits for a newer delivery and
+resolves the model again before evaluating transitions. Drive state changes with the machine's own events: a model
+change through a join or a time-based `ResolveState` cannot complete the entry on its own. The same wait applies to
+running actions. A state the model has already passed through is entered only if the transitions visit it.
 
 ## Grain keys and namespaces
 

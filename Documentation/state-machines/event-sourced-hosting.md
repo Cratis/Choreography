@@ -55,6 +55,7 @@ silo.AddEventSourcedStateMachines(options =>
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `Discover` | `true` | Register every concrete `EventSourcedStateMachine<TModel>` that type discovery finds |
+| `RecordEntries` | `false` | Record successful entries separately from the model so reactivation and redelivery do not repeat recorded entry actions |
 | `StateMachines` | empty | State machine types to register in addition to the discovered ones; a type listed twice is registered once |
 | `ModelCatchUpTimeout` | 30 seconds | How long a delivered event waits for a materialized model to catch up before the delivery fails |
 | `ModelCatchUpPollInterval` | 50 milliseconds | How often a materialized model is checked while waiting |
@@ -64,6 +65,23 @@ silo.AddEventSourcedStateMachines(options =>
 constructor, so the integration can learn which events the state machine needs before any grain exists. They must not
 use fields, constructor parameters or injected services - only the builder they are given.
 :::
+
+## Configure entry recording
+
+Set `RecordEntries = true` in `AddEventSourcedStateMachines` and register a grain storage provider named
+`state-machine-entries` (`WellKnownGrainStorageProviders.StateMachineEntries`). When hosting through
+`AddCratisChoreography`, set `CratisChoreographyOptions.StateMachineEntries = true`; this registers the provider in
+the chosen `Storage` mode. Otherwise register a named Orleans grain storage provider on the silo yourself.
+
+Use durable storage to retain entries across restarts. In-memory storage can lose its records, in which case entries
+run again. MongoDB keeps the records in the configured **grain storage database**, not in the jobs collections.
+`SharedDatabases` and `LegacyJobsOwners` only govern MongoDB jobs storage, not these records. A record is keyed by
+machine type, event store, namespace, and event source ID. It contains the state name and, if known, event sequence
+number, but no model content. Renaming the machine class can give it a new record key and reactor ID.
+
+Each machine overwrites one record on entry; it does not keep a log, and there is no automatic cleanup. You can remove
+its record once the event source is finished. Removing a record for a machine that is still active in the system can
+repeat its entry on a later activation.
 
 ## Read model lag
 
@@ -96,6 +114,9 @@ surfaces when the Chronicle client is created:
 | `TypeIsNotAnEventSourcedStateMachine` | A type in `StateMachines` is abstract, generic or does not derive from `EventSourcedStateMachine<TModel>` | List only concrete state machines |
 | `SchemasAreNotAvailableWhileInspectingProjections` | `DefineProjection` needed an event type's schema, which is not available during inspection | Describe the projection without it |
 
+If recording is on but the named provider is absent, silo startup fails with `StateMachineEntryStorageIsNotConfigured`.
+Register the provider on every silo before enabling recording.
+
 These appear while the system runs:
 
 | Failure | Cause |
@@ -103,6 +124,10 @@ These appear while the system runs:
 | `ModelDidNotCatchUp` | A materialized model stayed behind the delivered event for `ModelCatchUpTimeout`; prefer a passive model |
 | `InvalidStateMachineKey` | A grain key is not `{eventStore}/{namespace}/{eventSourceId}`, or the event store or namespace contains `/` |
 | `ReadModelStorageIsNotBound` | The model storage was read before the grain activated, which binds it; create grains through Orleans, not `new` |
+
+With entry recording enabled, a failed refresh fails the reactor delivery and deactivates the grain. The next delivery
+reads the model and the entry record again. An entry action that keeps failing eventually causes Chronicle to pause
+that event source, as with any persistently failing reactor. Fix the failure before resuming it.
 
 ## Test an event-sourced state machine
 

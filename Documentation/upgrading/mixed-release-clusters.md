@@ -108,3 +108,18 @@ database, copy its suffixed collections there under the default names.
 
 - [Upgrading](index.md) explains the grain interface rules behind all of this.
 - [Manage jobs](../jobs/manage-jobs.md) covers the same `IJobs` calls outside an upgrade.
+
+## Roll out state machine entry recording
+
+Recording is off by default and does not change any grain interface. To enable it in a mixed-release cluster:
+
+1. Upgrade every silo with `RecordEntries` off. Register the `state-machine-entries` provider in the upgraded silos.
+2. Once the last older silo is gone, enable `RecordEntries` on every silo. Use durable storage if entries must survive restarts.
+
+Each existing machine without a record runs its current state's entry actions one more time, on its next activation
+with a model instance or its next event. This does not run them all at startup. Make external effects safe to repeat
+before enabling the option.
+
+To roll back, turn recording off before reintroducing an older silo. The earlier activation behavior returns and the
+records are ignored. Turning the option back on later can repeat an entry once per machine. See
+[recording state entries](../state-machines/event-sourced.md#record-state-entries) for the retry behavior.

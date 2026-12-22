@@ -31,6 +31,7 @@ Namespace `Cratis.Choreography.Hosting`. See [Host the Choreography silo](../hos
 | `DatabaseName` | `"orleans"` | The MongoDB database for cluster membership and, with MongoDB storage, the grain storage providers. |
 | `ConnectionString` | `"mongodb://localhost:27017"` | The MongoDB connection string used for clustering and grain storage. |
 | `Storage` | `GrainStorageMode.MongoDB` | Where grain state lives. `InMemory` keeps jobs, job steps and workflow runs in the silo's memory. |
+| `StateMachineEntries` | `false` | Registers the named storage provider for recorded state machine entries in the selected `Storage` mode. |
 | `Workflows` | `false` | Hosts the workflow engine: its grain storage, journal, sweep and node execution. |
 | `ConfigureWorkflows` | `null` | Configures `WorkflowsOptions` when `Workflows` is on. |
 | `Patching` | `false` | Applies patches when the silo becomes Active. With in-memory storage, the applied-patch record is in memory too. |
@@ -114,6 +115,7 @@ Namespace `Cratis.Choreography.Chronicle.StateMachines`. See [Event-sourced stat
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `Discover` | `true` | Discovers every concrete `EventSourcedStateMachine<TModel>` by type discovery. |
+| `RecordEntries` | `false` | Record completed entries. Requires the `state-machine-entries` grain storage provider. |
 | `StateMachines` | empty set | State machine types registered in addition to the discovered ones. |
 | `ModelCatchUpTimeout` | 30 seconds | How long a delivered event waits for a materialized model to catch up before the delivery fails. A passive model never waits. |
 | `ModelCatchUpPollInterval` | 50 milliseconds | How often a materialized model is checked while waiting. |

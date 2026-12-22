@@ -114,6 +114,13 @@ public class PublishedSpec
 }
 ```
 
+## Entry actions and custom storage
+
+With supplied storage, activation uses the state your storage returns and `ResolveActivationState()` picks. If the
+stored state derives from `StateMachineState` and has a recorded current state, activation runs only its running actions.
+Otherwise it runs entry actions before running actions by default. An event-sourced state machine can instead use a
+[separate entry record](event-sourced.md#record-state-entries) while leaving its model in Chronicle.
+
 ## Test the grain with Orleans TestKit
 
 To test the transitions and the recorded state together, create the grain on an Orleans TestKit silo, from the

@@ -52,6 +52,7 @@ use when you configure Orleans yourself:
 | `Jobs` | `jobs` | Job grains |
 | `JobSteps` | `job-steps` | Job step grains |
 | `Workflows` | `workflows` | The facts of workflow runs |
+| `StateMachineEntries` | `state-machine-entries` | Last completed entries of event-sourced state machines with recording enabled |
 
 ## Grain type name
 
