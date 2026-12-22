@@ -10,7 +10,7 @@ public class and_a_shared_database_holds_jobs_of_another_tenant : given.a_jobs_s
 {
     JobsStorage _first;
     JobsStorage _second;
-    int _errors;
+    string[] _errors;
     int _errorsAfterAnotherCall;
 
     protected override IReadOnlyList<string> ExistingDatabases => ["app+jobs+Acme"];
@@ -33,14 +33,20 @@ public class and_a_shared_database_holds_jobs_of_another_tenant : given.a_jobs_s
     {
         _first = await _storage.GetForAsync("app", "Acme");
         _second = await _storage.GetForAsync("app", "acme");
-        _errors = _logger.Entries.Count(entry => entry.Level == LogLevel.Error);
-        await AnotherSilo().GetForAsync("app", "acme");
+        _errors = _logger.Entries.Where(entry => entry.Level == LogLevel.Error).Select(entry => entry.Message).ToArray();
+        await _storage.GetForAsync("app", "acme");
         _errorsAfterAnotherCall = _logger.Entries.Count(entry => entry.Level == LogLevel.Error);
     }
 
-    [Fact] void should_serve_each_tenant_from_a_different_storage() => ReferenceEquals(_first, _second).ShouldBeFalse();
+    [Fact] void should_serve_both_from_one_database() => ReferenceEquals(_first, _second).ShouldBeTrue();
 
-    [Fact] void should_log_one_error() => _errors.ShouldEqual(1);
+    [Fact]
+    void should_log_one_error_naming_both()
+    {
+        _errors.Length.ShouldEqual(1);
+        _errors[0].ShouldContain("'Acme'");
+        _errors[0].ShouldContain("'acme'");
+    }
 
-    [Fact] void should_not_log_again_from_another_storage_instance() => _errorsAfterAnotherCall.ShouldEqual(1);
+    [Fact] void should_not_log_again_on_the_next_call() => _errorsAfterAnotherCall.ShouldEqual(_errors.Length);
 }

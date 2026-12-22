@@ -45,8 +45,8 @@ internal sealed class MongoDBNamespaceRecords(IMongoDatabase database) : INamesp
     }
 
     /// <inheritdoc/>
-    public Task<bool> HoldsJobs(CancellationToken cancellationToken) =>
-        database.GetCollection<BsonDocument>(WellKnownCollectionNames.Jobs).Find(FilterDefinition<BsonDocument>.Empty).AnyAsync(cancellationToken);
+    public Task<bool> HoldsJobs(string collection, CancellationToken cancellationToken) =>
+        database.GetCollection<BsonDocument>(collection).Find(FilterDefinition<BsonDocument>.Empty).AnyAsync(cancellationToken);
 
     /// <inheritdoc/>
     public async Task Record(NamespaceRecord record, CancellationToken cancellationToken)

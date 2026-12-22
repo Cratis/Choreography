@@ -11,10 +11,13 @@ public class when_naming_collections_for_a_namespace : Specification
 
     [Fact] void should_keep_the_persisted_job_collection_name() => _names.Jobs.ShouldEqual("jobs-b534ce16ac9c8b36823f39a395ce8e0e");
 
+    [Fact]
+    void should_distinguish_the_boundary_between_scope_and_namespace() =>
+        (JobsCollectionNames.For("a", "bc") == JobsCollectionNames.For("ab", "c")).ShouldBeFalse();
+
     [Theory]
-    [InlineData("a", "bc", "ab", "c")]
-    [InlineData(null, "bc", "", "bc")]
-    [InlineData("a", null, "a", "")]
-    void should_distinguish_pairs(string? leftScope, string? leftNamespace, string? rightScope, string? rightNamespace) =>
-        (JobsCollectionNames.For(leftScope, leftNamespace) == JobsCollectionNames.For(rightScope, rightNamespace)).ShouldBeFalse();
+    [InlineData(null, "bc")]
+    [InlineData("a", null)]
+    void should_treat_null_and_empty_parts_as_the_same_key(string? scope, string? @namespace) =>
+        (JobsCollectionNames.For(scope, @namespace) == JobsCollectionNames.For(scope ?? string.Empty, @namespace ?? string.Empty)).ShouldBeTrue();
 }

@@ -16,11 +16,12 @@ internal interface INamespaceRecords
     Task<IReadOnlyList<NamespaceRecord>> ReadAll(CancellationToken cancellationToken);
 
     /// <summary>
-    /// Checks whether the database already holds any jobs.
+    /// Checks whether a jobs collection already holds any jobs.
     /// </summary>
+    /// <param name="collection">The jobs collection to check.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
-    /// <returns>Whether there are any jobs in the database.</returns>
-    Task<bool> HoldsJobs(CancellationToken cancellationToken);
+    /// <returns>Whether there are any jobs in the collection.</returns>
+    Task<bool> HoldsJobs(string collection, CancellationToken cancellationToken);
 
     /// <summary>
     /// Records a namespace if it is not already recorded.

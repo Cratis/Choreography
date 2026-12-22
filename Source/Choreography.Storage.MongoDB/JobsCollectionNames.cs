@@ -69,9 +69,9 @@ internal sealed record JobsCollectionNames
     /// Gets the collection names for the given scope and namespace.
     /// </summary>
     /// <remarks>
-    /// This is a persisted contract: write scope, then namespace, each as a signed 32-bit big-endian UTF-8
-    /// byte count (-1 for null), followed by the UTF-8 bytes. The suffix is a hyphen and the first 16 bytes
-    /// of the SHA-256 digest as lowercase hexadecimal.
+    /// This is a persisted contract: normalize null to empty in both scope and namespace. Write scope, then namespace,
+    /// each as a signed 32-bit big-endian UTF-8 byte count followed by the UTF-8 bytes. The suffix is a hyphen and the
+    /// first 16 bytes of the SHA-256 digest as lowercase hexadecimal.
     /// </remarks>
     /// <param name="scope">The storage scope.</param>
     /// <param name="namespace">The effective namespace.</param>
@@ -89,12 +89,9 @@ internal sealed record JobsCollectionNames
     static void Append(IncrementalHash hash, string? part)
     {
         Span<byte> length = stackalloc byte[sizeof(int)];
-        var bytes = part is null ? null : _utf8.GetBytes(part);
-        BinaryPrimitives.WriteInt32BigEndian(length, bytes?.Length ?? -1);
+        var bytes = _utf8.GetBytes(part ?? string.Empty);
+        BinaryPrimitives.WriteInt32BigEndian(length, bytes.Length);
         hash.AppendData(length);
-        if (bytes is not null)
-        {
-            hash.AppendData(bytes);
-        }
+        hash.AppendData(bytes);
     }
 }

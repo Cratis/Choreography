@@ -7,5 +7,5 @@ namespace Cratis.Choreography.Storage.MongoDB;
 /// Identifies the namespace that can access all legacy jobs in the default collections of a shared database.
 /// </summary>
 /// <param name="Scope">The owner's storage scope.</param>
-/// <param name="Namespace">The owner's effective namespace.</param>
+/// <param name="Namespace">The owner's namespace. Its spelling is resolved in the same way as a storage claim.</param>
 public sealed record LegacyJobsOwner(string? Scope, string? Namespace);

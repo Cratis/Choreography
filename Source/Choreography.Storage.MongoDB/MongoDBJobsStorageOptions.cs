@@ -20,21 +20,32 @@ public class MongoDBJobsStorageOptions
     public Func<string, string, string>? DatabaseNameResolver { get; set; }
 
     /// <summary>
-    /// Gets the names of jobs databases that isolate each scope and namespace in separate collections.
+    /// Gets the names of jobs databases that are known to hold the jobs of more than one tenant.
     /// </summary>
     /// <remarks>
-    /// Applies with or without ITenancy. When the host registers ITenancy, a namespace of another tenant is
-    /// refused with <see cref="NamespaceCollisionRefused"/> unless the database is listed here. Names are compared
-    /// ignoring case, as MongoDB does.
+    /// Applies only when the host registers ITenancy. Each jobs database has one owning namespace, and a
+    /// namespace of another tenant is refused with <see cref="NamespaceCollisionRefused"/>. A database listed here
+    /// keeps serving every namespace that reaches it and logs an error for each other tenant, so jobs written before
+    /// the owner was recorded are not stranded. Names are compared ignoring case, as MongoDB does.
+    /// Set <see cref="SeparateNamespacesInSharedDatabases"/> to use separate collections in the listed databases instead.
     /// </remarks>
     public IList<string> SharedDatabases { get; } = [];
+
+    /// <summary>
+    /// Gets or sets whether databases in <see cref="SharedDatabases"/> use separate collections per scope and namespace.
+    /// </summary>
+    /// <remarks>
+    /// Defaults to <see langword="false"/>. When enabled, separation applies to listed databases even without ITenancy.
+    /// </remarks>
+    public bool SeparateNamespacesInSharedDatabases { get; set; }
 
     /// <summary>
     /// Gets the one namespace per shared database that keeps using its default collections, by database name.
     /// </summary>
     /// <remarks>
-    /// Defaults to empty. Unassigned legacy jobs are kept but not run. Database names are compared ignoring case,
-    /// as MongoDB does. Entries for databases not listed in <see cref="SharedDatabases"/> have no effect.
+    /// Defaults to empty. Without an owner, jobs in the default collections are kept but not visible to any namespace.
+    /// Database names are compared ignoring case, as MongoDB does. Entries have no effect when
+    /// <see cref="SeparateNamespacesInSharedDatabases"/> is false or the database is not listed in <see cref="SharedDatabases"/>.
     /// </remarks>
     public IDictionary<string, LegacyJobsOwner> LegacyJobsOwners { get; } = new Dictionary<string, LegacyJobsOwner>(DatabaseNameComparer.Instance);
 

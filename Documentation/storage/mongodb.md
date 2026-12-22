@@ -77,23 +77,39 @@ and no namespace is admitted.
   each claimant is refused while a claimant of another tenant is on record. List the database in `SharedDatabases` to
   keep serving it.
 
-  Before upgrading, follow the [shared database upgrade steps](../upgrading/mixed-release-clusters.md#jobs-databases-already-shared-by-several-tenants).
-  An unlisted database still refuses namespaces from other tenants.
-- A database listed in `MongoDBJobsStorageOptions.SharedDatabases` keeps each scope and namespace in separate
-  collections, with or without `ITenancy`. Each collection name has a hyphen followed by 32 lowercase hexadecimal
-  characters derived from the scope and namespace. The Information log maps the suffix back to the scope and
-  namespace. Housing more namespaces in a database adds collections and indexes for each one.
+  An unlisted database still refuses namespaces from other tenants. By default, a listed database keeps admitting
+  namespaces from other tenants to the same collections and logs an Error:
 
-  Jobs written to the default collections before this separation are kept unchanged but are not run. If no legacy
-  owner is set, an Error identifies the database once per process when it finds those jobs. To use those collections
-  again, set `MongoDBJobsStorageOptions.LegacyJobsOwners[databaseName]` to a `LegacyJobsOwner` with the scope and
-  effective namespace that should run them. If the requested namespace appears in the requested database name but
-  is spelled differently in the existing name, use the existing spelling when it resolves to the same tenant or
-  when the host has no `ITenancy`. Otherwise use the requested namespace. Assign the owner only after stopping all
-  old silos: the owner sees **all** jobs in the default collections, regardless of who wrote them.
+  > Database '{Database}' already holds jobs of namespace '{Namespace}' in scope '{Scope}' and namespace '{OtherNamespace}' in scope '{OtherScope}'. It is still served so no job is stranded. Set MongoDBJobsStorageOptions.DatabaseNameResolver to return distinct database names for them.
 
-Without `ITenancy`, two namespaces mapped to the same unlisted database are not isolated. List the database in
-`SharedDatabases` or make `DatabaseNameResolver` return names that MongoDB treats as distinct.
+## Separate namespaces in a shared database
+
+Set `SeparateNamespacesInSharedDatabases` to `true` to separate jobs by scope and namespace in databases listed in
+`SharedDatabases`. The setting defaults to `false`. Follow the [cutover steps](../upgrading/mixed-release-clusters.md#jobs-databases-already-shared-by-several-tenants)
+before enabling it. Without `ITenancy`, jobs that map to one database share collections unless it is listed and
+separation is enabled.
+
+Each separate collection name ends in a hyphen and 32 lowercase hexadecimal characters derived from the scope and
+namespace. Null and empty key elements are equivalent. The Information log maps the suffix to the scope and namespace.
+Each partition adds its own collections and indexes.
+
+Casings converge only when the requested database name contains the namespace and the existing database name supplies
+its spelling. With `ITenancy`, the two spellings must also resolve to the same tenant. Without `ITenancy`, the existing
+spelling is used without that check. A constant resolver, or a lowercasing resolver with an already lowercase database
+name, leaves `Acme` and `acme` in separate partitions even for one tenant.
+
+### Keep access to jobs in the default collections
+
+When separation is enabled, default collections stay in MongoDB. Set `LegacyJobsOwners[databaseName]` to the
+`LegacyJobsOwner` (scope and namespace) that should use them. The configured namespace follows the same casing rule
+and treats null and empty the same. The owner sees **all** jobs in the default collections, regardless of who wrote
+them. Other namespaces use their separate collections. Without an owner, no namespace sees the default collections.
+`LegacyJobsOwners` has no effect for unlisted databases or while separation is disabled.
+
+Before adding, changing or removing an owner, finish or copy the affected jobs and stop all silos using the database
+before applying the change. An owner stops reading its separate collections when it switches to the defaults; the
+former owner stops reading the defaults when it loses ownership. These changes do not move or delete any records.
+For the Error and Warning messages and what to do about them, see [Troubleshooting](../reference/troubleshooting.md#storage).
 
 ## Options for jobs storage
 

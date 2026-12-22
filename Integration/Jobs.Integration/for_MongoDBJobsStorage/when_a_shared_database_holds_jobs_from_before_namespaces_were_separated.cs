@@ -70,7 +70,11 @@ public class when_a_shared_database_holds_jobs_from_before_namespaces_were_separ
     MongoDBJobsStorage NewStorage(bool shared, LegacyJobsOwner? legacyOwner = null)
     {
         var services = JobsClusterFixture.Shared.Services;
-        var options = new MongoDBJobsStorageOptions { DatabaseNameResolver = (_, _) => _database };
+        var options = new MongoDBJobsStorageOptions
+        {
+            DatabaseNameResolver = (_, _) => _database,
+            SeparateNamespacesInSharedDatabases = shared
+        };
         if (shared)
         {
             options.SharedDatabases.Add(_database);

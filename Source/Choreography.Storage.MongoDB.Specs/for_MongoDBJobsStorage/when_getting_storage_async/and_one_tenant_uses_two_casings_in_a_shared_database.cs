@@ -13,6 +13,8 @@ public class and_one_tenant_uses_two_casings_in_a_shared_database : given.a_jobs
 
     protected override IReadOnlyList<string> SharedDatabases => ["app+jobs+acme"];
 
+    protected override bool SeparateNamespaces => true;
+
     protected override ITenancy Tenancy
     {
         get
@@ -26,7 +28,7 @@ public class and_one_tenant_uses_two_casings_in_a_shared_database : given.a_jobs
     async Task Because()
     {
         var first = await _storage.GetForAsync("app", "Acme");
-        var second = _storage.GetFor("app", "acme");
+        var second = await _storage.GetForAsync("app", "acme");
         _sameStorage = ReferenceEquals(first, second);
     }
 

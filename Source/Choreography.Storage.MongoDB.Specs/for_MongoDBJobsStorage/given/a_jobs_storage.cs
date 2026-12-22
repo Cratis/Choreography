@@ -6,6 +6,7 @@ using Cratis.Choreography.Storage.MongoDB.Serialization;
 using Cratis.Choreography.Tenancy;
 using Microsoft.Extensions.Options;
 using MongoDB.Driver;
+using MongoDB.Driver.Core.Clusters;
 
 namespace Cratis.Choreography.Storage.MongoDB.for_MongoDBJobsStorage.given;
 
@@ -25,15 +26,22 @@ public class a_jobs_storage : Specification
 
     protected virtual bool HoldsJobs => false;
 
+    protected virtual bool HoldsSeparateJobs => false;
+
     private protected virtual IReadOnlyList<NamespaceRecord> ExistingRecords => [];
 
     protected virtual IReadOnlyList<string> SharedDatabases => [];
+
+    protected virtual bool SeparateNamespaces => false;
+
+    protected virtual IReadOnlyDictionary<string, LegacyJobsOwner> LegacyJobsOwners => new Dictionary<string, LegacyJobsOwner>(StringComparer.Ordinal);
 
     IServiceProvider _services;
 
     void Establish()
     {
         _client = Substitute.For<IMongoClient>();
+        _client.Cluster.Returns(Substitute.For<ICluster>());
         _client.ListDatabaseNames(Arg.Any<CancellationToken>()).Returns(_ => DatabaseNamesCursor());
         _client.ListDatabaseNamesAsync(Arg.Any<CancellationToken>()).Returns(_ => DatabaseNamesCursor());
         _client.GetDatabase(Arg.Any<string>(), Arg.Any<MongoDatabaseSettings>()).Returns(call =>
@@ -47,7 +55,7 @@ public class a_jobs_storage : Specification
         var tenancy = Tenancy;
         _services = Substitute.For<IServiceProvider>();
         _services.GetService(typeof(ITenancy)).Returns(tenancy);
-        _namespaceRecords = new(ExistingRecords, HoldsJobs);
+        _namespaceRecords = new(ExistingRecords, HoldsJobs, HoldsSeparateJobs);
         _logger = new RecordingLogger();
         _storage = AnotherSilo();
     }
@@ -58,10 +66,18 @@ public class a_jobs_storage : Specification
     /// <returns>The new storage.</returns>
     protected MongoDBJobsStorage AnotherSilo()
     {
-        var options = new MongoDBJobsStorageOptions { DatabaseNameResolver = Resolver };
+        var options = new MongoDBJobsStorageOptions
+        {
+            DatabaseNameResolver = Resolver,
+            SeparateNamespacesInSharedDatabases = SeparateNamespaces
+        };
         foreach (var database in SharedDatabases)
         {
             options.SharedDatabases.Add(database);
+        }
+        foreach (var (database, owner) in LegacyJobsOwners)
+        {
+            options.LegacyJobsOwners.Add(database, owner);
         }
 
         return new(

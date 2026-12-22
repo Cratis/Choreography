@@ -35,7 +35,11 @@ public class when_namespaces_share_a_database : Specification
     async Task Establish()
     {
         var services = JobsClusterFixture.Shared.Services;
-        var options = new MongoDBJobsStorageOptions { DatabaseNameResolver = (_, _) => _database };
+        var options = new MongoDBJobsStorageOptions
+        {
+            DatabaseNameResolver = (_, _) => _database,
+            SeparateNamespacesInSharedDatabases = true
+        };
         options.SharedDatabases.Add(_database);
         var storage = new MongoDBJobsStorage(
             _client,
@@ -82,7 +86,7 @@ public class when_namespaces_share_a_database : Specification
     [Theory]
     [InlineData(false, "second")]
     [InlineData(true, "other scope")]
-    void should_list_only_its_job(bool otherScope, string name) => Contents(otherScope).Jobs.Select(job => job.Details.Value).ShouldEqual([name]);
+    void should_list_only_its_job(bool otherScope, string name) => Contents(otherScope).Jobs.Single().Details.Value.ShouldEqual(name);
 
     [Theory]
     [InlineData(false, "second")]
@@ -105,7 +109,7 @@ public class when_namespaces_share_a_database : Specification
     [Theory]
     [InlineData(false, "second")]
     [InlineData(true, "other scope")]
-    void should_keep_its_own_plan(bool otherScope, string name) => Contents(otherScope).Plan.Select(step => step.RequestJson).ShouldEqual([name]);
+    void should_keep_its_own_plan(bool otherScope, string name) => Contents(otherScope).Plan.Single().RequestJson.ShouldEqual(name);
 
     [Theory]
     [InlineData(false, 2)]
@@ -115,7 +119,7 @@ public class when_namespaces_share_a_database : Specification
     [Theory]
     [InlineData(false, 2)]
     [InlineData(true, 3)]
-    void should_keep_its_own_evidence(bool otherScope, int stage) => Contents(otherScope).Evidence.ShouldEqual([new JobStepEvidenceCount(new(stage), 1, 1)]);
+    void should_keep_its_own_evidence(bool otherScope, int stage) => Contents(otherScope).Evidence.Single().ShouldEqual(new JobStepEvidenceCount(new(stage), 1, 1));
 
     Task Destroy() => _client.DropDatabaseAsync(_database, CancellationToken.None);
 
