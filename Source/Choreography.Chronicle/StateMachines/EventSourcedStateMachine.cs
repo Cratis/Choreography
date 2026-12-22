@@ -25,7 +25,7 @@ namespace Cratis.Choreography.Chronicle.StateMachines;
 /// with model-bound projection attributes on <typeparamref name="TModel"/>, or in <see cref="DefineProjection"/> - and
 /// the state machine only ever reads it. The current state is derived from the model by <see cref="ResolveState"/> whenever
 /// the grain activates. Nothing is persisted unless <see cref="EventSourcedStateMachinesOptions.RecordEntries"/> is enabled,
-/// in which case the last successful entry is recorded separately from the model.
+/// in which case the state after the last successful delivery or application transition is recorded separately from the model.
 /// </para>
 /// <para>
 /// The grain key is a <see cref="StateMachineKey"/> - the event store, namespace and event source the state machine
@@ -48,12 +48,7 @@ public abstract class EventSourcedStateMachine<TModel> : StateMachine<TModel>, I
     ILogger? _logger;
     StateMachineEntries? _entries;
     long? _delivered;
-    string? _enteringState;
     bool _activatedByDelivery;
-    bool _continuedDelivery;
-    bool _resumingRecordedEntry;
-    bool _transitionsEvaluated;
-    bool _isRefreshing;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="EventSourcedStateMachine{TModel}"/> class.
@@ -85,11 +80,9 @@ public abstract class EventSourcedStateMachine<TModel> : StateMachine<TModel>, I
     protected TModel? Model => State;
 
     /// <inheritdoc/>
-    protected sealed override string? EntryKey => _delivered is { } number && _enteringState is { } state
-        ? string.Create(CultureInfo.InvariantCulture, $"{Identity.Type}/{Identity.Key}/{state}/{number}")
+    protected sealed override string? GetEntryKey(IState<TModel> state) => _delivered is { } number
+        ? string.Create(CultureInfo.InvariantCulture, $"{Identity.Type}/{Identity.Key}/{state.GetType().FullName}/{number}")
         : null;
-
-    bool CanRecordEntry => State is not StateMachineState && IsInActiveState;
 
     /// <inheritdoc/>
     public override Task OnActivateAsync(CancellationToken cancellationToken)
@@ -123,9 +116,6 @@ public abstract class EventSourcedStateMachine<TModel> : StateMachine<TModel>, I
             return;
         }
 
-        // Refused before anything changes, so that the delivery that is running keeps its context and its activation.
-        ThrowIfBusy(_isRefreshing || IsTransitioning);
-        _isRefreshing = true;
         try
         {
             await RefreshAndRecordEntries(refresh.EventType, refresh.GetContext(), entries);
@@ -138,10 +128,6 @@ public abstract class EventSourcedStateMachine<TModel> : StateMachine<TModel>, I
         finally
         {
             _delivered = null;
-            _enteringState = null;
-            _resumingRecordedEntry = false;
-            _transitionsEvaluated = false;
-            _isRefreshing = false;
         }
     }
 
@@ -236,12 +222,12 @@ public abstract class EventSourcedStateMachine<TModel> : StateMachine<TModel>, I
         }
 
         await _entries.Read();
-        if (_entries.State == stateType.FullName && !_entries.HasUnfinishedDelivery)
+        if (_entries.State == stateType.FullName)
         {
             return StateActivation.Resume;
         }
 
-        if (!_entries.Exists && CanEnterWithoutDelivery())
+        if (!_entries.Exists && Model is not null && !_activatedByDelivery && _delivered is null)
         {
             return StateActivation.Enter;
         }
@@ -251,9 +237,9 @@ public abstract class EventSourcedStateMachine<TModel> : StateMachine<TModel>, I
     }
 
     /// <inheritdoc/>
-    protected sealed override async Task ExecuteTransition(Func<Task> transition)
+    protected sealed override async Task ExecuteTransition(Func<Task<bool>> transition)
     {
-        if (_entries is not { } entries || State is StateMachineState)
+        if (_entries is not { } entries || State is StateMachineState || _delivered.HasValue)
         {
             await base.ExecuteTransition(transition);
             return;
@@ -262,56 +248,15 @@ public abstract class EventSourcedStateMachine<TModel> : StateMachine<TModel>, I
         try
         {
             await entries.Read();
-            await base.ExecuteTransition(transition);
+            if (await transition())
+            {
+                await RecordCurrentState(entries);
+            }
         }
-        catch when (_delivered is null)
+        catch
         {
-            // Refresh already retires the activation if it owns the transition.
             DeactivateOnIdle();
             throw;
-        }
-    }
-
-    /// <inheritdoc/>
-    protected sealed override async Task<bool> ShouldExecuteEntryActions(IState<TModel> state)
-    {
-        if (_entries is null || !CanRecordEntry)
-        {
-            return true;
-        }
-
-        _enteringState = state.GetType().FullName;
-        await _entries.Read();
-        if (_resumingRecordedEntry)
-        {
-            // Only the recorded entry itself is skipped. An entry its running actions request is a new one.
-            _resumingRecordedEntry = false;
-            _continuedDelivery = true;
-            return false;
-        }
-
-        if (_delivered is not { } number || _continuedDelivery)
-        {
-            return true;
-        }
-
-        if (_entries.IsUnfinished(number) && _entries.State == _enteringState)
-        {
-            // The durable entry succeeded; continue with running actions in the context of this delivery.
-            _continuedDelivery = true;
-            return false;
-        }
-
-        return !_entries.Covers(number);
-    }
-
-    /// <inheritdoc/>
-    protected sealed override async Task OnEntered(IState<TModel> state)
-    {
-        if (_entries is not null && CanRecordEntry)
-        {
-            await _entries.Write(state.GetType().FullName!, _delivered, ResolveActivationState().FullName!, _transitionsEvaluated);
-            _continuedDelivery = _delivered.HasValue;
         }
     }
 
@@ -329,85 +274,36 @@ public abstract class EventSourcedStateMachine<TModel> : StateMachine<TModel>, I
 
         var number = checked((long)context.SequenceNumber.Value);
         _delivered = number;
-        _continuedDelivery = false;
         await entries.Read();
-        var covered = entries.Covers(number);
-        if (!covered && IsAwaitingEntry && ResolveActivationState() != (await GetCurrentState()).GetType())
+        if (entries.Covers(number))
+        {
+            await OnModelChanged(previous, current, context);
+            _logger?.EntryAlreadyRecorded(number);
+            return;
+        }
+
+        if (IsAwaitingEntry && ResolveActivationState() != (await GetCurrentState()).GetType())
         {
             await EnterResolvedState();
         }
 
         await OnModelChanged(previous, current, context);
-        if (covered && !_continuedDelivery)
-        {
-            _logger?.EntryAlreadyRecorded(number);
-            return;
-        }
+        await ApplyTransitionsFor(eventType);
 
-        _transitionsEvaluated = entries.IsUnfinished(number) && entries.TransitionsEvaluated;
-        if (!await ResumeRecordedEntry(entries) || !_transitionsEvaluated)
-        {
-            _transitionsEvaluated = true;
-            await ApplyTransitionsFor(eventType);
-        }
-
-        if (await IsEntryDue(entries, number))
+        if (IsAwaitingEntry && (Model is not null || entries.Exists))
         {
             await CompleteEntry();
         }
 
-        // A transition requested by someone else may be holding one this delivery requested, and could still fail.
-        ThrowIfBusy(IsTransitioning);
-        await entries.Finish(number);
+        await RecordCurrentState(entries, number);
     }
 
-    bool CanEnterWithoutDelivery() => Model is not null && !_activatedByDelivery && _delivered is null;
-
-    void ThrowIfBusy(bool isBusy)
+    async Task RecordCurrentState(StateMachineEntries entries, long? number = null)
     {
-        if (isBusy)
+        if (!IsAwaitingEntry && IsInActiveState && State is not StateMachineState)
         {
-            throw new StateMachineIsBusy(GetType(), Key);
+            await entries.Write((await GetCurrentState()).GetType().FullName!, number);
         }
-    }
-
-    /// <summary>
-    /// Continues an unfinished delivery from the entry it recorded last, whether this is its retry or a newer delivery.
-    /// </summary>
-    /// <param name="entries">The recorded entries.</param>
-    /// <returns>True if it continued, false if there is nothing to continue or the model has moved to another state since.</returns>
-    async Task<bool> ResumeRecordedEntry(StateMachineEntries entries)
-    {
-        if (!IsAwaitingEntry || !CanRecordEntry || !entries.HasUnfinishedDelivery)
-        {
-            return false;
-        }
-
-        var resolvedState = (await GetCurrentState()).GetType().FullName;
-        if (resolvedState != entries.State)
-        {
-            var recordedState = (await GetStates()).FirstOrDefault(state => state.GetType().FullName == entries.State);
-            if (recordedState is null || resolvedState != entries.ResolvedState)
-            {
-                return false;
-            }
-
-            await AwaitEntryOf(recordedState.GetType());
-        }
-
-        _resumingRecordedEntry = true;
-        await CompleteEntry();
-        return true;
-    }
-
-    async Task<bool> IsEntryDue(StateMachineEntries entries, long number)
-    {
-        if (!IsAwaitingEntry || !CanRecordEntry || (Model is null && !entries.Exists))
-        {
-            return false;
-        }
-
-        return entries.IsUnfinished(number) || (await GetCurrentState()).GetType().FullName != entries.State;
     }
 
     async Task ApplyTransitionsFor(Type eventType)

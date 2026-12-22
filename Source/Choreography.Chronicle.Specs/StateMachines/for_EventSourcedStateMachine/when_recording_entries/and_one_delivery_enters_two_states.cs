@@ -17,5 +17,6 @@ public class and_one_delivery_enters_two_states : given.a_subscription_with_reco
     async Task Because() => await Deliver<LineAdded>(1);
 
     [Fact] void should_complete_both_entries() => _journal.Actions.ShouldEqual(["Active.entry", "Active.running", "Active.exit", "Paused.entry", "Paused.running"]);
+    [Fact] void should_only_write_one_record() => _storage.Writes.ShouldEqual(1);
     [Fact] void should_record_the_last_state() => _storage.Recorded!.State.ShouldEqual(typeof(SubscriptionMachine.Paused).FullName);
 }

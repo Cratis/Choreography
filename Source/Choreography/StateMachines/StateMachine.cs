@@ -26,6 +26,7 @@ public abstract class StateMachine<TStoredState> : Grain<TStoredState>, IStateMa
     IState<TStoredState> _currentState = _noOpState;
     long _entryGeneration;
     bool _isLeaving;
+    bool _isTransitioning;
     ILogger<StateMachine<TStoredState>>? _logger;
     GrainIdentity? _identity;
     StateMachineControl? _control;
@@ -74,14 +75,11 @@ public abstract class StateMachine<TStoredState> : Grain<TStoredState>, IStateMa
     protected bool IsAwaitingEntry { get; private set; }
 
     /// <summary>
-    /// Gets whether a transition, or one requested while it ran, is still running.
+    /// Gets the deduplication key for the entry actions of the given state, or null when no key is available.
     /// </summary>
-    protected bool IsTransitioning { get; private set; }
-
-    /// <summary>
-    /// Gets the deduplication key for the current entry actions, or null when no key is available.
-    /// </summary>
-    protected virtual string? EntryKey => null;
+    /// <param name="state">The state being entered.</param>
+    /// <returns>The entry key, if available.</returns>
+    protected virtual string? GetEntryKey(IState<TStoredState> state) => null;
 
     /// <inheritdoc/>
     public override async Task OnActivateAsync(CancellationToken cancellationToken)
@@ -246,20 +244,6 @@ public abstract class StateMachine<TStoredState> : Grain<TStoredState>, IStateMa
         State is StateMachineState { CurrentState.Length: > 0 } ? StateActivation.Resume : StateActivation.Enter);
 
     /// <summary>
-    /// Checks whether the entry actions are due, before executing any of them.
-    /// </summary>
-    /// <param name="state">The state being entered.</param>
-    /// <returns>True to execute the entry actions; otherwise, false.</returns>
-    protected virtual Task<bool> ShouldExecuteEntryActions(IState<TStoredState> state) => Task.FromResult(true);
-
-    /// <summary>
-    /// Called after the entry actions have succeeded and before the running actions begin.
-    /// </summary>
-    /// <param name="state">The state that was entered.</param>
-    /// <returns>Awaitable task.</returns>
-    protected virtual Task OnEntered(IState<TStoredState> state) => Task.CompletedTask;
-
-    /// <summary>
     /// Installs the resolved state and runs the actions selected by <see cref="ResolveActivation"/>.
     /// </summary>
     /// <param name="cancellationToken">Cancellation token for the transition.</param>
@@ -273,54 +257,33 @@ public abstract class StateMachine<TStoredState> : Grain<TStoredState>, IStateMa
     }
 
     /// <summary>
-    /// Installs a state without running any of its actions, leaving its entry waiting for <see cref="CompleteEntry"/>.
-    /// </summary>
-    /// <param name="stateType">The type of state to install.</param>
-    /// <param name="cancellationToken">Cancellation token for the transition.</param>
-    /// <returns>Awaitable task.</returns>
-    /// <exception cref="UnknownStateTypeInStateMachine">Thrown when <paramref name="stateType"/> is not one of the states of this state machine.</exception>
-    protected async Task AwaitEntryOf(Type stateType, CancellationToken cancellationToken = default)
-    {
-        ThrowIfUnknownStateType(stateType);
-        await PerformTransition(stateType, _entryGeneration, StateActivation.Await, cancellationToken);
-    }
-
-    /// <summary>
     /// Completes a waiting entry and runs its running actions, then drains transitions requested by those actions.
     /// </summary>
     /// <param name="cancellationToken">Cancellation token for the entry and any queued transitions.</param>
     /// <returns>Awaitable task.</returns>
     protected async Task CompleteEntry(CancellationToken cancellationToken = default)
     {
-        if (!IsAwaitingEntry || IsTransitioning)
+        if (!IsAwaitingEntry || _isTransitioning)
         {
             return;
         }
 
-        await ExecuteAndDrain(EnterAndRun, cancellationToken);
-
-        async Task EnterAndRun()
+        await ExecuteAndDrain(async () =>
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (await ShouldExecuteEntryActions(_currentState))
-            {
-                await ExecuteActions(_currentState, StateActionPhase.Entry, cancellationToken);
-                cancellationToken.ThrowIfCancellationRequested();
-                await OnEntered(_currentState);
-            }
-
+            await ExecuteActions(_currentState, StateActionPhase.Entry, cancellationToken);
             IsAwaitingEntry = false;
             cancellationToken.ThrowIfCancellationRequested();
             await ExecuteActions(_currentState, StateActionPhase.Running, cancellationToken);
-        }
+        }, StateActivation.Enter, cancellationToken);
     }
 
     /// <summary>
     /// Runs an admitted transition or a waiting entry, including any transitions its actions request.
     /// </summary>
-    /// <param name="transition">The transition and its queued work to run once, awaiting its completion.</param>
+    /// <param name="transition">Runs the work and reports whether any state completed entry.</param>
     /// <returns>Awaitable task that propagates the transition's failure to its caller.</returns>
-    protected virtual Task ExecuteTransition(Func<Task> transition) => transition();
+    protected virtual Task ExecuteTransition(Func<Task<bool>> transition) => transition();
 
     /// <summary>
     /// Method that gets called before entering a state.
@@ -353,7 +316,7 @@ public abstract class StateMachine<TStoredState> : Grain<TStoredState>, IStateMa
     async Task PerformTransition(Type stateType, long admissionGeneration, StateActivation activation = StateActivation.Enter, CancellationToken cancellationToken = default)
     {
         _logger?.TransitioningTo(stateType);
-        if (IsTransitioning)
+        if (_isTransitioning)
         {
             if (_isLeaving)
             {
@@ -363,18 +326,20 @@ public abstract class StateMachine<TStoredState> : Grain<TStoredState>, IStateMa
             return;
         }
 
-        await ExecuteAndDrain(() => PerformSingleTransition(stateType, activation, cancellationToken), cancellationToken);
+        await ExecuteAndDrain(() => PerformSingleTransition(stateType, activation, cancellationToken), activation, cancellationToken);
     }
 
-    async Task ExecuteAndDrain(Func<Task> transition, CancellationToken cancellationToken)
+    async Task ExecuteAndDrain(Func<Task> transition, StateActivation activation, CancellationToken cancellationToken)
     {
-        IsTransitioning = true;
+        _isTransitioning = true;
         try
         {
             await ExecuteTransition(async () =>
             {
                 await transition();
+                var generation = _entryGeneration;
                 await DrainTransitions(cancellationToken);
+                return activation == StateActivation.Enter || _entryGeneration != generation;
             });
         }
         finally
@@ -401,7 +366,7 @@ public abstract class StateMachine<TStoredState> : Grain<TStoredState>, IStateMa
         // A failed drain aborts all remaining in-memory admissions. Never replay them on an unrelated request.
         _scheduledTransitions.Clear();
         _isLeaving = false;
-        IsTransitioning = false;
+        _isTransitioning = false;
     }
 
     async Task PerformSingleTransition(Type stateType, StateActivation activation, CancellationToken cancellationToken)
@@ -432,8 +397,7 @@ public abstract class StateMachine<TStoredState> : Grain<TStoredState>, IStateMa
         await OnBeforeEnteringState(_currentState);
         cancellationToken.ThrowIfCancellationRequested();
         State = await _currentState.OnEnter(State);
-        var enters = activation == StateActivation.Enter && await ShouldExecuteEntryActions(_currentState);
-        if (enters)
+        if (activation == StateActivation.Enter)
         {
             await ExecuteActions(_currentState, StateActionPhase.Entry, cancellationToken);
         }
@@ -458,11 +422,6 @@ public abstract class StateMachine<TStoredState> : Grain<TStoredState>, IStateMa
 
         IsAwaitingEntry = activation == StateActivation.Await;
         cancellationToken.ThrowIfCancellationRequested();
-        if (enters)
-        {
-            await OnEntered(_currentState);
-        }
-
         if (!IsAwaitingEntry)
         {
             await ExecuteActions(_currentState, StateActionPhase.Running, cancellationToken);
@@ -491,7 +450,7 @@ public abstract class StateMachine<TStoredState> : Grain<TStoredState>, IStateMa
             {
                 StateMachine = _control,
                 State = State,
-                EntryKey = phase == StateActionPhase.Entry ? EntryKey : null
+                EntryKey = phase == StateActionPhase.Entry ? GetEntryKey(state) : null
             };
 
             var result = await action.Execute(context, cancellationToken);

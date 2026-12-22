@@ -1,6 +1,8 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
+using Cratis.Types;
+
 namespace Cratis.Choreography.Chronicle.StateMachines;
 
 /// <summary>
@@ -38,4 +40,14 @@ public class EventSourcedStateMachinesOptions
     /// Gets or sets how often a materialized model is checked while waiting for it to catch up. Defaults to 50 milliseconds.
     /// </summary>
     public TimeSpan ModelCatchUpPollInterval { get; set; } = TimeSpan.FromMilliseconds(50);
+
+    /// <summary>
+    /// Gets the state machine types registered explicitly or by discovery.
+    /// </summary>
+    /// <param name="types">The type discovery service.</param>
+    /// <returns>The registered types.</returns>
+    internal IEnumerable<Type> GetStateMachineTypes(ITypes? types) =>
+        (Discover && types is not null ? types.All.Where(EventSourcedStateMachineInspector.IsEventSourcedStateMachine) : [])
+            .Concat(StateMachines)
+            .Distinct();
 }

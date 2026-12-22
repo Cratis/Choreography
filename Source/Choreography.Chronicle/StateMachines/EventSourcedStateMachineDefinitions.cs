@@ -22,9 +22,7 @@ public class EventSourcedStateMachineDefinitions(
 {
     readonly Lazy<IReadOnlyList<EventSourcedStateMachineDefinition>> _definitions = new(() =>
     [
-        .. (options.Value.Discover ? types.All.Where(EventSourcedStateMachineInspector.IsEventSourcedStateMachine) : [])
-            .Concat(options.Value.StateMachines)
-            .Distinct()
+        .. options.Value.GetStateMachineTypes(types)
             .Select(type => EventSourcedStateMachineInspector.Inspect(type, artifacts))
     ]);
 

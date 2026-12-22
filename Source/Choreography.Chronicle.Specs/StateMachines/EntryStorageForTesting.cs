@@ -20,7 +20,7 @@ public class EntryStorageForTesting : IGrainStorage
     public void ReplaceRecord(Type state, long sequenceNumber)
     {
         var record = _records.Values.Single();
-        record.State = new() { State = state.FullName!, EventSequenceNumber = sequenceNumber, DeliveryFinished = true };
+        record.State = new() { State = state.FullName!, EventSequenceNumber = sequenceNumber };
         record.ETag = Guid.NewGuid().ToString();
     }
 

@@ -27,38 +27,14 @@ internal sealed class StateMachineEntries(IGrainStorage storage, string type, St
     /// </summary>
     public string? State => RecordedEntry?.State;
 
-    /// <summary>
-    /// Gets whether the recorded entry belongs to a delivery that has not finished.
-    /// </summary>
-    public bool HasUnfinishedDelivery => RecordedEntry is { EventSequenceNumber: not null, DeliveryFinished: false };
-
-    /// <summary>
-    /// Gets whether the transitions declared for the recorded delivery were evaluated before the recorded entry.
-    /// </summary>
-    public bool TransitionsEvaluated => RecordedEntry is { TransitionsEvaluated: true };
-
-    /// <summary>
-    /// Gets the state the model resolved to when the entry was recorded, or null when it is not known.
-    /// </summary>
-    public string? ResolvedState => RecordedEntry?.ResolvedState;
-
     StateMachineEntryState? RecordedEntry => _record is { RecordExists: true } record ? record.State : null;
 
     /// <summary>
-    /// Checks whether this delivery has a recorded entry but has not finished.
-    /// </summary>
-    /// <param name="sequenceNumber">The sequence number of the delivery.</param>
-    /// <returns>True when this is the unfinished delivery.</returns>
-    public bool IsUnfinished(long sequenceNumber) =>
-        RecordedEntry is { DeliveryFinished: false } entry && entry.EventSequenceNumber == sequenceNumber;
-
-    /// <summary>
-    /// Checks whether this delivery precedes the recorded entry or is the delivery that finished.
+    /// Checks whether the delivery has already been covered by a successful delivery.
     /// </summary>
     /// <param name="sequenceNumber">The sequence number of the delivery.</param>
     /// <returns>True when the delivery is already covered.</returns>
-    public bool Covers(long sequenceNumber) => RecordedEntry is { EventSequenceNumber: { } recorded } entry &&
-        (recorded > sequenceNumber || (recorded == sequenceNumber && entry.DeliveryFinished));
+    public bool Covers(long sequenceNumber) => RecordedEntry?.EventSequenceNumber >= sequenceNumber;
 
     /// <summary>
     /// Reads the record. An ETag change after the first read invalidates this activation's state.
@@ -78,50 +54,15 @@ internal sealed class StateMachineEntries(IGrainStorage storage, string type, St
     }
 
     /// <summary>
-    /// Records a successful entry without lowering the recorded event sequence number.
+    /// Records the state after successful work, keeping the previous delivery number if the work was not a delivery.
     /// </summary>
     /// <param name="state">The full name of the state.</param>
-    /// <param name="sequenceNumber">The event sequence number, or null for an entry not caused by a delivery.</param>
-    /// <param name="resolvedState">The full name of the state the model resolves to.</param>
-    /// <param name="transitionsEvaluated">Whether the transitions declared for the delivered event have been evaluated.</param>
+    /// <param name="sequenceNumber">The event sequence number, or null for work outside a delivery.</param>
     /// <returns>Awaitable task.</returns>
-    public Task Write(string state, long? sequenceNumber, string resolvedState, bool transitionsEvaluated)
+    public async Task Write(string state, long? sequenceNumber = null)
     {
-        var prior = RecordedEntry;
-        var retainDelivery = sequenceNumber is null || prior?.EventSequenceNumber > sequenceNumber;
-        return Write(new StateMachineEntryState
-        {
-            State = state,
-            EventSequenceNumber = retainDelivery ? prior?.EventSequenceNumber : sequenceNumber,
-            DeliveryFinished = retainDelivery && prior is { DeliveryFinished: true },
-            TransitionsEvaluated = retainDelivery ? prior is { TransitionsEvaluated: true } : transitionsEvaluated,
-            ResolvedState = resolvedState
-        });
-    }
-
-    /// <summary>
-    /// Finishes the recorded delivery when this delivery, or an earlier one that never came back, left it unfinished. The recorded number is kept.
-    /// </summary>
-    /// <param name="sequenceNumber">The sequence number of the delivery.</param>
-    /// <returns>Awaitable task.</returns>
-    public Task Finish(long sequenceNumber)
-    {
-        var entry = RecordedEntry;
-        return entry is { DeliveryFinished: false } && entry.EventSequenceNumber <= sequenceNumber
-            ? Write(new StateMachineEntryState
-            {
-                State = entry.State,
-                EventSequenceNumber = entry.EventSequenceNumber,
-                DeliveryFinished = true,
-                TransitionsEvaluated = entry.TransitionsEvaluated,
-                ResolvedState = entry.ResolvedState
-            })
-            : Task.CompletedTask;
-    }
-
-    async Task Write(StateMachineEntryState state)
-    {
-        var record = new GrainState<StateMachineEntryState>(state, _record?.ETag) { RecordExists = Exists };
+        var entry = new StateMachineEntryState { State = state, EventSequenceNumber = sequenceNumber ?? RecordedEntry?.EventSequenceNumber };
+        var record = new GrainState<StateMachineEntryState>(entry, _record?.ETag) { RecordExists = Exists };
         await storage.WriteStateAsync(StateName, _id, record);
         record.RecordExists = true;
         _record = record;
