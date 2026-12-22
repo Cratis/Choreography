@@ -30,7 +30,7 @@ public class and_an_application_transition_fails : given.a_subscription_with_rec
 
     [Fact] void should_retire_the_activation_and_propagate_the_original_exception()
     {
-        Assert.Same(_failure, _error);
+        ReferenceEquals(_failure, _error).ShouldBeTrue();
         _retirements.ShouldEqual(1);
     }
 

@@ -178,7 +178,8 @@ nothing and runs entry actions every time it activates.
 
 Enable [`RecordEntries`](event-sourced-hosting.md#configure-entry-recording) to remember the last completed entry
 separately from the model. If the state matches the record on reactivation and its delivery finished, only the running
-actions run. If a delivery is unfinished, activation waits for its retry, even when the states match. If the state differs
+actions run. If a delivery is unfinished, activation waits for its retry or for a newer event, even when the states match. A newer event
+continues with the running actions and does not repeat the recorded entry. If the state differs
 from a finished record, entry and running actions wait for a newer event on the machine's own event source.
 
 If there is no record yet, a plain activation in an existing model runs entry actions and records the state without

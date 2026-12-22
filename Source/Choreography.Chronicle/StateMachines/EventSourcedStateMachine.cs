@@ -51,6 +51,7 @@ public abstract class EventSourcedStateMachine<TModel> : StateMachine<TModel>, I
     string? _enteringState;
     bool _activatedByDelivery;
     bool _continuedDelivery;
+    bool _resumingAbandonedDelivery;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="EventSourcedStateMachine{TModel}"/> class.
@@ -133,6 +134,7 @@ public abstract class EventSourcedStateMachine<TModel> : StateMachine<TModel>, I
         {
             _delivered = null;
             _enteringState = null;
+            _resumingAbandonedDelivery = false;
         }
     }
 
@@ -273,6 +275,13 @@ public abstract class EventSourcedStateMachine<TModel> : StateMachine<TModel>, I
 
         _enteringState = state.GetType().FullName;
         await _entries.Read();
+        if (_resumingAbandonedDelivery)
+        {
+            // Only the recorded entry itself is skipped. An entry its running actions request is a new one.
+            _resumingAbandonedDelivery = false;
+            return _entries.State != _enteringState;
+        }
+
         if (_delivered is not { } number || _continuedDelivery)
         {
             return true;
@@ -327,6 +336,12 @@ public abstract class EventSourcedStateMachine<TModel> : StateMachine<TModel>, I
             return;
         }
 
+        if (await IsAbandonedByEarlierDelivery(entries, number))
+        {
+            _resumingAbandonedDelivery = true;
+            await CompleteEntry();
+        }
+
         await ApplyTransitionsFor(eventType);
         if (await IsEntryDue(entries, number))
         {
@@ -337,6 +352,13 @@ public abstract class EventSourcedStateMachine<TModel> : StateMachine<TModel>, I
     }
 
     bool CanEnterWithoutDelivery() => Model is not null && !_activatedByDelivery && _delivered is null;
+
+    async Task<bool> IsAbandonedByEarlierDelivery(StateMachineEntries entries, long number) =>
+        IsAwaitingEntry &&
+        CanRecordEntry &&
+        entries.HasUnfinishedDelivery &&
+        !entries.IsUnfinished(number) &&
+        (await GetCurrentState()).GetType().FullName == entries.State;
 
     async Task<bool> IsEntryDue(StateMachineEntries entries, long number)
     {

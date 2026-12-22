@@ -86,15 +86,15 @@ internal sealed class StateMachineEntries(IGrainStorage storage, string type, St
     }
 
     /// <summary>
-    /// Finishes the recorded delivery, if any entry for it was recorded but the delivery was not finished.
+    /// Finishes the recorded delivery when this delivery, or an earlier one that never came back, left it unfinished. The recorded number is kept.
     /// </summary>
     /// <param name="sequenceNumber">The sequence number of the delivery.</param>
     /// <returns>Awaitable task.</returns>
     public Task Finish(long sequenceNumber)
     {
         var entry = RecordedEntry;
-        return entry is { DeliveryFinished: false } && entry.EventSequenceNumber == sequenceNumber
-            ? Write(new StateMachineEntryState { State = entry.State, EventSequenceNumber = sequenceNumber, DeliveryFinished = true })
+        return entry is { DeliveryFinished: false } && entry.EventSequenceNumber <= sequenceNumber
+            ? Write(new StateMachineEntryState { State = entry.State, EventSequenceNumber = entry.EventSequenceNumber, DeliveryFinished = true })
             : Task.CompletedTask;
     }
 
@@ -102,6 +102,7 @@ internal sealed class StateMachineEntries(IGrainStorage storage, string type, St
     {
         var record = new GrainState<StateMachineEntryState>(state, _record?.ETag) { RecordExists = Exists };
         await storage.WriteStateAsync(StateName, _id, record);
+        record.RecordExists = true;
         _record = record;
     }
 }
