@@ -8,6 +8,7 @@ namespace Cratis.Choreography.Chronicle.StateMachines.for_EventSourcedStateMachi
 public class and_an_entry_action_fails : given.a_subscription_with_recorded_entries
 {
     Exception? _error;
+    int _retirements;
     long? _recordAfterFailure;
 
     async Task Establish()
@@ -15,6 +16,7 @@ public class and_an_entry_action_fails : given.a_subscription_with_recorded_entr
         await RecordActive();
         _journal.OnEntry = () => throw new InvalidOperationException();
         _error = await Catch.Exception(Pause);
+        _retirements = RetirementRequests();
         _recordAfterFailure = _storage.Recorded!.EventSequenceNumber;
         _journal.OnEntry = () => Task.CompletedTask;
         await Activate(byDelivery: true);
@@ -22,6 +24,7 @@ public class and_an_entry_action_fails : given.a_subscription_with_recorded_entr
 
     async Task Because() => await Deliver<OrderEscalated>(5);
 
+    [Fact] void should_retire_the_failed_activation() => _retirements.ShouldEqual(1);
     [Fact] void should_fail_the_first_delivery() => _error.ShouldNotBeNull();
     [Fact] void should_not_record_the_failed_attempt() => _recordAfterFailure.ShouldEqual(3L);
     [Fact] void should_rerun_entry_actions_then_run() => _journal.Actions.ShouldEqual(["Active.exit", "Paused.entry", "Paused.entry", "Paused.running"]);

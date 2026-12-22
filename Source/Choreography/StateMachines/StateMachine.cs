@@ -280,8 +280,9 @@ public abstract class StateMachine<TStoredState> : Grain<TStoredState>, IStateMa
             return;
         }
 
-        _isTransitioning = true;
-        try
+        await ExecuteAndDrain(EnterAndRun, cancellationToken);
+
+        async Task EnterAndRun()
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (await ShouldExecuteEntryActions(_currentState))
@@ -294,13 +295,15 @@ public abstract class StateMachine<TStoredState> : Grain<TStoredState>, IStateMa
             IsAwaitingEntry = false;
             cancellationToken.ThrowIfCancellationRequested();
             await ExecuteActions(_currentState, StateActionPhase.Running, cancellationToken);
-            await DrainTransitions(cancellationToken);
-        }
-        finally
-        {
-            FinishTransition();
         }
     }
+
+    /// <summary>
+    /// Runs an admitted transition or a waiting entry, including any transitions its actions request.
+    /// </summary>
+    /// <param name="transition">The transition and its queued work to run once, awaiting its completion.</param>
+    /// <returns>Awaitable task that propagates the transition's failure to its caller.</returns>
+    protected virtual Task ExecuteTransition(Func<Task> transition) => transition();
 
     /// <summary>
     /// Method that gets called before entering a state.
@@ -343,11 +346,19 @@ public abstract class StateMachine<TStoredState> : Grain<TStoredState>, IStateMa
             return;
         }
 
+        await ExecuteAndDrain(() => PerformSingleTransition(stateType, activation, cancellationToken), cancellationToken);
+    }
+
+    async Task ExecuteAndDrain(Func<Task> transition, CancellationToken cancellationToken)
+    {
         _isTransitioning = true;
         try
         {
-            await PerformSingleTransition(stateType, activation, cancellationToken);
-            await DrainTransitions(cancellationToken);
+            await ExecuteTransition(async () =>
+            {
+                await transition();
+                await DrainTransitions(cancellationToken);
+            });
         }
         finally
         {

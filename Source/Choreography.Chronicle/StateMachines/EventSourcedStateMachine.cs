@@ -1,6 +1,7 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
+using System.Globalization;
 using System.Reflection;
 using Cratis.Choreography.StateMachines;
 using Cratis.Chronicle.Events;
@@ -49,7 +50,7 @@ public abstract class EventSourcedStateMachine<TModel> : StateMachine<TModel>, I
     long? _delivered;
     string? _enteringState;
     bool _activatedByDelivery;
-    bool _enteredDuringDelivery;
+    bool _continuedDelivery;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="EventSourcedStateMachine{TModel}"/> class.
@@ -82,7 +83,7 @@ public abstract class EventSourcedStateMachine<TModel> : StateMachine<TModel>, I
 
     /// <inheritdoc/>
     protected sealed override string? EntryKey => _delivered is { } number && _enteringState is { } state
-        ? FormattableString.Invariant($"{Identity.Type}/{Identity.Key}/{state}/{number}")
+        ? string.Create(CultureInfo.InvariantCulture, $"{Identity.Type}/{Identity.Key}/{state}/{number}")
         : null;
 
     bool CanRecordEntry => State is not StateMachineState && IsInActiveState;
@@ -226,18 +227,40 @@ public abstract class EventSourcedStateMachine<TModel> : StateMachine<TModel>, I
         }
 
         await _entries.Read();
-        if (_entries.State == stateType.FullName)
+        if (_entries.State == stateType.FullName && !_entries.HasUnfinishedDelivery)
         {
             return StateActivation.Resume;
         }
 
-        if (_entries.Exists || Model is null || _activatedByDelivery || _delivered.HasValue)
+        if (!_entries.Exists && CanEnterWithoutDelivery())
         {
-            _logger?.AwaitingEntry(stateType, _entries.State);
-            return StateActivation.Await;
+            return StateActivation.Enter;
         }
 
-        return StateActivation.Enter;
+        _logger?.AwaitingEntry(stateType, _entries.State);
+        return StateActivation.Await;
+    }
+
+    /// <inheritdoc/>
+    protected sealed override async Task ExecuteTransition(Func<Task> transition)
+    {
+        if (_entries is not { } entries || State is StateMachineState)
+        {
+            await base.ExecuteTransition(transition);
+            return;
+        }
+
+        try
+        {
+            await entries.Read();
+            await base.ExecuteTransition(transition);
+        }
+        catch when (_delivered is null)
+        {
+            // Refresh already retires the activation if it owns the transition.
+            DeactivateOnIdle();
+            throw;
+        }
     }
 
     /// <inheritdoc/>
@@ -250,7 +273,19 @@ public abstract class EventSourcedStateMachine<TModel> : StateMachine<TModel>, I
 
         _enteringState = state.GetType().FullName;
         await _entries.Read();
-        return _delivered is null || _enteredDuringDelivery || !_entries.Covers(_delivered.Value);
+        if (_delivered is not { } number || _continuedDelivery)
+        {
+            return true;
+        }
+
+        if (_entries.IsUnfinished(number) && _entries.State == _enteringState)
+        {
+            // The durable entry succeeded; continue with running actions in the context of this delivery.
+            _continuedDelivery = true;
+            return false;
+        }
+
+        return !_entries.Covers(number);
     }
 
     /// <inheritdoc/>
@@ -259,7 +294,7 @@ public abstract class EventSourcedStateMachine<TModel> : StateMachine<TModel>, I
         if (_entries is not null && CanRecordEntry)
         {
             await _entries.Write(state.GetType().FullName!, _delivered);
-            _enteredDuringDelivery = _delivered.HasValue;
+            _continuedDelivery = _delivered.HasValue;
         }
     }
 
@@ -277,7 +312,7 @@ public abstract class EventSourcedStateMachine<TModel> : StateMachine<TModel>, I
 
         var number = checked((long)context.SequenceNumber.Value);
         _delivered = number;
-        _enteredDuringDelivery = false;
+        _continuedDelivery = false;
         await entries.Read();
         var covered = entries.Covers(number);
         if (!covered && IsAwaitingEntry && ResolveActivationState() != (await GetCurrentState()).GetType())
@@ -286,27 +321,31 @@ public abstract class EventSourcedStateMachine<TModel> : StateMachine<TModel>, I
         }
 
         await OnModelChanged(previous, current, context);
-        if (covered && !_enteredDuringDelivery)
+        if (covered && !_continuedDelivery)
         {
             _logger?.EntryAlreadyRecorded(number);
             return;
         }
 
         await ApplyTransitionsFor(eventType);
-        if (await IsEntryDue(entries))
+        if (await IsEntryDue(entries, number))
         {
             await CompleteEntry();
         }
+
+        await entries.Finish(number);
     }
 
-    async Task<bool> IsEntryDue(StateMachineEntries entries)
+    bool CanEnterWithoutDelivery() => Model is not null && !_activatedByDelivery && _delivered is null;
+
+    async Task<bool> IsEntryDue(StateMachineEntries entries, long number)
     {
         if (!IsAwaitingEntry || !CanRecordEntry || (Model is null && !entries.Exists))
         {
             return false;
         }
 
-        return (await GetCurrentState()).GetType().FullName != entries.State;
+        return entries.IsUnfinished(number) || (await GetCurrentState()).GetType().FullName != entries.State;
     }
 
     async Task ApplyTransitionsFor(Type eventType)

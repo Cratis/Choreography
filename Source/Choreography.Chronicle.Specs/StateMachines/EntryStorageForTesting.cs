@@ -13,21 +13,23 @@ public class EntryStorageForTesting : IGrainStorage
 
     public int Reads { get; private set; }
 
+    public int Writes { get; private set; }
+
     internal StateMachineEntryState? Recorded => _records.Values.SingleOrDefault()?.State;
 
     public void ReplaceRecord(Type state, long sequenceNumber)
     {
         var record = _records.Values.Single();
-        record.State = new() { State = state.FullName!, EventSequenceNumber = sequenceNumber };
+        record.State = new() { State = state.FullName!, EventSequenceNumber = sequenceNumber, DeliveryFinished = true };
         record.ETag = Guid.NewGuid().ToString();
     }
 
     public Task ReadStateAsync<T>(string stateName, GrainId grainId, IGrainState<T> grainState)
     {
         Reads++;
-        if (_records.TryGetValue(grainId, out var record))
+        if (_records.TryGetValue(grainId, out var record) && record.State is { } state)
         {
-            grainState.State = (T)(object)record.State;
+            grainState.State = (T)(object)state;
             grainState.ETag = record.ETag;
             grainState.RecordExists = true;
         }
@@ -49,6 +51,7 @@ public class EntryStorageForTesting : IGrainStorage
             throw new InconsistentStateException("Stale entry record", record?.ETag, grainState.ETag);
         }
 
+        Writes++;
         grainState.ETag = Guid.NewGuid().ToString();
         grainState.RecordExists = true;
         _records[grainId] = new((StateMachineEntryState)(object)grainState.State!, grainState.ETag) { RecordExists = true };

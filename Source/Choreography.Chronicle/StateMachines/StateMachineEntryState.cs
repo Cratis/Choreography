@@ -7,6 +7,7 @@ namespace Cratis.Choreography.Chronicle.StateMachines;
 /// The last recorded entry of a state machine.
 /// </summary>
 [GenerateSerializer]
+[Alias("Cratis.Choreography.Chronicle.StateMachines.StateMachineEntryState")]
 internal sealed class StateMachineEntryState
 {
     /// <summary>
@@ -20,4 +21,10 @@ internal sealed class StateMachineEntryState
     /// </summary>
     [Id(1)]
     public long? EventSequenceNumber { get; set; }
+
+    /// <summary>
+    /// Gets or sets whether the delivery recorded in <see cref="EventSequenceNumber"/> finished.
+    /// </summary>
+    [Id(2)]
+    public bool DeliveryFinished { get; set; }
 }

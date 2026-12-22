@@ -20,6 +20,7 @@ public abstract class a_subscription_with_recorded_entries : Specification
     protected SubscriptionJournal _journal = new();
     protected EventSourcedStateMachinesOptions _options = new() { RecordEntries = true };
     EventStoresForTesting _stores;
+    TestKitSilo _silo;
 
     void Establish()
     {
@@ -27,13 +28,15 @@ public abstract class a_subscription_with_recorded_entries : Specification
         _stores.For("tenant-a").ReadModels.GetInstanceById<Subscription>(Arg.Any<ReadModelKey>()).Returns(_ => _model!);
     }
 
+    protected int RetirementRequests() => _silo.GrainRuntime.Mock.Invocations.Count(call => call.Method.Name == nameof(IGrainRuntime.DeactivateOnIdle));
+
     protected async Task Activate(bool byDelivery = false)
     {
-        var silo = new TestKitSilo();
-        silo.AddService(_stores.Provider);
-        silo.AddService(_journal);
-        silo.AddService<IOptions<EventSourcedStateMachinesOptions>>(Options.Create(_options));
-        silo.ServiceProvider.AddKeyedService<IGrainStorage>(WellKnownGrainStorageProviders.StateMachineEntries, _storage);
+        _silo = new();
+        _silo.AddService(_stores.Provider);
+        _silo.AddService(_journal);
+        _silo.AddService<IOptions<EventSourcedStateMachinesOptions>>(Options.Create(_options));
+        _silo.ServiceProvider.AddKeyedService<IGrainStorage>(WellKnownGrainStorageProviders.StateMachineEntries, _storage);
         if (byDelivery)
         {
             StateMachineDelivery.Set(typeof(SubscriptionMachine), _key);
@@ -41,7 +44,7 @@ public abstract class a_subscription_with_recorded_entries : Specification
 
         try
         {
-            _machine = await silo.CreateGrainAsync<SubscriptionMachine>(_key.ToString());
+            _machine = await _silo.CreateGrainAsync<SubscriptionMachine>(_key.ToString());
         }
         finally
         {

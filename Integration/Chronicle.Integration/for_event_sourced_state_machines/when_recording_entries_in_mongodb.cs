@@ -57,8 +57,9 @@ public class when_recording_entries_in_mongodb : Specification
 
     [Fact] void should_round_trip_a_record_and_refuse_a_stale_write()
     {
-        _readBack.State.State.ShouldEqual("Draft");
-        _readBack.State.EventSequenceNumber.ShouldBeNull();
+        var entry = Assert.IsType<StateMachineEntryState>(_readBack.State);
+        entry.State.ShouldEqual("Draft");
+        entry.EventSequenceNumber.ShouldBeNull();
         _staleWrite.ShouldBeOfExactType<InconsistentStateException>();
     }
 }

@@ -29,8 +29,9 @@ public record ActionContext(GrainIdentity Identity, IServiceProvider Services)
     /// Gets the key an entry action can use to deduplicate external effects, or null if no event identifies the entry.
     /// </summary>
     /// <remarks>
-    /// Recorded entries are at-least-once: a failed delivery can run the action again with the same key. If one delivery
-    /// enters the same state twice, both entries have the same key.
+    /// Recorded entries are at-least-once: a delivery that retries an unrecorded entry runs its actions with the same key.
+    /// A retry resumes the last recorded entry without repeating its entry actions. If one delivery enters the same state
+    /// twice, both entries have the same key.
     /// </remarks>
     public string? EntryKey { get; init; }
 }

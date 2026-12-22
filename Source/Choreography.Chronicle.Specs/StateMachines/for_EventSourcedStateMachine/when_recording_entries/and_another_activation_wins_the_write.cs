@@ -22,6 +22,7 @@ public class and_another_activation_wins_the_write : given.a_subscription_with_r
 
     async Task Because() => _error = await Catch.Exception(Pause);
 
+    [Fact] void should_retire_the_failed_activation() => RetirementRequests().ShouldEqual(1);
     [Fact] void should_propagate_the_concurrency_failure() => _error.ShouldBeOfExactType<InconsistentStateException>();
     [Fact] void should_keep_the_winning_record() => _storage.Recorded!.EventSequenceNumber.ShouldEqual(7L);
 }
