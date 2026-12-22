@@ -116,8 +116,9 @@ only rebuilds what is in memory:
 - **Reactivation depends on how the machine remembers its state.** A machine backed by `StateMachineState` resumes its
   persisted state with running actions only. If it has no persisted state, it runs the entry actions first. An
   [event-sourced machine that records entries](state-machines/event-sourced.md#record-state-entries) resumes a state
-  whose entry was recorded. Without `RecordEntries`, it runs entry actions on every activation. Other machines whose
-  stored state does not derive from `StateMachineState` also run entry actions on every activation.
+  whose entry was recorded, unless the delivery that made that entry is unfinished. Without `RecordEntries`, it runs
+  entry actions on every activation. Other machines whose stored state does not derive from `StateMachineState`
+  also run entry actions on every activation.
 - **Deactivation does not exit.** Exit actions execute when the machine transitions out of a state, not when the grain
   deactivates, although `OnLeave` still runs on deactivation.
 
@@ -125,10 +126,11 @@ An action that fails, as a failed result or an exception, fails the transition: 
 `StateActionFailed`, which says the state and the phase.
 
 When an event causes a recorded entry, `ActionContext.EntryKey` identifies the machine, state, and delivered event.
-Use it as a deduplication key at the destination of an external effect. Entries are at-least-once, so a failed delivery
-can run an action again with the same key. If a single entry has several actions, scope the key to each action's effect.
-Two entries into the same state during one delivery share a key. The key is null outside event-driven entry actions,
-including entries during a plain activation and when recording is off.
+Use it as a deduplication key at the destination of an external effect. Entries are at-least-once. A failed delivery
+resumes at the entry that failed and runs its unrecorded entry actions again with the same key. If a single entry has
+several actions, scope the key to each action's effect. Two entries into the same state during one delivery share a
+key. The key is null outside event-driven entry actions, including entries during a plain activation and when recording
+is off.
 
 ### Switching state from an action
 

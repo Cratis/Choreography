@@ -75,13 +75,15 @@ the chosen `Storage` mode. Otherwise register a named Orleans grain storage prov
 
 Use durable storage to retain entries across restarts. In-memory storage can lose its records, in which case entries
 run again. MongoDB keeps the records in the configured **grain storage database**, not in the jobs collections.
-`SharedDatabases` and `LegacyJobsOwners` only govern MongoDB jobs storage, not these records. A record is keyed by
-machine type, event store, namespace, and event source ID. It contains the state name and, if known, event sequence
-number, but no model content. Renaming the machine class can give it a new record key and reactor ID.
+`SharedDatabases` and `LegacyJobsOwners` only govern MongoDB jobs storage, not these records. The record key combines
+the Orleans grain type and the full machine key (`{eventStore}/{namespace}/{eventSourceId}`). Your provider's key
+length limit applies to this combined key, especially with ADO.NET grain storage. The record contains the state name,
+any known event sequence number, and whether that delivery finished, but no model content. Renaming the machine class
+can give it a new record key and reactor ID.
 
-Each machine overwrites one record on entry; it does not keep a log, and there is no automatic cleanup. You can remove
-its record once the event source is finished. Removing a record for a machine that is still active in the system can
-repeat its entry on a later activation.
+Each machine overwrites one record when it enters a state and marks the delivery finished after its work completes.
+It does not keep a log, and there is no automatic cleanup. You can remove its record once the event source is finished.
+Removing a record for a machine that is still active in the system can repeat its entry on a later activation.
 
 ## Read model lag
 
@@ -125,9 +127,10 @@ These appear while the system runs:
 | `InvalidStateMachineKey` | A grain key is not `{eventStore}/{namespace}/{eventSourceId}`, or the event store or namespace contains `/` |
 | `ReadModelStorageIsNotBound` | The model storage was read before the grain activated, which binds it; create grains through Orleans, not `new` |
 
-With entry recording enabled, a failed refresh fails the reactor delivery and deactivates the grain. The next delivery
-reads the model and the entry record again. An entry action that keeps failing eventually causes Chronicle to pause
-that event source, as with any persistently failing reactor. Fix the failure before resuming it.
+With entry recording enabled, a failed refresh or application-initiated transition deactivates the grain and reports
+the failure to the caller. The next delivery reads the model and the entry record again. An entry action that keeps
+failing during reactor delivery eventually causes Chronicle to pause that event source, as with any persistently
+failing reactor. Fix the failure before resuming it.
 
 ## Test an event-sourced state machine
 

@@ -177,27 +177,34 @@ nothing and runs entry actions every time it activates.
 ## Record state entries
 
 Enable [`RecordEntries`](event-sourced-hosting.md#configure-entry-recording) to remember the last completed entry
-separately from the model. If the state matches the record on reactivation, only the running actions run. Otherwise,
-entry and running actions wait for the next newer event on the machine's own event source. If there is no record yet,
-a plain activation in an existing model runs entry actions and records the state without a sequence number. An activation
-for a reactor delivery can record the sequence number even for the first entry. A machine without a model instance or
-an entry record runs neither entry nor running actions on activation.
+separately from the model. If the state matches the record on reactivation and its delivery finished, only the running
+actions run. If a delivery is unfinished, activation waits for its retry, even when the states match. If the state differs
+from a finished record, entry and running actions wait for a newer event on the machine's own event source.
 
-Entry actions are **at-least-once**. Use the [entry key](../actions.md#actions-in-a-state-machine) to deduplicate external
-effects where they are applied. Two activations that overlap while the actions run can both run them; a stale write
-fails rather than overwriting the other activation's record.
+If there is no record yet, a plain activation in an existing model runs entry actions and records the state without
+a sequence number. An activation for a reactor delivery can record the sequence number even for the first entry.
+A machine without a model instance or an entry record runs neither entry nor running actions on activation.
+
+Entry actions are **at-least-once**. A failed delivery resumes at the entry that failed. It does not repeat the last
+recorded state's entry actions, but may repeat running actions to reach the next entry. Use the
+[entry key](../actions.md#actions-in-a-state-machine) to deduplicate external effects where they are applied. Two
+activations that overlap while the actions run can both run them. A stale read fails the delivery before it proceeds,
+and a stale write fails rather than overwriting the other activation's record.
 
 | Failure point | What happens next |
 | --- | --- |
-| Before entry actions | The delivery fails; the retry runs the actions. |
-| During or after entry actions, before the record is written | The retry runs all the entry actions again. |
-| The record write fails or its outcome is unknown | The retry reads the record. If the write landed, it skips the recorded entry; otherwise it repeats the actions. |
-| After writing the record, before running actions | The next activation resumes the recorded state and runs its running actions, without repeating entry actions. |
-| After all actions, before Chronicle acknowledges the delivery | The retry refreshes the model and calls `OnModelChanged`, but skips the recorded entry and declared transitions. |
+| Before an entry's actions | The delivery fails; the retry runs the pending entry actions. |
+| During or after entry actions, before the entry record is written | The retry runs all actions for that unrecorded entry again with the same entry key. |
+| The entry record write fails or its outcome is unknown | The retry reads the record. If the write landed, it skips those entry actions; otherwise it repeats them. |
+| After writing an entry record, before all of the delivery's actions finish | The retry can run the recorded state's running actions with the original delivery number, but does not repeat its entry actions. A subsequent entry uses that same delivery number in its key. |
+| After all actions, before recording the delivery as finished | If the finish write did not land, the retry resumes from the last recorded entry. Its running actions can repeat. |
+| After recording the delivery as finished, before Chronicle acknowledges it | The retry refreshes the model and calls `OnModelChanged`, but skips recorded entry actions and declared transitions. |
 
-A replay still refreshes the model and calls `OnModelChanged`, but deliveries at or below the recorded sequence number
-skip declared transitions and entry actions. A newer event can enter a state again, including a transition to the same
-state. If an action moves the machine on before a waiting entry, that waiting state's entry and exit actions are skipped.
+A replay still refreshes the model and calls `OnModelChanged`. Deliveries below the recorded sequence number, or equal
+to it when the record is finished, skip declared transitions and entry actions. An entry without a causing event does
+not advance the recorded number, so an older replayed event can still cause an entry if its number is not covered.
+A newer event can enter a state again, including a transition to the same state. If an action moves the machine on
+before a waiting entry, that waiting state's entry and exit actions are skipped.
 
 After a rebuild, a rewind, or a redaction that changes the resolved state, the grain waits for a newer delivery and
 resolves the model again before evaluating transitions. Drive state changes with the machine's own events: a model
