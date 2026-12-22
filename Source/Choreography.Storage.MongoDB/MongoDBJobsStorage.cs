@@ -3,6 +3,7 @@
 
 using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
+using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 using Cratis.Choreography.Jobs;
 using Cratis.Choreography.Storage.MongoDB.Serialization;
@@ -12,6 +13,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using MongoDB.Driver;
+using MongoDB.Driver.Core.Clusters;
 
 namespace Cratis.Choreography.Storage.MongoDB;
 
@@ -43,6 +45,7 @@ public class MongoDBJobsStorage(
     /// </summary>
     const int SpellingAttempts = 5;
     static readonly TimeSpan _spellingRetryDelay = TimeSpan.FromMilliseconds(50);
+    static readonly ConditionalWeakTable<ICluster, LegacyJobsDiagnostics> _legacyJobsDiagnostics = new();
 
     readonly ILoggerFactory _loggerFactory = NullLoggerFactory.Instance;
     readonly ILogger<MongoDBJobsStorage> _logger = NullLogger<MongoDBJobsStorage>.Instance;
@@ -94,6 +97,10 @@ public class MongoDBJobsStorage(
     /// Gets the namespace record store for the opened database.
     /// </summary>
     internal Func<IMongoDatabase, INamespaceRecords> NamespaceRecordsFor { get; init; } = database => new MongoDBNamespaceRecords(database);
+
+    bool SeparatesNamespaces => options.Value.SeparateNamespacesInSharedDatabases;
+
+    IDictionary<string, LegacyJobsOwner> LegacyJobsOwners => options.Value.LegacyJobsOwners;
 
     /// <inheritdoc/>
     public JobsStorage GetFor(string scope, string @namespace)
@@ -243,9 +250,10 @@ public class MongoDBJobsStorage(
             var opened = GetOpenedDatabase(caches, spelling, cached);
             try
             {
-                await claims.ClaimNamespace(claim, opened, cancellationToken).ConfigureAwait(false);
+                var names = await claims.ClaimNamespace(claim, opened, cancellationToken).ConfigureAwait(false);
+                var storage = opened.StorageFor(names, claim.Key);
                 caches.Spelling.Pin(opened.Name);
-                return caches.StorageByPair.GetOrAdd(claim.Key, opened.Storage);
+                return caches.StorageByPair.GetOrAdd(claim.Key, storage);
             }
             catch (DatabaseSpelledDifferently refused)
             {
@@ -278,22 +286,61 @@ public class MongoDBJobsStorage(
             options.Value.TransientRetryBaseDelay,
             TimeProvider.System,
             _loggerFactory.CreateLogger<TransientRetry>());
-        var jobs = new Jobs.JobStorage(database, jobTypes, _loggerFactory.CreateLogger<Jobs.JobStorage>(), retry);
-        var storage = new JobsStorage(
-            jobs,
-            new Jobs.JobStepStorage(database, retry))
+        return new OpenedDatabase(spelling, database, retry, this);
+    }
+
+    JobsStorage BuildStorage(IMongoDatabase database, TransientRetry retry, JobsCollectionNames names)
+    {
+        var jobs = new Jobs.JobStorage(database, jobTypes, _loggerFactory.CreateLogger<Jobs.JobStorage>(), retry) { Names = names };
+        return new JobsStorage(jobs, new Jobs.JobStepStorage(database, retry) { Names = names })
         {
-            StepPlans = new Jobs.JobStepPlanStorage(database, retry),
-            StepDispatch = new Jobs.JobStepDispatchStorage(database, retry),
-            StepEvidence = new Jobs.JobStepEvidenceStorage(database, retry),
+            StepPlans = new Jobs.JobStepPlanStorage(database, retry) { Names = names },
+            StepDispatch = new Jobs.JobStepDispatchStorage(database, retry) { Names = names },
+            StepEvidence = new Jobs.JobStepEvidenceStorage(database, retry) { Names = names },
             JobWindow = jobs
         };
-        return new OpenedDatabase(spelling, database, storage);
     }
+
+    LegacyJobsDiagnostics Diagnostics() => _legacyJobsDiagnostics.GetValue(client.Cluster, static _ => new());
 
     readonly record struct NamespaceClaim((string Scope, string Namespace) Key, string RequestedName);
 
-    sealed record OpenedDatabase(string Name, IMongoDatabase Database, JobsStorage Storage);
+    sealed class OpenedDatabase(string name, IMongoDatabase database, TransientRetry retry, MongoDBJobsStorage owner)
+    {
+        readonly ConcurrentDictionary<JobsCollectionNames, Lazy<JobsStorage>> _storageByNames = new();
+
+        public string Name => name;
+
+        public IMongoDatabase Database => database;
+
+        public JobsStorage StorageFor(JobsCollectionNames names, (string Scope, string Namespace) key)
+        {
+            var storage = _storageByNames.GetOrAdd(
+                names,
+                static (collectionNames, args) => new Lazy<JobsStorage>(() => args.Database.BuildPartition(collectionNames, args.Key)),
+                (Database: this, Key: key));
+            try
+            {
+                return storage.Value;
+            }
+            catch
+            {
+                _storageByNames.TryRemove(KeyValuePair.Create(names, storage));
+                throw;
+            }
+        }
+
+        JobsStorage BuildPartition(JobsCollectionNames names, (string Scope, string Namespace) key)
+        {
+            var storage = owner.BuildStorage(database, retry, names);
+            if (names.Suffix.Length > 0)
+            {
+                owner._logger.UsesNamespaceCollections(key.Scope, key.Namespace, name, names.Suffix);
+            }
+
+            return storage;
+        }
+    }
 
     [SuppressMessage("Design", "CA1001:Types that own disposable fields should be disposable", Justification = "The semaphore never allocates its optional wait handle.")]
     sealed class DatabaseClaims(MongoDBJobsStorage owner)
@@ -304,35 +351,16 @@ public class MongoDBJobsStorage(
 
         public void DiscardRecords() => _records = null;
 
-        public async Task ClaimNamespace(NamespaceClaim claim, OpenedDatabase opened, CancellationToken cancellationToken)
+        public async Task<JobsCollectionNames> ClaimNamespace(NamespaceClaim claim, OpenedDatabase opened, CancellationToken cancellationToken)
         {
             var store = _records ??= owner.NamespaceRecordsFor(opened.Database);
-            var key = claim.Key;
             var tenancy = owner._services?.GetService<ITenancy>();
-            if (tenancy is null)
-            {
-                await ReadOrClaim(store, key, cancellationToken).ConfigureAwait(false);
-                WarnIfShared(claim, opened.Name);
-                return;
-            }
-
-            var tenant = tenancy.TenantFor(key.Scope, key.Namespace);
-            var databaseOwner = await OwnerOf(store, claim, opened.Name, tenancy, tenant, cancellationToken).ConfigureAwait(false);
-            if ((databaseOwner.Scope, databaseOwner.Namespace) == key ||
-                string.Equals(tenancy.TenantFor(databaseOwner.Scope, databaseOwner.Namespace), tenant, StringComparison.Ordinal))
-            {
-                await store.Record(new NamespaceRecord(key.Scope, key.Namespace, Adopted: false), cancellationToken).ConfigureAwait(false);
-                WarnIfShared(claim, opened.Name);
-                return;
-            }
-
-            if (!owner.IsShared(opened.Name))
-            {
-                throw new NamespaceCollisionRefused(key.Scope, key.Namespace, databaseOwner.Scope, databaseOwner.Namespace, opened.Name, claim.RequestedName);
-            }
-
-            await store.Record(new NamespaceRecord(key.Scope, key.Namespace, Adopted: true), cancellationToken).ConfigureAwait(false);
-            owner._logger.ServesCollidingNamespaces(key.Scope, key.Namespace, databaseOwner.Scope, databaseOwner.Namespace, opened.Name);
+            var shared = owner.IsShared(opened.Name);
+            var target = new ClaimTarget(store, opened.Name, shared, shared && owner.SeparatesNamespaces);
+            await RecordNamespace(claim, target, tenancy, cancellationToken).ConfigureAwait(false);
+            return target.Separate
+                ? await CollectionsForSharedDatabase(claim, target, tenancy, cancellationToken).ConfigureAwait(false)
+                : JobsCollectionNames.Default;
         }
 
         static async Task<IReadOnlyList<NamespaceRecord>> ReadOrClaim(INamespaceRecords store, (string Scope, string Namespace) key, CancellationToken cancellationToken)
@@ -343,7 +371,7 @@ public class MongoDBJobsStorage(
                 return records;
             }
 
-            var adopted = await store.HoldsJobs(cancellationToken).ConfigureAwait(false);
+            var adopted = await store.HoldsJobs(WellKnownCollectionNames.Jobs, cancellationToken).ConfigureAwait(false);
             await store.Record(new NamespaceRecord(key.Scope, key.Namespace, adopted), cancellationToken).ConfigureAwait(false);
 
             // Another process may also have claimed the database before this insert was visible to it.
@@ -359,6 +387,128 @@ public class MongoDBJobsStorage(
 
             // The database was created under another spelling of this namespace (for example 'Acme' for 'acme').
             return new(claim.Key.Scope, NamespaceInDatabaseName(claim.Key.Namespace, claim.RequestedName, database));
+        }
+
+        static (string Scope, string Namespace) EffectiveKey(NamespaceClaim claim, string database, ITenancy? tenancy)
+        {
+            var (scope, @namespace) = claim.Key;
+            var candidate = string.IsNullOrEmpty(@namespace) ? @namespace : ClaimantOrSpelled(claim, database).Namespace;
+            var sameTenant = candidate == @namespace || tenancy is null ||
+                string.Equals(tenancy.TenantFor(scope, candidate), tenancy.TenantFor(scope, @namespace), StringComparison.Ordinal);
+            return (scope ?? string.Empty, (sameTenant ? candidate : @namespace) ?? string.Empty);
+        }
+
+        static async Task<bool> ShouldLogJobsIn(
+            ClaimTarget target, JobsCollectionNames names, ConcurrentDictionary<string, byte> logged, CancellationToken cancellationToken) =>
+            !logged.ContainsKey(target.Name) &&
+            await target.Store.HoldsJobs(names.Jobs, cancellationToken).ConfigureAwait(false) &&
+            logged.TryAdd(target.Name, 0);
+
+        async Task<JobsCollectionNames> CollectionsForSharedDatabase(
+            NamespaceClaim claim, ClaimTarget target, ITenancy? tenancy, CancellationToken cancellationToken)
+        {
+            var key = EffectiveKey(claim, target.Name, tenancy);
+            var names = JobsCollectionNames.For(key.Scope, key.Namespace);
+            var diagnostics = owner.Diagnostics();
+            if (owner.LegacyJobsOwners.TryGetValue(target.Name, out var legacyOwner) &&
+                MatchesLegacyOwner(legacyOwner, claim, target.Name, tenancy, key))
+            {
+                if (await ShouldLogJobsIn(target, names, diagnostics.Superseded, cancellationToken).ConfigureAwait(false))
+                {
+                    owner._logger.HidesSeparateJobsFromLegacyOwner(key.Scope, key.Namespace, target.Name, names.Jobs);
+                }
+
+                return JobsCollectionNames.Default;
+            }
+
+            await LogUnavailableDefaultJobs(target, diagnostics, legacyOwner, cancellationToken).ConfigureAwait(false);
+            return names;
+        }
+
+        async Task LogUnavailableDefaultJobs(
+            ClaimTarget target, LegacyJobsDiagnostics diagnostics, LegacyJobsOwner? legacyOwner, CancellationToken cancellationToken)
+        {
+            var logged = legacyOwner is null ? diagnostics.Unassigned : diagnostics.Assigned;
+            if (!await ShouldLogJobsIn(target, JobsCollectionNames.Default, logged, cancellationToken).ConfigureAwait(false))
+            {
+                return;
+            }
+
+            if (legacyOwner is null)
+            {
+                owner._logger.HidesJobsWithoutNamespace(target.Name);
+            }
+            else
+            {
+                owner._logger.KeepsJobsForLegacyOwner(legacyOwner.Scope, legacyOwner.Namespace, target.Name);
+            }
+        }
+
+        bool MatchesLegacyOwner(
+            LegacyJobsOwner legacyOwner, NamespaceClaim claim, string database, ITenancy? tenancy, (string Scope, string Namespace) effectiveKey)
+        {
+            if ((legacyOwner.Scope ?? string.Empty) != effectiveKey.Scope)
+            {
+                return false;
+            }
+
+            var @namespace = legacyOwner.Namespace ?? string.Empty;
+            if (@namespace == (claim.Key.Namespace ?? string.Empty))
+            {
+                return true;
+            }
+
+            string requested;
+            try
+            {
+                requested = owner.ResolveDatabaseName(claim.Key.Scope, @namespace);
+            }
+            catch (Exception)
+            {
+                // A custom resolver may reject the configured namespace. It cannot claim these collections.
+                return false;
+            }
+
+            return DatabaseNameComparer.Instance.Equals(requested, database) &&
+                EffectiveKey(new((claim.Key.Scope, @namespace), requested), database, tenancy) == effectiveKey;
+        }
+
+        async Task RecordNamespace(
+            NamespaceClaim claim, ClaimTarget target, ITenancy? tenancy, CancellationToken cancellationToken)
+        {
+            var (store, database, shared, separate) = target;
+            var key = claim.Key;
+            if (tenancy is null)
+            {
+                await ReadOrClaim(store, key, cancellationToken).ConfigureAwait(false);
+                WarnIfShared(claim, database);
+                return;
+            }
+
+            var tenant = tenancy.TenantFor(key.Scope, key.Namespace);
+            var databaseOwner = await OwnerOf(store, claim, database, tenancy, tenant, cancellationToken).ConfigureAwait(false);
+            if ((databaseOwner.Scope, databaseOwner.Namespace) == key ||
+                string.Equals(tenancy.TenantFor(databaseOwner.Scope, databaseOwner.Namespace), tenant, StringComparison.Ordinal))
+            {
+                await store.Record(new NamespaceRecord(key.Scope, key.Namespace, Adopted: false), cancellationToken).ConfigureAwait(false);
+                WarnIfShared(claim, database);
+                return;
+            }
+
+            if (!shared)
+            {
+                throw new NamespaceCollisionRefused(key.Scope, key.Namespace, databaseOwner.Scope, databaseOwner.Namespace, database, claim.RequestedName);
+            }
+
+            await store.Record(new NamespaceRecord(key.Scope, key.Namespace, Adopted: true), cancellationToken).ConfigureAwait(false);
+            if (separate)
+            {
+                owner._logger.SeparatesCollidingNamespaces(key.Scope, key.Namespace, databaseOwner.Scope, databaseOwner.Namespace, database);
+            }
+            else
+            {
+                owner._logger.ServesCollidingNamespaces(key.Scope, key.Namespace, databaseOwner.Scope, databaseOwner.Namespace, database);
+            }
         }
 
         /// <summary>
@@ -437,6 +587,17 @@ public class MongoDBJobsStorage(
                 owner._logger.SharesDatabaseByCase(claim.Key.Scope, claim.Key.Namespace, database, claim.RequestedName);
             }
         }
+
+        readonly record struct ClaimTarget(INamespaceRecords Store, string Name, bool Shared, bool Separate);
+    }
+
+    sealed class LegacyJobsDiagnostics
+    {
+        public ConcurrentDictionary<string, byte> Unassigned { get; } = new(DatabaseNameComparer.Instance);
+
+        public ConcurrentDictionary<string, byte> Superseded { get; } = new(DatabaseNameComparer.Instance);
+
+        public ConcurrentDictionary<string, byte> Assigned { get; } = new(DatabaseNameComparer.Instance);
     }
 
     sealed class Caches

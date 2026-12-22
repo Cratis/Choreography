@@ -137,7 +137,9 @@ Namespace `Cratis.Choreography.Storage.MongoDB`. See [MongoDB storage](../storag
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `DatabaseNameResolver` | `null` | Function of scope and namespace that returns the database name. When `null`, `DatabaseNames.ForJobs` applies: `{scope}+jobs`, or `{scope}+jobs+{namespace}`. Names that differ only by case are the same MongoDB database. |
-| `SharedDatabases` | empty | Jobs databases known to hold jobs of several tenants. With `ITenancy`, these keep serving every namespace and log an Error for each other tenant; any other database refuses namespaces of a tenant other than its owner's. Compared ignoring case. |
+| `SharedDatabases` | empty | With `ITenancy`, listed jobs databases admit other tenants and keep using the default collections unless separation is enabled. Unlisted databases still refuse namespaces from other tenants. Database names are compared ignoring case. |
+| `SeparateNamespacesInSharedDatabases` | `false` | Uses separate collections per scope and namespace in listed databases, even without `ITenancy`. See the [cutover steps](../upgrading/mixed-release-clusters.md#jobs-databases-already-shared-by-several-tenants) before enabling. |
+| `LegacyJobsOwners` | empty | Maps a database name to one `LegacyJobsOwner` (scope and namespace) that can see all jobs in its default collections. Without an owner, none of the namespaces in a separated database can see those jobs. Database names are compared ignoring case. Entries have no effect if the database is unlisted or separation is disabled. |
 | `TransientRetryCount` | 5 | Retries after a transient error (wait queue full, timeout, connection failure); zero disables retrying. |
 | `TransientRetryBaseDelay` | 200 milliseconds | Delay before the first retry; it doubles each retry and is randomized. |
 

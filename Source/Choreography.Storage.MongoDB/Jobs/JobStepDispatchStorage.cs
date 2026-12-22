@@ -38,7 +38,12 @@ public partial class JobStepDispatchStorage(IMongoDatabase database, TransientRe
 
     readonly ConcurrentDictionary<string, byte> _indexes = new();
 
-    IMongoCollection<BsonDocument> Collection => database.GetCollection<BsonDocument>(WellKnownCollectionNames.JobStepDispatch)
+    /// <summary>
+    /// Gets the collection names for this storage partition.
+    /// </summary>
+    internal JobsCollectionNames Names { get; init; } = JobsCollectionNames.Default;
+
+    IMongoCollection<BsonDocument> Collection => database.GetCollection<BsonDocument>(Names.JobStepDispatch)
         .WithReadPreference(ReadPreference.Primary).WithReadConcern(ReadConcern.Majority).WithWriteConcern(WriteConcern.WMajority);
 
     /// <inheritdoc/>
