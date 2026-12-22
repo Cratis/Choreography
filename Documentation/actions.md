@@ -110,13 +110,17 @@ state, the persisting of the state, and the running actions of the new state.
 To build the actions yourself, override `EntryActions`, `RunningActions` or `ExitActions` instead. An override replaces what
 `DefineActions` defines for that moment.
 
-Two cases are deliberately different from `OnEnter` and `OnLeave`, because actions have effects in the world and `OnEnter`
+Activation and deactivation treat actions differently from `OnEnter` and `OnLeave`, because actions have effects in the world and `OnEnter`
 only rebuilds what is in memory:
 
-- **Reactivation resumes; it does not re-enter.** When the grain activates in a state it was already in, only the running
-  actions execute - the entry actions ran when the state was first entered. The first state of a machine that has never
-  persisted one is a first entry, so its entry actions run. A machine whose stored state is not a `StateMachineState`
-  cannot tell and treats every activation as a resume.
+- **Reactivation resumes when the current state is stored.** If the stored state derives from `StateMachineState` and has
+  a current state recorded, activation executes only the running actions - the entry actions ran when the state was
+  first entered. If none is recorded, it is a first entry and the entry actions run too.
+- **Other machines run their entry actions on every activation.** A machine whose stored state does not derive from
+  `StateMachineState` cannot tell a restart from a new entry. This includes every
+  [event-sourced state machine](state-machines/event-sourced.md) whose model does not derive from it. Entry actions then
+  run again after a restart, an idle deactivation or a move to another silo. Make them safe to repeat, or deduplicate
+  their effect at the destination.
 - **Deactivation does not exit.** Exit actions execute when the machine transitions out of a state, not when the grain
   deactivates, although `OnLeave` still runs on deactivation.
 

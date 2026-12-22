@@ -174,6 +174,11 @@ Nothing about the current state is persisted. When the grain activates, `Resolve
 is always what the authoritative model says. Make `ResolveState` agree with your transitions, because it is what the
 state machine becomes the next time it activates. `ResolveActivationState()` is sealed here and calls `ResolveState`.
 
+Because the state is not recorded, the state machine cannot tell a restart from a new entry. Unless the model derives from
+`StateMachineState`, every activation runs the [entry actions](../actions.md#actions-in-a-state-machine) of the resolved
+state, followed by its running actions. An entry action that sends a message or calls another system must therefore be
+safe to repeat, or its effect deduplicated at the destination.
+
 ## Grain keys and namespaces
 
 A state machine's grain key is a `StateMachineKey`: `{eventStore}/{namespace}/{eventSourceId}`. The event store and
