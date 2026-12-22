@@ -27,7 +27,12 @@ public class JobStepEvidenceStorage(IMongoDatabase database, TransientRetry retr
 
     readonly ConcurrentDictionary<string, byte> _ensuredIndexes = new();
 
-    IMongoCollection<BsonDocument> Collection => database.GetCollection<BsonDocument>(WellKnownCollectionNames.JobStepEvidence);
+    /// <summary>
+    /// Gets the collection names for this storage partition.
+    /// </summary>
+    internal JobsCollectionNames Names { get; init; } = JobsCollectionNames.Default;
+
+    IMongoCollection<BsonDocument> Collection => database.GetCollection<BsonDocument>(Names.JobStepEvidence);
 
     /// <inheritdoc/>
     public async Task<Catch> RecordPlan(JobId jobId, Guid executionId, IReadOnlyCollection<(JobStepId Id, JobStepStage Stage)> steps)

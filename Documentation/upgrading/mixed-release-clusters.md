@@ -83,7 +83,24 @@ Each of these is safe to deploy while releases are mixed, but takes full effect 
 
 ## Jobs databases already shared by several tenants
 
-With MongoDB jobs storage and a registered `ITenancy`, each jobs database admits only the tenant that owns it. Before you upgrade to a release that records database owners, list every existing jobs database that already holds jobs of several tenants in `MongoDBJobsStorageOptions.SharedDatabases`. Otherwise tenants are refused with `NamespaceCollisionRefused`, including their jobs that are still running: every tenant except the one recorded as owner, or all of them when the database's history cannot tell which tenant owns it. [MongoDB storage](../storage/mongodb.md) explains how the owner is chosen and what sharing a database gives up.
+For databases not listed in `MongoDBJobsStorageOptions.SharedDatabases`, old and new silos use the same collections.
+With MongoDB jobs storage and a registered `ITenancy`, an unlisted database admits only the owning tenant. List any
+jobs database that you intend to keep sharing, or those other tenants will be refused with `NamespaceCollisionRefused`.
+
+Do not roll out this change across old and new silos that use a listed database. Old silos write every namespace's
+jobs to the default collections; new silos read separate collections and cannot find jobs started on old silos.
+Listing the database does not move or delete jobs. Before upgrading:
+
+1. Let jobs in the shared database finish, or stop them. Only one namespace can take ownership of unfinished jobs
+   in the default collections.
+2. Stop all old silos that use the database.
+3. Start the new release with the database listed in `SharedDatabases`. If one namespace should still run every job in
+   the default collections, set `LegacyJobsOwners` only after the old silos are gone. If you set it sooner, the legacy
+   owner can see and run jobs that old silos are still writing for other namespaces. See [MongoDB storage](../storage/mongodb.md).
+
+Before removing a database from `SharedDatabases` or downgrading, finish the jobs in the separate collections or
+copy them first. Those collections stay in MongoDB but are no longer read. To move a namespace to its own database,
+copy its suffixed collections there under the default names.
 
 ## Next steps
 

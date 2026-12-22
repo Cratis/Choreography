@@ -37,9 +37,14 @@ public class JobStepStorage(IMongoDatabase database, TransientRetry retry) : IJo
     {
     }
 
-    IMongoCollection<JobStepState> Collection => database.GetCollection<JobStepState>(WellKnownCollectionNames.JobSteps);
+    /// <summary>
+    /// Gets the collection names for this storage partition.
+    /// </summary>
+    internal JobsCollectionNames Names { get; init; } = JobsCollectionNames.Default;
 
-    IMongoCollection<JobStepState> FailedCollection => database.GetCollection<JobStepState>(WellKnownCollectionNames.FailedJobSteps);
+    IMongoCollection<JobStepState> Collection => database.GetCollection<JobStepState>(Names.JobSteps);
+
+    IMongoCollection<JobStepState> FailedCollection => database.GetCollection<JobStepState>(Names.FailedJobSteps);
 
     /// <inheritdoc/>
     public Task<Catch> RemoveAllForJob(JobId jobId) => Attempt(async () =>
@@ -446,9 +451,9 @@ public class JobStepStorage(IMongoDatabase database, TransientRetry retry) : IJo
         await FailedCollection.DeleteManyAsync(filter).ConfigureAwait(false);
     }
 
-    IMongoCollection<TJobStepState> GetTypedCollection<TJobStepState>() => database.GetCollection<TJobStepState>(WellKnownCollectionNames.JobSteps);
+    IMongoCollection<TJobStepState> GetTypedCollection<TJobStepState>() => database.GetCollection<TJobStepState>(Names.JobSteps);
 
-    IMongoCollection<TJobStepState> GetTypedFailedCollection<TJobStepState>() => database.GetCollection<TJobStepState>(WellKnownCollectionNames.FailedJobSteps);
+    IMongoCollection<TJobStepState> GetTypedFailedCollection<TJobStepState>() => database.GetCollection<TJobStepState>(Names.FailedJobSteps);
 
     async Task EnsureIndexes()
     {

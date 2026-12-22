@@ -77,17 +77,23 @@ and no namespace is admitted.
   each claimant is refused while a claimant of another tenant is on record. List the database in `SharedDatabases` to
   keep serving it.
 
-  Before upgrading, list every legacy jobs database that is already shared by several tenants in `SharedDatabases`.
-  Otherwise every tenant that is not its owner is refused, and so are its jobs that are still running.
-- A database listed in `MongoDBJobsStorageOptions.SharedDatabases` keeps serving every namespace that reaches it.
-  List a database there only when it already holds jobs of several tenants and they cannot be separated yet. Listing
-  it removes tenant isolation for that database: job and step reads do not filter by namespace, so each tenant there
-  can list, stop and remove the jobs of the others. Each other tenant is logged at Error level, once per process:
+  Before upgrading, follow the [shared database upgrade steps](../upgrading/mixed-release-clusters.md#jobs-databases-already-shared-by-several-tenants).
+  An unlisted database still refuses namespaces from other tenants.
+- A database listed in `MongoDBJobsStorageOptions.SharedDatabases` keeps each scope and namespace in separate
+  collections, with or without `ITenancy`. Each collection name has a hyphen followed by 32 lowercase hexadecimal
+  characters derived from the scope and namespace. The Information log maps the suffix back to the scope and
+  namespace. Housing more namespaces in a database adds collections and indexes for each one.
 
-  > Database '{Database}' already holds jobs of namespace '{Namespace}' in scope '{Scope}' and namespace '{OtherNamespace}' in scope '{OtherScope}'. It is still served so no job is stranded. Set MongoDBJobsStorageOptions.DatabaseNameResolver to return distinct database names for them.
+  Jobs written to the default collections before this separation are kept unchanged but are not run. If no legacy
+  owner is set, an Error identifies the database once per process when it finds those jobs. To use those collections
+  again, set `MongoDBJobsStorageOptions.LegacyJobsOwners[databaseName]` to a `LegacyJobsOwner` with the scope and
+  effective namespace that should run them. If the requested namespace appears in the requested database name but
+  is spelled differently in the existing name, use the existing spelling when it resolves to the same tenant or
+  when the host has no `ITenancy`. Otherwise use the requested namespace. Assign the owner only after stopping all
+  old silos: the owner sees **all** jobs in the default collections, regardless of who wrote them.
 
-Without `ITenancy`, spellings that differ only by case count as one namespace, and only the warning is logged.
-To keep distinct tenants apart, make `DatabaseNameResolver` return names that MongoDB treats as distinct.
+Without `ITenancy`, two namespaces mapped to the same unlisted database are not isolated. List the database in
+`SharedDatabases` or make `DatabaseNameResolver` return names that MongoDB treats as distinct.
 
 ## Options for jobs storage
 

@@ -24,7 +24,12 @@ public class JobStepPlanStorage(IMongoDatabase database, TransientRetry retry) :
 
     readonly ConcurrentDictionary<string, byte> _ensuredIndexes = new();
 
-    IMongoCollection<BsonDocument> Collection => database.GetCollection<BsonDocument>(WellKnownCollectionNames.JobStepPlans);
+    /// <summary>
+    /// Gets the collection names for this storage partition.
+    /// </summary>
+    internal JobsCollectionNames Names { get; init; } = JobsCollectionNames.Default;
+
+    IMongoCollection<BsonDocument> Collection => database.GetCollection<BsonDocument>(Names.JobStepPlans);
 
     /// <inheritdoc/>
     public async Task<Catch> Save(JobId jobId, Guid incarnation, IReadOnlyList<PlannedJobStep> plan)
