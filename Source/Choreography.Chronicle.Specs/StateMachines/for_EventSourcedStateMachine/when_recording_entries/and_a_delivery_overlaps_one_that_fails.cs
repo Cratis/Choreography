@@ -30,7 +30,7 @@ public class and_a_delivery_overlaps_one_that_fails : given.a_subscription_with_
         _ownerError = await Catch.Exception(() => owner);
     }
 
-    [Fact] void should_refuse_the_overlapping_delivery() => _overlapError.ShouldBeOfExactType<StateMachineIsAlreadyRefreshing>();
+    [Fact] void should_refuse_the_overlapping_delivery() => _overlapError.ShouldBeOfExactType<StateMachineIsBusy>();
     [Fact] void should_not_retire_the_activation_for_the_overlap() => _retirementsBeforeFailure.ShouldEqual(0);
     [Fact] void should_fail_the_delivery_that_was_running() => ReferenceEquals(_failure, _ownerError).ShouldBeTrue();
     [Fact] void should_leave_the_failed_delivery_unfinished() => _storage.Recorded!.DeliveryFinished.ShouldBeFalse();

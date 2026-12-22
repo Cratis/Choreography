@@ -178,9 +178,17 @@ nothing and runs entry actions every time it activates.
 
 Enable [`RecordEntries`](event-sourced-hosting.md#configure-entry-recording) to remember the last completed entry
 separately from the model. If the state matches the record on reactivation and its delivery finished, only the running
-actions run. If a delivery is unfinished, activation waits for its retry or for a newer event, even when the states match. A newer event
-continues with the running actions and does not repeat the recorded entry. If the state differs
-from a finished record, entry and running actions wait for a newer event on the machine's own event source.
+actions run. If a delivery is unfinished, activation waits for its retry or for a newer event, even when the states match.
+If the state differs from a finished record, entry and running actions wait for a newer event on the machine's own
+event source.
+
+A retry, or a newer event that arrives first, continues an unfinished delivery from the recorded state. It runs that
+state's running actions, does not repeat its entry, and then evaluates the event's declared transitions unless the
+record says that delivery already did. This also holds when transitions had moved the machine beyond the state
+`ResolveState` returns. If the model has since moved to a different state, the machine continues from that state instead.
+
+A recording machine handles one delivery at a time. If the grain is reentrant, a delivery that arrives while another
+delivery or transition is running fails with `StateMachineIsBusy`, and Chronicle retries it. The running work is not affected.
 
 If there is no record yet, a plain activation in an existing model runs entry actions and records the state without
 a sequence number. An activation for a reactor delivery can record the sequence number even for the first entry.
@@ -197,6 +205,7 @@ and a stale write fails rather than overwriting the other activation's record.
 | Before an entry's actions | The delivery fails; the retry runs the pending entry actions. |
 | During or after entry actions, before the entry record is written | The retry runs all actions for that unrecorded entry again with the same entry key. |
 | The entry record write fails or its outcome is unknown | The retry reads the record. If the write landed, it skips those entry actions; otherwise it repeats them. |
+| In a declared transition, after the delivery recorded an earlier state | The retry continues from the recorded state and takes the declared transition from there. |
 | After writing an entry record, before all of the delivery's actions finish | The retry can run the recorded state's running actions with the original delivery number, but does not repeat its entry actions. A subsequent entry uses that same delivery number in its key. |
 | After all actions, before recording the delivery as finished | If the finish write did not land, the retry resumes from the last recorded entry. Its running actions can repeat. |
 | After recording the delivery as finished, before Chronicle acknowledges it | The retry refreshes the model and calls `OnModelChanged`, but skips recorded entry actions and declared transitions. |

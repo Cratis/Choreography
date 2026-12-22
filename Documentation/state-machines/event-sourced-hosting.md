@@ -78,7 +78,8 @@ run again. MongoDB keeps the records in the configured **grain storage database*
 `SharedDatabases` and `LegacyJobsOwners` only govern MongoDB jobs storage, not these records. The record key combines
 the Orleans grain type and the full machine key (`{eventStore}/{namespace}/{eventSourceId}`). Your provider's key
 length limit applies to this combined key, especially with ADO.NET grain storage. The record contains the state name,
-any known event sequence number, and whether that delivery finished, but no model content. Renaming the machine class
+any known event sequence number, whether that delivery finished and had evaluated its declared transitions, and the
+name of the state the model resolved to, but no model content. Renaming the machine class
 can give it a new record key and reactor ID.
 
 Each machine overwrites one record when it enters a state and marks the delivery finished after its work completes.

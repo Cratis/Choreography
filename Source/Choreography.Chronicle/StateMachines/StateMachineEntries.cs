@@ -32,6 +32,16 @@ internal sealed class StateMachineEntries(IGrainStorage storage, string type, St
     /// </summary>
     public bool HasUnfinishedDelivery => RecordedEntry is { EventSequenceNumber: not null, DeliveryFinished: false };
 
+    /// <summary>
+    /// Gets whether the transitions declared for the recorded delivery were evaluated before the recorded entry.
+    /// </summary>
+    public bool TransitionsEvaluated => RecordedEntry is { TransitionsEvaluated: true };
+
+    /// <summary>
+    /// Gets the state the model resolved to when the entry was recorded, or null when it is not known.
+    /// </summary>
+    public string? ResolvedState => RecordedEntry?.ResolvedState;
+
     StateMachineEntryState? RecordedEntry => _record is { RecordExists: true } record ? record.State : null;
 
     /// <summary>
@@ -72,8 +82,10 @@ internal sealed class StateMachineEntries(IGrainStorage storage, string type, St
     /// </summary>
     /// <param name="state">The full name of the state.</param>
     /// <param name="sequenceNumber">The event sequence number, or null for an entry not caused by a delivery.</param>
+    /// <param name="resolvedState">The full name of the state the model resolves to.</param>
+    /// <param name="transitionsEvaluated">Whether the transitions declared for the delivered event have been evaluated.</param>
     /// <returns>Awaitable task.</returns>
-    public Task Write(string state, long? sequenceNumber)
+    public Task Write(string state, long? sequenceNumber, string resolvedState, bool transitionsEvaluated)
     {
         var prior = RecordedEntry;
         var retainDelivery = sequenceNumber is null || prior?.EventSequenceNumber > sequenceNumber;
@@ -81,7 +93,9 @@ internal sealed class StateMachineEntries(IGrainStorage storage, string type, St
         {
             State = state,
             EventSequenceNumber = retainDelivery ? prior?.EventSequenceNumber : sequenceNumber,
-            DeliveryFinished = retainDelivery && prior is { DeliveryFinished: true }
+            DeliveryFinished = retainDelivery && prior is { DeliveryFinished: true },
+            TransitionsEvaluated = retainDelivery ? prior is { TransitionsEvaluated: true } : transitionsEvaluated,
+            ResolvedState = resolvedState
         });
     }
 
@@ -94,7 +108,14 @@ internal sealed class StateMachineEntries(IGrainStorage storage, string type, St
     {
         var entry = RecordedEntry;
         return entry is { DeliveryFinished: false } && entry.EventSequenceNumber <= sequenceNumber
-            ? Write(new StateMachineEntryState { State = entry.State, EventSequenceNumber = entry.EventSequenceNumber, DeliveryFinished = true })
+            ? Write(new StateMachineEntryState
+            {
+                State = entry.State,
+                EventSequenceNumber = entry.EventSequenceNumber,
+                DeliveryFinished = true,
+                TransitionsEvaluated = entry.TransitionsEvaluated,
+                ResolvedState = entry.ResolvedState
+            })
             : Task.CompletedTask;
     }
 
