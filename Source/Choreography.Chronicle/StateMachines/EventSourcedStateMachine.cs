@@ -80,11 +80,6 @@ public abstract class EventSourcedStateMachine<TModel> : StateMachine<TModel>, I
     protected TModel? Model => State;
 
     /// <inheritdoc/>
-    protected sealed override string? GetEntryKey(IState<TModel> state) => _delivered is { } number
-        ? string.Create(CultureInfo.InvariantCulture, $"{Identity.Type}/{Identity.Key}/{state.GetType().FullName}/{number}")
-        : null;
-
-    /// <inheritdoc/>
     public override Task OnActivateAsync(CancellationToken cancellationToken)
     {
         _logger = ServiceProvider.GetService<ILoggerFactory>()?.CreateLogger(GetType()) ?? NullLogger.Instance;
@@ -209,6 +204,11 @@ public abstract class EventSourcedStateMachine<TModel> : StateMachine<TModel>, I
     /// <param name="context">The <see cref="EventContext"/> of the delivered event.</param>
     /// <returns>Awaitable task.</returns>
     protected virtual Task OnModelChanged(TModel? previous, TModel? current, EventContext context) => Task.CompletedTask;
+
+    /// <inheritdoc/>
+    protected sealed override string? GetEntryKey(IState<TModel> state) => _delivered is { } number
+        ? string.Create(CultureInfo.InvariantCulture, $"{Identity.Type}/{Identity.Key}/{state.GetType().FullName}/{number}")
+        : null;
 
     /// <inheritdoc/>
     protected sealed override Type ResolveActivationState() => ResolveState(State);

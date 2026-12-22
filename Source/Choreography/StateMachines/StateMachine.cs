@@ -74,13 +74,6 @@ public abstract class StateMachine<TStoredState> : Grain<TStoredState>, IStateMa
     /// </summary>
     protected bool IsAwaitingEntry { get; private set; }
 
-    /// <summary>
-    /// Gets the deduplication key for the entry actions of the given state, or null when no key is available.
-    /// </summary>
-    /// <param name="state">The state being entered.</param>
-    /// <returns>The entry key, if available.</returns>
-    protected virtual string? GetEntryKey(IState<TStoredState> state) => null;
-
     /// <inheritdoc/>
     public override async Task OnActivateAsync(CancellationToken cancellationToken)
     {
@@ -268,15 +261,25 @@ public abstract class StateMachine<TStoredState> : Grain<TStoredState>, IStateMa
             return;
         }
 
-        await ExecuteAndDrain(async () =>
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            await ExecuteActions(_currentState, StateActionPhase.Entry, cancellationToken);
-            IsAwaitingEntry = false;
-            cancellationToken.ThrowIfCancellationRequested();
-            await ExecuteActions(_currentState, StateActionPhase.Running, cancellationToken);
-        }, StateActivation.Enter, cancellationToken);
+        await ExecuteAndDrain(
+            async () =>
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                await ExecuteActions(_currentState, StateActionPhase.Entry, cancellationToken);
+                IsAwaitingEntry = false;
+                cancellationToken.ThrowIfCancellationRequested();
+                await ExecuteActions(_currentState, StateActionPhase.Running, cancellationToken);
+            },
+            StateActivation.Enter,
+            cancellationToken);
     }
+
+    /// <summary>
+    /// Gets the deduplication key for the entry actions of the given state, or null when no key is available.
+    /// </summary>
+    /// <param name="state">The state being entered.</param>
+    /// <returns>The entry key, if available.</returns>
+    protected virtual string? GetEntryKey(IState<TStoredState> state) => null;
 
     /// <summary>
     /// Runs an admitted transition or a waiting entry, including any transitions its actions request.
