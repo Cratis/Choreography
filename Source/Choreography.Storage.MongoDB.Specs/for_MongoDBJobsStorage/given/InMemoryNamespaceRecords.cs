@@ -6,7 +6,7 @@ using MongoDB.Driver;
 
 namespace Cratis.Choreography.Storage.MongoDB.for_MongoDBJobsStorage.given;
 
-internal sealed class InMemoryNamespaceRecords(IReadOnlyList<NamespaceRecord> existingRecords, bool holdsJobs)
+internal sealed class InMemoryNamespaceRecords(IReadOnlyList<NamespaceRecord> existingRecords, bool holdsJobs, bool holdsSeparateJobs)
 {
     readonly ConcurrentDictionary<string, List<NamespaceRecord>> _databases = new(DatabaseNameComparer.Instance);
     readonly ConcurrentDictionary<string, DatabaseOwner> _owners = new(DatabaseNameComparer.Instance);
@@ -20,16 +20,18 @@ internal sealed class InMemoryNamespaceRecords(IReadOnlyList<NamespaceRecord> ex
     public bool ReadsMissWrites { get; set; }
 
     public INamespaceRecords For(string database) =>
-        new Records(database, this, _databases.GetOrAdd(database, static (_, seed) => [.. seed], _existingRecords), holdsJobs);
+        new Records(database, this, _databases.GetOrAdd(database, static (_, seed) => [.. seed], _existingRecords));
 
     public DatabaseOwner? OwnerOf(string database) => _owners.TryGetValue(database, out var owner) ? owner : null;
 
-    sealed class Records(string database, InMemoryNamespaceRecords owner, List<NamespaceRecord> records, bool holdsJobs) : INamespaceRecords
+    bool CollectionHoldsJobs(string collection) => collection == WellKnownCollectionNames.Jobs ? holdsJobs : holdsSeparateJobs;
+
+    sealed class Records(string database, InMemoryNamespaceRecords owner, List<NamespaceRecord> records) : INamespaceRecords
     {
         public Task<IReadOnlyList<NamespaceRecord>> ReadAll(CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<NamespaceRecord>>(owner.ReadsMissWrites ? [.. owner._existingRecords] : [.. records]);
 
-        public Task<bool> HoldsJobs(CancellationToken cancellationToken) => Task.FromResult(holdsJobs);
+        public Task<bool> HoldsJobs(string collection, CancellationToken cancellationToken) => Task.FromResult(owner.CollectionHoldsJobs(collection));
 
         public Task Record(NamespaceRecord record, CancellationToken cancellationToken)
         {

@@ -83,7 +83,26 @@ Each of these is safe to deploy while releases are mixed, but takes full effect 
 
 ## Jobs databases already shared by several tenants
 
-With MongoDB jobs storage and a registered `ITenancy`, each jobs database admits only the tenant that owns it. Before you upgrade to a release that records database owners, list every existing jobs database that already holds jobs of several tenants in `MongoDBJobsStorageOptions.SharedDatabases`. Otherwise tenants are refused with `NamespaceCollisionRefused`, including their jobs that are still running: every tenant except the one recorded as owner, or all of them when the database's history cannot tell which tenant owns it. [MongoDB storage](../storage/mongodb.md) explains how the owner is chosen and what sharing a database gives up.
+From v2.24.0, with MongoDB jobs storage and a registered `ITenancy`, each jobs database admits only the tenant that owns it. Before you upgrade from an older release, list every existing jobs database that already holds jobs of several tenants in `MongoDBJobsStorageOptions.SharedDatabases`. Otherwise tenants are refused with `NamespaceCollisionRefused`, including their jobs that are still running: every tenant except the one recorded as owner, or all of them when the database's history cannot tell which tenant owns it. [MongoDB storage](../storage/mongodb.md) explains how the owner is chosen and what sharing a database gives up.
+
+If you already run v2.24.0 or later with your shared databases listed, upgrading requires no jobs database changes. Keep
+them listed. `SeparateNamespacesInSharedDatabases` defaults to `false`, so they continue to use the default collections.
+
+To turn on `SeparateNamespacesInSharedDatabases` for the listed databases, do not mix silos with separation on and
+silos with it off or unsupported. A silo without separation writes to the default collections; a silo with separation
+cannot see those jobs unless it is serving the legacy owner.
+
+1. Let jobs in the shared database finish, or stop them. Only one namespace can take ownership of unfinished jobs
+   in the default collections.
+2. Stop all silos that use the database.
+3. Start all silos on a release that supports separation and set `SeparateNamespacesInSharedDatabases` to `true`.
+   If one namespace should still run every job in the default collections, set `LegacyJobsOwners` for that database.
+   See [MongoDB storage](../storage/mongodb.md#keep-access-to-jobs-in-the-default-collections) before assigning an owner.
+
+Turning the setting off hides the jobs in the separate collections again. Before turning it off, removing a database
+from `SharedDatabases`, or downgrading, finish the jobs in the separate collections or copy them first, then stop all
+silos using the database. The collections stay in MongoDB but are no longer read. To move a namespace to its own
+database, copy its suffixed collections there under the default names.
 
 ## Next steps
 

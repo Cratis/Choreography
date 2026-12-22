@@ -101,7 +101,12 @@ public class JobStorage(IMongoDatabase database, IJobTypes jobTypes) : IJobStora
             new CreateIndexOptions { Name = "status_stopFinalized", Background = true })
     ];
 
-    IMongoCollection<JobState> Collection => database.GetCollection<JobState>(WellKnownCollectionNames.Jobs);
+    /// <summary>
+    /// Gets the collection names for this storage partition.
+    /// </summary>
+    internal JobsCollectionNames Names { get; init; } = JobsCollectionNames.Default;
+
+    IMongoCollection<JobState> Collection => database.GetCollection<JobState>(Names.Jobs);
 
     /// <inheritdoc/>
     public async Task<Catch<JobState, JobError>> GetJob(JobId jobId)
@@ -474,7 +479,7 @@ public class JobStorage(IMongoDatabase database, IJobTypes jobTypes) : IJobStora
         }
     }
 
-    IMongoCollection<TJobState> GetTypedCollection<TJobState>() => database.GetCollection<TJobState>(WellKnownCollectionNames.Jobs);
+    IMongoCollection<TJobState> GetTypedCollection<TJobState>() => database.GetCollection<TJobState>(Names.Jobs);
 
     async Task EnsureIndexes() => await Collection.EnsureIndexesOnceAsync(_ensuredIndexes, [.. Indexes]).ConfigureAwait(false);
 

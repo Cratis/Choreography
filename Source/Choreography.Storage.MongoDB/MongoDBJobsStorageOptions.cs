@@ -27,8 +27,27 @@ public class MongoDBJobsStorageOptions
     /// namespace of another tenant is refused with <see cref="NamespaceCollisionRefused"/>. A database listed here
     /// keeps serving every namespace that reaches it and logs an error for each other tenant, so jobs written before
     /// the owner was recorded are not stranded. Names are compared ignoring case, as MongoDB does.
+    /// Set <see cref="SeparateNamespacesInSharedDatabases"/> to use separate collections in the listed databases instead.
     /// </remarks>
     public IList<string> SharedDatabases { get; } = [];
+
+    /// <summary>
+    /// Gets or sets whether databases in <see cref="SharedDatabases"/> use separate collections per scope and namespace.
+    /// </summary>
+    /// <remarks>
+    /// Defaults to <see langword="false"/>. When enabled, separation applies to listed databases even without ITenancy.
+    /// </remarks>
+    public bool SeparateNamespacesInSharedDatabases { get; set; }
+
+    /// <summary>
+    /// Gets the one namespace per shared database that keeps using its default collections, by database name.
+    /// </summary>
+    /// <remarks>
+    /// Defaults to empty. Without an owner, jobs in the default collections are kept but not visible to any namespace.
+    /// Database names are compared ignoring case, as MongoDB does. Entries have no effect when
+    /// <see cref="SeparateNamespacesInSharedDatabases"/> is false or the database is not listed in <see cref="SharedDatabases"/>.
+    /// </remarks>
+    public IDictionary<string, LegacyJobsOwner> LegacyJobsOwners { get; } = new Dictionary<string, LegacyJobsOwner>(DatabaseNameComparer.Instance);
 
     /// <summary>
     /// Gets or sets how many times a storage operation is retried after failing with a transient error
