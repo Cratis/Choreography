@@ -83,9 +83,10 @@ Each of these is safe to deploy while releases are mixed, but takes full effect 
 
 ## Jobs databases already shared by several tenants
 
-Upgrading requires no jobs database changes. `SeparateNamespacesInSharedDatabases` defaults to `false` and all releases
-continue to use the default collections. With `ITenancy`, an unlisted database continues to admit only the owning
-tenant; keep existing shared databases listed in `SharedDatabases` so their tenants are not refused.
+From v2.24.0, with MongoDB jobs storage and a registered `ITenancy`, each jobs database admits only the tenant that owns it. Before you upgrade from an older release, list every existing jobs database that already holds jobs of several tenants in `MongoDBJobsStorageOptions.SharedDatabases`. Otherwise tenants are refused with `NamespaceCollisionRefused`, including their jobs that are still running: every tenant except the one recorded as owner, or all of them when the database's history cannot tell which tenant owns it. [MongoDB storage](../storage/mongodb.md) explains how the owner is chosen and what sharing a database gives up.
+
+If you already run v2.24.0 or later with your shared databases listed, upgrading requires no jobs database changes. Keep
+them listed. `SeparateNamespacesInSharedDatabases` defaults to `false`, so they continue to use the default collections.
 
 To turn on `SeparateNamespacesInSharedDatabases` for the listed databases, do not mix silos with separation on and
 silos with it off or unsupported. A silo without separation writes to the default collections; a silo with separation

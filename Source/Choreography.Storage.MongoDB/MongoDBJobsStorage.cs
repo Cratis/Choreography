@@ -417,6 +417,7 @@ public class MongoDBJobsStorage(
                 {
                     owner._logger.HidesSeparateJobsFromLegacyOwner(key.Scope, key.Namespace, target.Name, names.Jobs);
                 }
+
                 return JobsCollectionNames.Default;
             }
 

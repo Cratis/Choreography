@@ -77,10 +77,21 @@ and no namespace is admitted.
   each claimant is refused while a claimant of another tenant is on record. List the database in `SharedDatabases` to
   keep serving it.
 
-  An unlisted database still refuses namespaces from other tenants. By default, a listed database keeps admitting
-  namespaces from other tenants to the same collections and logs an Error:
+  Before upgrading from a release older than v2.24.0, list every jobs database that is already shared by several tenants
+  in `SharedDatabases`. Otherwise every tenant that is not its owner is refused, and so are its jobs that are still
+  running.
+- A database listed in `MongoDBJobsStorageOptions.SharedDatabases` keeps serving every namespace that reaches it.
+  List a database there only when it already holds jobs of several tenants and they cannot be moved to their own
+  databases yet. By default, listing it removes tenant isolation for that database: job and step reads do not filter by
+  namespace, so each tenant there can list, stop and remove the jobs of the others. To keep their jobs apart, turn on
+  [separate collections](#separate-namespaces-in-a-shared-database). While separation is off, each other tenant is
+  logged at Error level:
 
   > Database '{Database}' already holds jobs of namespace '{Namespace}' in scope '{Scope}' and namespace '{OtherNamespace}' in scope '{OtherScope}'. It is still served so no job is stranded. Set MongoDBJobsStorageOptions.DatabaseNameResolver to return distinct database names for them.
+
+Without `ITenancy`, spellings that differ only by case count as one namespace, and only the warning is logged; the next
+section describes how casing works when separation is enabled. To keep distinct tenants apart, make
+`DatabaseNameResolver` return names that MongoDB treats as distinct.
 
 ## Separate namespaces in a shared database
 
