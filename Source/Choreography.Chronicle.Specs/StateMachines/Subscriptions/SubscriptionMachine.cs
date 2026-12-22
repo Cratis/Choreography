@@ -18,7 +18,10 @@ public class SubscriptionMachine(SubscriptionJournal journal) : EventSourcedStat
 
     protected override Type ResolveState(Subscription? model) => model?.State ?? InitialState;
 
-    // Reuse existing spec events for activation, pause, renewal, and resume.
+    /// <summary>
+    /// Declares the transitions, reusing existing spec events for activation, pause, renewal, and resume.
+    /// </summary>
+    /// <param name="transitions">The transitions to declare on.</param>
     protected override void DefineTransitions(IStateMachineTransitions<Subscription> transitions) => transitions
         .On<OrderApproved>().When(model => model.State == typeof(Active)).TransitionTo<Active>()
         .On<OrderEscalated>().TransitionTo<Paused>()

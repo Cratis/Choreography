@@ -12,7 +12,7 @@ public abstract class a_silo_without_entry_storage : Specification
 
     protected async Task Start(bool recordEntries)
     {
-        using var services = new ServiceCollection().BuildServiceProvider();
+        await using var services = new ServiceCollection().BuildServiceProvider();
         var check = new StateMachineEntryStorageCheck(services, Options.Create(new EventSourcedStateMachinesOptions { RecordEntries = recordEntries }));
         var lifecycle = Substitute.For<ISiloLifecycle>();
         ILifecycleObserver observer = null!;

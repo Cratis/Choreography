@@ -29,6 +29,7 @@ public class when_a_recorded_entry_moves_to_another_silo : Specification
     {
         _fixture = new();
         _key = new(EventContexts.EventStore, Tenant, _documentId);
+
         // Memory storage has one shard in this cluster. Activate it before placing the machine on the other silo.
         var primary = _fixture.Cluster.Primary;
         var secondary = _fixture.Cluster.SecondarySilos[0];

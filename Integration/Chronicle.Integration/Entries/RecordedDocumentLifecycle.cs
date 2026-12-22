@@ -5,6 +5,7 @@ using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using Cratis.Choreography.Actions;
 using Cratis.Choreography.Chronicle.Integration.Documents;
+using Cratis.Choreography.Chronicle.StateMachines;
 using Cratis.Choreography.StateMachines;
 using Orleans.Placement;
 
@@ -21,7 +22,10 @@ public class RecordedDocumentLifecycle : DocumentLifecycle
 
     protected override Type ResolveState(Document? model) => model is { Submitted: true } ? typeof(RecordedSubmitted) : InitialState;
 
-    // DocumentSubmitted is delivered on the cold activation with a model that already resolves to Submitted.
+    /// <summary>
+    /// Declares the transitions. DocumentSubmitted is delivered on the cold activation with a model that already resolves to Submitted.
+    /// </summary>
+    /// <param name="transitions">The transitions to declare on.</param>
     protected override void DefineTransitions(IStateMachineTransitions<Document> transitions) => transitions
         .On<DocumentSubmitted>().When(document => document.Submitted).TransitionTo<RecordedSubmitted>()
         .On<DocumentWithdrawn>().TransitionTo<Draft>();

@@ -35,7 +35,7 @@ public abstract class a_delivery_that_fails_during_its_second_entry : a_subscrip
         await Activate(byDelivery: true);
         _error = await Catch.Exception(() => DeliverEntryEvent(reselectActive));
         _retirements = RetirementRequests();
-        _firstPausedKey = _journal.EntryKeys.Last();
+        _firstPausedKey = _journal.EntryKeys[^1];
         _recordedStateBeforeRetry = _storage.Recorded?.State;
         _journal.Actions.Clear();
         _journal.EntryKeys.Clear();
@@ -45,6 +45,7 @@ public abstract class a_delivery_that_fails_during_its_second_entry : a_subscrip
         await Activate();
         _activationActions = [.. _journal.Actions];
         await DeliverEntryEvent(reselectActive);
+
         // Once the retry finishes, another delivery of the same number must not run any actions.
         await DeliverEntryEvent(reselectActive);
     }
