@@ -8,6 +8,8 @@ using Cratis.Chronicle.Projections;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using Orleans.Storage;
 
 namespace Cratis.Choreography.Chronicle.StateMachines;
 
@@ -20,9 +22,9 @@ namespace Cratis.Choreography.Chronicle.StateMachines;
 /// <para>
 /// Chronicle events are the only source of truth. The model is a read model Chronicle projects from them - declared
 /// with model-bound projection attributes on <typeparamref name="TModel"/>, or in <see cref="DefineProjection"/> - and
-/// the state machine only ever reads it. Nothing is persisted by the grain: its storage writes nothing, and the current
-/// state is not recorded anywhere but derived from the model by <see cref="ResolveState"/> whenever the grain activates.
-/// No storage provider needs to be configured.
+/// the state machine only ever reads it. The current state is derived from the model by <see cref="ResolveState"/> whenever
+/// the grain activates. Nothing is persisted unless <see cref="EventSourcedStateMachinesOptions.RecordEntries"/> is enabled,
+/// in which case the last successful entry is recorded separately from the model.
 /// </para>
 /// <para>
 /// The grain key is a <see cref="StateMachineKey"/> - the event store, namespace and event source the state machine
@@ -43,6 +45,11 @@ public abstract class EventSourcedStateMachine<TModel> : StateMachine<TModel>, I
     readonly ReadModelStorage<TModel> _storage;
     StateMachineTransitions<TModel>? _transitions;
     ILogger? _logger;
+    StateMachineEntries? _entries;
+    long? _delivered;
+    string? _enteringState;
+    bool _activatedByDelivery;
+    bool _enteredDuringDelivery;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="EventSourcedStateMachine{TModel}"/> class.
@@ -74,23 +81,58 @@ public abstract class EventSourcedStateMachine<TModel> : StateMachine<TModel>, I
     protected TModel? Model => State;
 
     /// <inheritdoc/>
+    protected sealed override string? EntryKey => _delivered is { } number && _enteringState is { } state
+        ? FormattableString.Invariant($"{Identity.Type}/{Identity.Key}/{state}/{number}")
+        : null;
+
+    bool CanRecordEntry => State is not StateMachineState && IsInActiveState;
+
+    /// <inheritdoc/>
     public override Task OnActivateAsync(CancellationToken cancellationToken)
     {
         _logger = ServiceProvider.GetService<ILoggerFactory>()?.CreateLogger(GetType()) ?? NullLogger.Instance;
         _storage.Bind(ServiceProvider, StateMachineKey.Parse(this.GetPrimaryKeyString()));
+        _activatedByDelivery = StateMachineDelivery.Matches(GetType(), Key);
+        StateMachineDelivery.Clear();
+        if (!typeof(StateMachineState).IsAssignableFrom(typeof(TModel)) &&
+            ServiceProvider.GetService<IOptions<EventSourcedStateMachinesOptions>>()?.Value?.RecordEntries == true)
+        {
+            var provider = ServiceProvider.GetRequiredKeyedService<IGrainStorage>(WellKnownGrainStorageProviders.StateMachineEntries);
+            _entries = new(provider, Identity.Type, Key);
+        }
+
         return base.OnActivateAsync(cancellationToken);
     }
 
     /// <inheritdoc/>
     public async Task Refresh(StateMachineRefresh refresh)
     {
-        var context = refresh.GetContext();
-        var previous = State;
-        await ReadStateAsync();
-        var current = State;
+        StateMachineDelivery.Clear();
+        if (_entries is not { } entries || State is StateMachineState)
+        {
+            var context = refresh.GetContext();
+            var previous = State;
+            await ReadStateAsync();
+            var current = State;
+            await OnModelChanged(previous, current, context);
+            await ApplyTransitionsFor(refresh.EventType);
+            return;
+        }
 
-        await OnModelChanged(previous, current, context);
-        await ApplyTransitionsFor(refresh.EventType);
+        try
+        {
+            await RefreshAndRecordEntries(refresh.EventType, refresh.GetContext(), entries);
+        }
+        catch
+        {
+            DeactivateOnIdle();
+            throw;
+        }
+        finally
+        {
+            _delivered = null;
+            _enteringState = null;
+        }
     }
 
     /// <summary>
@@ -174,6 +216,98 @@ public abstract class EventSourcedStateMachine<TModel> : StateMachine<TModel>, I
 
     /// <inheritdoc/>
     protected sealed override Type ResolveActivationState() => ResolveState(State);
+
+    /// <inheritdoc/>
+    protected sealed override async Task<StateActivation> ResolveActivation(Type stateType)
+    {
+        if (_entries is null || State is StateMachineState)
+        {
+            return await base.ResolveActivation(stateType);
+        }
+
+        await _entries.Read();
+        if (_entries.State == stateType.FullName)
+        {
+            return StateActivation.Resume;
+        }
+
+        if (_entries.Exists || Model is null || _activatedByDelivery || _delivered.HasValue)
+        {
+            _logger?.AwaitingEntry(stateType, _entries.State);
+            return StateActivation.Await;
+        }
+
+        return StateActivation.Enter;
+    }
+
+    /// <inheritdoc/>
+    protected sealed override async Task<bool> ShouldExecuteEntryActions(IState<TModel> state)
+    {
+        if (_entries is null || !CanRecordEntry)
+        {
+            return true;
+        }
+
+        _enteringState = state.GetType().FullName;
+        await _entries.Read();
+        return _delivered is null || _enteredDuringDelivery || !_entries.Covers(_delivered.Value);
+    }
+
+    /// <inheritdoc/>
+    protected sealed override async Task OnEntered(IState<TModel> state)
+    {
+        if (_entries is not null && CanRecordEntry)
+        {
+            await _entries.Write(state.GetType().FullName!, _delivered);
+            _enteredDuringDelivery = _delivered.HasValue;
+        }
+    }
+
+    async Task RefreshAndRecordEntries(Type eventType, EventContext context, StateMachineEntries entries)
+    {
+        var previous = State;
+        await ReadStateAsync();
+        var current = State;
+        if (current is StateMachineState)
+        {
+            await OnModelChanged(previous, current, context);
+            await ApplyTransitionsFor(eventType);
+            return;
+        }
+
+        var number = checked((long)context.SequenceNumber.Value);
+        _delivered = number;
+        _enteredDuringDelivery = false;
+        await entries.Read();
+        var covered = entries.Covers(number);
+        if (!covered && IsAwaitingEntry && ResolveActivationState() != (await GetCurrentState()).GetType())
+        {
+            await EnterResolvedState();
+        }
+
+        await OnModelChanged(previous, current, context);
+        if (covered && !_enteredDuringDelivery)
+        {
+            _logger?.EntryAlreadyRecorded(number);
+            return;
+        }
+
+        await ApplyTransitionsFor(eventType);
+        if (await IsEntryDue(entries))
+        {
+            await CompleteEntry();
+        }
+    }
+
+    async Task<bool> IsEntryDue(StateMachineEntries entries)
+    {
+        if (!IsAwaitingEntry || !CanRecordEntry || (Model is null && !entries.Exists))
+        {
+            return false;
+        }
+
+        return (await GetCurrentState()).GetType().FullName != entries.State;
+    }
 
     async Task ApplyTransitionsFor(Type eventType)
     {

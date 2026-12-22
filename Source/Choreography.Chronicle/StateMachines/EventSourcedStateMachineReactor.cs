@@ -63,8 +63,24 @@ internal sealed class EventSourcedStateMachineReactor(
             await WaitForModelToCatchUpWith(context);
         }
 
-        var grain = grains().Get(definition.StateMachineType, StateMachineKey.From(context));
-        await grain.Refresh(StateMachineRefresh.For(eventType, context));
+        var key = StateMachineKey.From(context);
+        var grain = grains().Get(definition.StateMachineType, key);
+        var refresh = StateMachineRefresh.For(eventType, context);
+        if (!options.RecordEntries)
+        {
+            await grain.Refresh(refresh);
+            return;
+        }
+
+        StateMachineDelivery.Set(definition.StateMachineType, key);
+        try
+        {
+            await grain.Refresh(refresh);
+        }
+        finally
+        {
+            StateMachineDelivery.Clear();
+        }
     }
 
     async Task WaitForModelToCatchUpWith(EventContext context)

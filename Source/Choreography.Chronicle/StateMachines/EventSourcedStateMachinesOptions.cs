@@ -15,6 +15,15 @@ public class EventSourcedStateMachinesOptions
     public bool Discover { get; set; } = true;
 
     /// <summary>
+    /// Gets or sets whether to record successful entries so reactivation and redelivery do not repeat them. Defaults to false.
+    /// </summary>
+    /// <remarks>
+    /// Entries are at-least-once. A failure before the record is written can repeat the entry actions. Register the
+    /// <see cref="WellKnownGrainStorageProviders.StateMachineEntries"/> grain storage provider when enabling this option.
+    /// </remarks>
+    public bool RecordEntries { get; set; }
+
+    /// <summary>
     /// Gets the state machine types to register in addition to the discovered ones.
     /// </summary>
     public ISet<Type> StateMachines { get; } = new HashSet<Type>();

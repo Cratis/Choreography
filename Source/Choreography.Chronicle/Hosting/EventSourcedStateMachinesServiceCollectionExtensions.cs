@@ -36,6 +36,8 @@ public static class EventSourcedStateMachinesServiceCollectionExtensions
         services.TryAddSingleton<IStateMachineEventStores, StateMachineEventStores>();
         services.TryAddSingleton<IStateMachineGrainResolver, StateMachineGrainResolver>();
 
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<ILifecycleParticipant<ISiloLifecycle>, StateMachineEntryStorageCheck>());
+
         // Open generic, constrained to ChronicleOptions: the container only applies it to the options types that
         // derive from it - ChronicleOptions, ChronicleClientOptions, the ASP.NET Core options - and skips the rest.
         services.TryAddEnumerable(ServiceDescriptor.Singleton(typeof(IConfigureOptions<>), typeof(RegisterEventSourcedStateMachines<>)));
