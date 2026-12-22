@@ -50,11 +50,9 @@ public class when_a_shared_database_holds_jobs_from_before_namespaces_were_separ
         _after = await _legacyJobs.Find(FilterDefinition<BsonDocument>.Empty).SingleAsync();
     }
 
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    void should_hide_the_job_until_an_owner_is_configured(bool first) =>
-        (first ? _firstWithoutOwner : _secondWithoutOwner).AsT1.ShouldEqual(JobStorageError.NotFound);
+    [Fact] void should_hide_the_job_from_its_namespace_until_an_owner_is_configured() => _firstWithoutOwner.AsT1.ShouldEqual(JobStorageError.NotFound);
+
+    [Fact] void should_hide_the_job_from_the_other_namespace_until_an_owner_is_configured() => _secondWithoutOwner.AsT1.ShouldEqual(JobStorageError.NotFound);
 
     [Fact] void should_give_the_owner_access_to_the_job() => _ownerJob.GetResult().Id.ShouldEqual(_jobId);
 

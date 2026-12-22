@@ -74,58 +74,49 @@ public class when_namespaces_share_a_database : Specification
 
     [Fact] void should_remove_the_first_job() => _firstJob.AsT1.ShouldEqual(JobStorageError.NotFound);
 
-    [Theory]
-    [InlineData(false, "second")]
-    [InlineData(true, "other scope")]
-    void should_keep_the_other_job_running(bool otherScope, string name)
-    {
-        var job = Contents(otherScope).Job.GetResult();
-        (job.Details.Value, job.Status).ShouldEqual((name, JobStatus.Running));
-    }
+    [Fact]
+    void should_keep_the_other_jobs() =>
+        (_secondContents.Job.GetResult().Details.Value, _otherScopeContents.Job.GetResult().Details.Value).ShouldEqual(("second", "other scope"));
 
-    [Theory]
-    [InlineData(false, "second")]
-    [InlineData(true, "other scope")]
-    void should_list_only_its_job(bool otherScope, string name) => Contents(otherScope).Jobs.Single().Details.Value.ShouldEqual(name);
+    [Fact]
+    void should_keep_the_other_jobs_running() =>
+        (_secondContents.Job.GetResult().Status, _otherScopeContents.Job.GetResult().Status).ShouldEqual((JobStatus.Running, JobStatus.Running));
 
-    [Theory]
-    [InlineData(false, "second")]
-    [InlineData(true, "other scope")]
-    void should_keep_its_own_active_and_failed_steps(bool otherScope, string name) =>
-        (Contents(otherScope).Step.GetResult().Item, Contents(otherScope).FailedStep.GetResult().Item).ShouldEqual((name, name));
+    [Fact]
+    void should_list_only_their_own_job() =>
+        (_secondContents.Jobs.Single().Details.Value, _otherScopeContents.Jobs.Single().Details.Value).ShouldEqual(("second", "other scope"));
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    void should_discover_only_its_job_ids_with_steps(bool otherScope) =>
-        Contents(otherScope).JobsWithSteps.ToHashSet().SetEquals([_jobId, Orphan(otherScope)]).ShouldBeTrue();
+    [Fact]
+    void should_keep_their_own_active_step() =>
+        (_secondContents.Step.GetResult().Item, _otherScopeContents.Step.GetResult().Item).ShouldEqual(("second", "other scope"));
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    void should_discover_only_its_job_ids_with_plans(bool otherScope) =>
-        Contents(otherScope).JobsWithPlans.Select(key => key.JobId).ToHashSet().SetEquals([_jobId, Orphan(otherScope)]).ShouldBeTrue();
+    [Fact]
+    void should_keep_their_own_failed_step() =>
+        (_secondContents.FailedStep.GetResult().Item, _otherScopeContents.FailedStep.GetResult().Item).ShouldEqual(("second", "other scope"));
 
-    [Theory]
-    [InlineData(false, "second")]
-    [InlineData(true, "other scope")]
-    void should_keep_its_own_plan(bool otherScope, string name) => Contents(otherScope).Plan.Single().RequestJson.ShouldEqual(name);
+    [Fact] void should_discover_only_the_job_ids_with_steps_in_the_second_namespace() => HoldsOnly(_secondContents.JobsWithSteps, _secondOrphan).ShouldBeTrue();
 
-    [Theory]
-    [InlineData(false, 2)]
-    [InlineData(true, 3)]
-    void should_keep_its_own_dispatch(bool otherScope, int attempt) => Contents(otherScope).Dispatch!.Attempt.ShouldEqual(attempt);
+    [Fact] void should_discover_only_the_job_ids_with_steps_in_the_other_scope() => HoldsOnly(_otherScopeContents.JobsWithSteps, _otherScopeOrphan).ShouldBeTrue();
 
-    [Theory]
-    [InlineData(false, 2)]
-    [InlineData(true, 3)]
-    void should_keep_its_own_evidence(bool otherScope, int stage) => Contents(otherScope).Evidence.Single().ShouldEqual(new JobStepEvidenceCount(new(stage), 1, 1));
+    [Fact] void should_discover_only_the_job_ids_with_plans_in_the_second_namespace() => HoldsOnly(_secondContents.JobsWithPlans.Select(key => key.JobId), _secondOrphan).ShouldBeTrue();
+
+    [Fact] void should_discover_only_the_job_ids_with_plans_in_the_other_scope() => HoldsOnly(_otherScopeContents.JobsWithPlans.Select(key => key.JobId), _otherScopeOrphan).ShouldBeTrue();
+
+    [Fact]
+    void should_keep_their_own_plan() =>
+        (_secondContents.Plan.Single().RequestJson, _otherScopeContents.Plan.Single().RequestJson).ShouldEqual(("second", "other scope"));
+
+    [Fact]
+    void should_keep_their_own_dispatch() =>
+        (_secondContents.Dispatch!.Attempt, _otherScopeContents.Dispatch!.Attempt).ShouldEqual((2, 3));
+
+    [Fact]
+    void should_keep_their_own_evidence() =>
+        (_secondContents.Evidence.Single(), _otherScopeContents.Evidence.Single()).ShouldEqual((new JobStepEvidenceCount(new(2), 1, 1), new JobStepEvidenceCount(new(3), 1, 1)));
 
     Task Destroy() => _client.DropDatabaseAsync(_database, CancellationToken.None);
 
-    PartitionContents Contents(bool otherScope) => otherScope ? _otherScopeContents : _secondContents;
-
-    JobId Orphan(bool otherScope) => otherScope ? _otherScopeOrphan : _secondOrphan;
+    bool HoldsOnly(IEnumerable<JobId> jobs, JobId orphan) => jobs.ToHashSet().SetEquals([_jobId, orphan]);
 
     async Task Seed(JobsStorage storage, string name, int stage, JobId orphan)
     {

@@ -15,9 +15,11 @@ public class when_naming_collections_for_a_namespace : Specification
     void should_distinguish_the_boundary_between_scope_and_namespace() =>
         (JobsCollectionNames.For("a", "bc") == JobsCollectionNames.For("ab", "c")).ShouldBeFalse();
 
-    [Theory]
-    [InlineData(null, "bc")]
-    [InlineData("a", null)]
-    void should_treat_null_and_empty_parts_as_the_same_key(string? scope, string? @namespace) =>
-        (JobsCollectionNames.For(scope, @namespace) == JobsCollectionNames.For(scope ?? string.Empty, @namespace ?? string.Empty)).ShouldBeTrue();
+    [Fact]
+    void should_treat_a_null_and_an_empty_scope_as_the_same_key() =>
+        (JobsCollectionNames.For(null, "bc") == JobsCollectionNames.For(string.Empty, "bc")).ShouldBeTrue();
+
+    [Fact]
+    void should_treat_a_null_and_an_empty_namespace_as_the_same_key() =>
+        (JobsCollectionNames.For("a", null) == JobsCollectionNames.For("a", string.Empty)).ShouldBeTrue();
 }
