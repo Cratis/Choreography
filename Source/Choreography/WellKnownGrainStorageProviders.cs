@@ -22,4 +22,9 @@ public static class WellKnownGrainStorageProviders
     /// The name of the storage provider used for the facts of workflow runs.
     /// </summary>
     public const string Workflows = "workflows";
+
+    /// <summary>
+    /// The name of the storage provider used for recorded state machine entries.
+    /// </summary>
+    public const string StateMachineEntries = "state-machine-entries";
 }

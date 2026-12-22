@@ -51,6 +51,11 @@ public class CratisChoreographyOptions
     public GrainStorageMode Storage { get; init; } = GrainStorageMode.MongoDB;
 
     /// <summary>
+    /// Gets whether to register the storage provider for recorded state machine entries. Defaults to false.
+    /// </summary>
+    public bool StateMachineEntries { get; init; }
+
+    /// <summary>
     /// Gets whether the workflow engine is hosted - its grains' storage, journal, sweep and node execution. Defaults to false.
     /// </summary>
     public bool Workflows { get; init; }

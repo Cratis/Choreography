@@ -24,4 +24,13 @@ public record ActionContext(GrainIdentity Identity, IServiceProvider Services)
     /// Gets the stored state of the state machine executing the action. Only set for an action a state machine executes.
     /// </summary>
     public object? State { get; init; }
+
+    /// <summary>
+    /// Gets the key an entry action can use to deduplicate external effects, or null if no event identifies the entry.
+    /// </summary>
+    /// <remarks>
+    /// Recorded entries are at-least-once: a failed delivery can run the action again with the same key. If one delivery
+    /// enters the same state twice, both entries have the same key.
+    /// </remarks>
+    public string? EntryKey { get; init; }
 }

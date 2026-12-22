@@ -167,6 +167,11 @@ public static class CratisChoreographySiloBuilderExtensions
             // Durable grain state for the job system - a running job survives a silo going away mid-flight.
             silo.AddMongoDBGrainStorage(WellKnownGrainStorageProviders.Jobs, grainStorageOptions => grainStorageOptions.DatabaseName = options.DatabaseName);
             silo.AddMongoDBGrainStorage(WellKnownGrainStorageProviders.JobSteps, grainStorageOptions => grainStorageOptions.DatabaseName = options.DatabaseName);
+            if (options.StateMachineEntries)
+            {
+                silo.AddMongoDBGrainStorage(WellKnownGrainStorageProviders.StateMachineEntries, grainStorageOptions => grainStorageOptions.DatabaseName = options.DatabaseName);
+            }
+
             if (options.Workflows)
             {
                 silo.AddMongoDBGrainStorage(WellKnownGrainStorageProviders.Workflows, grainStorageOptions => grainStorageOptions.DatabaseName = options.DatabaseName);
@@ -176,6 +181,11 @@ public static class CratisChoreographySiloBuilderExtensions
         {
             // The local configuration: jobs, steps and workflow runs live in memory of the one silo.
             silo.Services.TryAddSingleton<IJobsStorage, InMemoryJobsStorage>();
+            if (options.StateMachineEntries)
+            {
+                silo.AddMemoryGrainStorage(WellKnownGrainStorageProviders.StateMachineEntries);
+            }
+
             if (options.Workflows)
             {
                 silo.AddMemoryGrainStorage(WellKnownGrainStorageProviders.Workflows);
