@@ -14,7 +14,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using MongoDB.Bson;
 using MongoDB.Bson.Serialization;
 using MongoDB.Driver;
-using MongoDB.Driver.Core.Clusters;
+using MongoDB.Driver.Core.Servers;
 using OneOf.Types;
 using JobError = Cratis.Choreography.Storage.Jobs.JobError;
 
@@ -139,7 +139,8 @@ public class JobStorage(IMongoDatabase database, IJobTypes jobTypes) : IJobStora
         {
             // A former primary that has not noticed its demotion, or a majority read, can miss a job that was just saved.
             // A linearizable read cannot, but a standalone server does not support it and has no other member to lag behind.
-            var concern = database.Client.Cluster.Description.Type == ClusterType.Standalone ? ReadConcern.Local : ReadConcern.Linearizable;
+            // The type of the server decides, because the driver calls every direct connection a standalone cluster.
+            var concern = database.Client.Cluster.Description.Servers is [{ Type: ServerType.Standalone }] ? ReadConcern.Local : ReadConcern.Linearizable;
             using var cursor = await Collection.WithReadPreference(ReadPreference.Primary).WithReadConcern(concern)
                 .FindAsync(GetIdFilter<JobState>(jobId), new FindOptions<JobState, BsonDocument>
                 {

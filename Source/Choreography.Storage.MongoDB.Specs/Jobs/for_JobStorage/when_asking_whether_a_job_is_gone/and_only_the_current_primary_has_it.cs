@@ -4,6 +4,7 @@
 using Cratis.Monads;
 using MongoDB.Bson;
 using MongoDB.Driver.Core.Clusters;
+using MongoDB.Driver.Core.Servers;
 
 namespace Cratis.Choreography.Storage.MongoDB.Jobs.for_JobStorage.when_asking_whether_a_job_is_gone;
 
@@ -13,7 +14,7 @@ public class and_only_the_current_primary_has_it : given.a_job_storage_on_a_clus
 
     void Establish()
     {
-        OnCluster(ClusterType.ReplicaSet);
+        OnCluster(ClusterType.ReplicaSet, ServerType.ReplicaSetPrimary);
         ConfirmedReadAnswers(new BsonDocument("_id", "job"));
     }
 

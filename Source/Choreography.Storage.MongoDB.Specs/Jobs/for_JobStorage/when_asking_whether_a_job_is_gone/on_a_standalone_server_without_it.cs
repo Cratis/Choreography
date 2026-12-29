@@ -3,6 +3,7 @@
 
 using Cratis.Monads;
 using MongoDB.Driver.Core.Clusters;
+using MongoDB.Driver.Core.Servers;
 
 namespace Cratis.Choreography.Storage.MongoDB.Jobs.for_JobStorage.when_asking_whether_a_job_is_gone;
 
@@ -12,7 +13,7 @@ public class on_a_standalone_server_without_it : given.a_job_storage_on_a_cluste
 
     void Establish()
     {
-        OnCluster(ClusterType.Standalone);
+        OnCluster(ClusterType.Standalone, ServerType.Standalone);
     }
 
     async Task Because() => _result = await _storage.IsGone(_firstJob.Id);

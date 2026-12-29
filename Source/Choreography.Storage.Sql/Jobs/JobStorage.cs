@@ -93,6 +93,25 @@ public class JobStorage(
     }
 
     /// <inheritdoc/>
+    public async Task<Catch<bool>> IsGone(JobId jobId)
+    {
+        try
+        {
+            await using var dbContext = _contextFactory();
+            return await dbContext.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
+            {
+                // A transaction of its own cannot read from a snapshot that was taken before the question.
+                await using var transaction = await dbContext.Database.BeginTransactionAsync(IsolationLevel.Serializable);
+                return !await dbContext.Jobs.AnyAsync(job => job.Id == jobId.Value);
+            });
+        }
+        catch (Exception ex)
+        {
+            return ex;
+        }
+    }
+
+    /// <inheritdoc/>
     public async Task<Catch<JobType, JobError>> GetJobType(JobId jobId)
     {
         try
