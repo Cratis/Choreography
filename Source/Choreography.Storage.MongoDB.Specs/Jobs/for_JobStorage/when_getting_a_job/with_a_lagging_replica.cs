@@ -22,6 +22,7 @@ public class with_a_lagging_replica : given.a_job_storage
 
         var primaryCollection = Substitute.For<IMongoCollection<JobState>>();
         primaryCollection.FindAsync(Arg.Any<FilterDefinition<JobState>>(), Arg.Any<FindOptions<JobState, JobState>>(), Arg.Any<CancellationToken>()).Returns(primary);
+        primaryCollection.WithReadConcern(ReadConcern.Local).Returns(primaryCollection);
         _collection.WithReadPreference(ReadPreference.Primary).Returns(primaryCollection);
     }
 

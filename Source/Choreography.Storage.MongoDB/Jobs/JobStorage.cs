@@ -115,8 +115,9 @@ public class JobStorage(IMongoDatabase database, IJobTypes jobTypes) : IJobStora
         {
             var job = await _retry.Execute($"getting job {jobId}", async () =>
             {
-                // Orphan cleanup relies on this read to establish which execution owns the steps.
-                using var cursor = await Collection.WithReadPreference(ReadPreference.Primary)
+                // Orphan cleanup relies on this read to establish which execution owns the steps, and a stop relies on it to
+                // tell that a job is gone. A majority read can miss a job that was just saved, so the client's setting is not used.
+                using var cursor = await Collection.WithReadPreference(ReadPreference.Primary).WithReadConcern(ReadConcern.Local)
                     .FindAsync(GetIdFilter<JobState>(jobId)).ConfigureAwait(false);
                 return await cursor.SingleOrDefaultAsync();
             }).ConfigureAwait(false);

@@ -988,11 +988,11 @@ public partial class JobsManager(
                     await HandleUnknownFailure(jobId, exception);
                     return Result<JobState, JobActionError>.Failed(JobActionError.Unknown);
                 });
-            if (getJobState.TryGetError(out var error))
+            if (!getJobState.TryGetResult(out var jobState))
             {
-                return Result<TResult, JobActionError>.Failed(error);
+                return Result<TResult, JobActionError>.Failed(getJobState.TryGetError(out var error) ? error : JobActionError.Unknown);
             }
-            return await DoActionOnJobGrain(getJobState.AsT0, doAction);
+            return await DoActionOnJobGrain(jobState, doAction);
         }
         catch (Exception ex)
         {
