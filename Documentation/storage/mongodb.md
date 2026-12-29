@@ -151,6 +151,16 @@ The storage ensures its indexes the first time it uses a collection: `status`, `
 `jobId_incarnation_index` on `job-step-plans`. Concepts serialize as their underlying values and Guids use the standard
 representation.
 
+## Write concern and failover
+
+Keep write concern `majority`, the default of current MongoDB versions, for the jobs databases. With `w: 1`, a failover can
+roll back a job that was already started. Storage then confirms that the job is gone, and a stop answers
+`StopJobError.JobNotFound` although its steps may still run. See [Recovery](../jobs/recovery.md).
+
+A stop confirms that a job is gone with a linearizable read. That read needs a primary that a majority of the replica set
+can reach. Without one the stop answers `StopJobError.Unknown`, and a cancelled workflow run asks again later. The server gets five
+seconds for the read. When there is no primary at all, the driver first waits for its own server selection timeout.
+
 ## Connection pool
 
 The library never creates the client, so these `MongoClientSettings` are yours:

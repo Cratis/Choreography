@@ -27,4 +27,9 @@ public enum StopJobError
     /// The stop could not be made durable, so the job was left as it was.
     /// </summary>
     CouldNotPersistStop = 4,
+
+    /// <summary>
+    /// Storage has no job with this identity, so there is nothing left to stop.
+    /// </summary>
+    JobNotFound = 5,
 }

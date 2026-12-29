@@ -71,11 +71,13 @@ public class a_run : Specification
         Grain = await Silo.CreateGrainAsync<WorkflowRunGrain>(Key.ToString());
     }
 
-    protected async Task Reactivate()
+    protected Task Reactivate() => Reactivate(Jobs.Object, Index.Object);
+
+    protected async Task Reactivate(IJobsManager jobs, IWorkflowRunIndex index)
     {
         Silo = new TestKitSilo();
-        Silo.AddProbe(_ => Jobs.Object);
-        Silo.AddProbe(_ => Index.Object);
+        Silo.AddProbe(_ => jobs);
+        Silo.AddProbe(_ => index);
         AddServices(Silo);
         Grain = await Silo.CreateGrainAsync<WorkflowRunGrain>(Key.ToString());
     }

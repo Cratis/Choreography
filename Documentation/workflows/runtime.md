@@ -63,7 +63,7 @@ the work and will answer later answers `Suspended`. See [Answers that arrive lat
 reconciliation](extension-invocations.md).
 
 Cancelling a run (`IWorkflowRun.Cancel`) cancels its open waits and owes a stop to every wave job that held scheduled work.
-The stop is retried until it is acknowledged. An outcome that arrives after cancellation is still recorded, because it
+The stop is retried until it is acknowledged, or until the job turns out to be finished or gone from storage. An outcome that arrives after cancellation is still recorded, because it
 is a fact about the outside world, but nothing is planned from it.
 
 ## Time is recorded, not remembered

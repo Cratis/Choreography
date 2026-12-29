@@ -14,6 +14,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using MongoDB.Bson;
 using MongoDB.Bson.Serialization;
 using MongoDB.Driver;
+using MongoDB.Driver.Core.Servers;
 using OneOf.Types;
 using JobError = Cratis.Choreography.Storage.Jobs.JobError;
 
@@ -35,6 +36,7 @@ public class JobStorage(IMongoDatabase database, IJobTypes jobTypes) : IJobStora
     const string ExecutionIdElementName = "executionId";
     const string StopFinalizedElementName = "stopFinalized";
     static readonly JobStatus[] _terminalStatuses = [JobStatus.CompletedSuccessfully, JobStatus.CompletedWithFailures, JobStatus.Failed];
+    static readonly TimeSpan _absenceCheckTimeout = TimeSpan.FromSeconds(5);
     readonly ConcurrentDictionary<string, byte> _ensuredIndexes = new();
     readonly ILogger<JobStorage> _logger = NullLogger<JobStorage>.Instance;
     readonly TransientRetry _retry = TransientRetry.Default;
@@ -123,6 +125,30 @@ public class JobStorage(IMongoDatabase database, IJobTypes jobTypes) : IJobStora
 #pragma warning disable RCS1084 // This is more clear
             return job is not null ? job : JobError.NotFound;
 #pragma warning restore RCS1084
+        }
+        catch (Exception ex)
+        {
+            return ex;
+        }
+    }
+
+    /// <inheritdoc/>
+    public async Task<Catch<bool>> IsGone(JobId jobId)
+    {
+        try
+        {
+            // A former primary that has not noticed its demotion, or a majority read, can miss a job that was just saved.
+            // A linearizable read cannot, but a standalone server does not support it and has no other member to lag behind.
+            // The type of the server decides, because the driver calls every direct connection a standalone cluster.
+            var concern = database.Client.Cluster.Description.Servers is [{ Type: ServerType.Standalone }] ? ReadConcern.Local : ReadConcern.Linearizable;
+            using var cursor = await Collection.WithReadPreference(ReadPreference.Primary).WithReadConcern(concern)
+                .FindAsync(GetIdFilter<JobState>(jobId), new FindOptions<JobState, BsonDocument>
+                {
+                    Projection = Builders<JobState>.Projection.Include("_id"),
+                    Limit = 1,
+                    MaxTime = _absenceCheckTimeout
+                }).ConfigureAwait(false);
+            return await cursor.SingleOrDefaultAsync().ConfigureAwait(false) is null;
         }
         catch (Exception ex)
         {

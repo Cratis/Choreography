@@ -35,6 +35,9 @@ public sealed class JobStorage(IJobTypes jobTypes) : IJobStorage, IDisposable
     }
 
     /// <inheritdoc/>
+    public Task<Catch<bool>> IsGone(JobId jobId) => Task.FromResult<Catch<bool>>(!_jobs.ContainsKey(jobId));
+
+    /// <inheritdoc/>
     public Task<Catch<JobType, JobError>> GetJobType(JobId jobId) => Task.FromResult<Catch<JobType, JobError>>(
         _jobs.TryGetValue(jobId, out var job) ? job.Type : JobError.NotFound);
 
