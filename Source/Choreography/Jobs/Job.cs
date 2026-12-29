@@ -1,6 +1,7 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
+using System.Diagnostics;
 using Cratis.Choreography.Storage;
 using Cratis.Choreography.Storage.Jobs;
 using Cratis.Monads;
@@ -223,7 +224,10 @@ public abstract partial class Job<TRequest, TJobState> : Grain<TJobState>, IJob<
         {
             if (State.Status is JobStatus.Failed)
             {
-                return StopJobError.Unknown;
+                // A failed job stays failed, but a step it dispatched before failing can still be running.
+                return await DrainStepsOfFailedJob(BoundedByResponseTimeout(StepStopTimeout), Stopwatch.StartNew()) is JobDrainStatus.Completed
+                    ? StopJobError.JobIsNotRunning
+                    : StopJobError.Unknown;
             }
             if (State.Status is JobStatus.CompletedSuccessfully or JobStatus.CompletedWithFailures)
             {
