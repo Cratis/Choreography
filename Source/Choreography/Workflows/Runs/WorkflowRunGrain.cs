@@ -286,9 +286,9 @@ public class WorkflowRunGrain(
         {
             var stopped = await JobsManager().Stop(new JobId(Guid.Parse(job.Value)));
 
-            // A job that already completed or is not running has nothing left to stop; any other failure leaves
+            // A job that already completed, is not running or is gone has nothing left to stop; any other failure leaves
             // the stop pending so the delivery is retried instead of being acknowledged as stopped.
-            if (stopped.TryGetError(out var error) && error is not (StopJobError.JobIsCompleted or StopJobError.JobIsNotRunning))
+            if (stopped.TryGetError(out var error) && error is not (StopJobError.JobIsCompleted or StopJobError.JobIsNotRunning or StopJobError.JobNotFound))
             {
                 throw new InvalidOperationException($"Stopping job '{job.Value}' failed: {error}");
             }

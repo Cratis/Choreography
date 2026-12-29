@@ -93,7 +93,8 @@ public interface IJobsManager : IGrainWithIntegerCompoundKey
     /// <param name="jobId"><see cref="JobId"/> to stop.</param>
     /// <returns>Success when the job accepted the stop, otherwise the reason it did not.</returns>
     /// <remarks>
-    /// A job that cannot be found, or whose type is unknown to this release, answers <see cref="StopJobError.Unknown"/>.
+    /// A job that storage does not have answers <see cref="StopJobError.JobNotFound"/>. A job that could not be read, or
+    /// whose type is unknown to this release, answers <see cref="StopJobError.Unknown"/>, because it may still be running.
     /// A stop that could not be made durable answers <see cref="StopJobError.CouldNotPersistStop"/> and leaves the
     /// job as it was.
     /// </remarks>

@@ -11,7 +11,6 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
-using OneOf.Types;
 using Orleans.Concurrency;
 using Orleans.Runtime.Diagnostics;
 
@@ -222,7 +221,9 @@ public partial class JobsManager(
             }
             return Result.Success<StopJobError>();
         });
-        return outcome.Match(result => result, _ => Result.Failed(StopJobError.Unknown));
+        return outcome.Match(
+            result => result,
+            error => Result.Failed(error is JobActionError.JobNotFound ? StopJobError.JobNotFound : StopJobError.Unknown));
     }
 
     /// <inheritdoc/>
@@ -970,37 +971,37 @@ public partial class JobsManager(
             jobType => Result<IJob, IJobTypes.GetClrTypeForError>.Success((IJob)GrainFactory.GetGrain(jobType, jobState.Id, new JobKey(_key.Scope, _key.Namespace))),
             error => error);
 
-    async Task<Result<TResult, None>> DoActionOnJobGrain<TResult>(JobId jobId, Func<JobState, IJob, Task<TResult>> doAction)
+    async Task<Result<TResult, JobActionError>> DoActionOnJobGrain<TResult>(JobId jobId, Func<JobState, IJob, Task<TResult>> doAction)
     {
         try
         {
             var jobStateResult = await _jobStorage!.GetJob(jobId);
             var getJobState = await jobStateResult.Match(
-                state => Task.FromResult(Result.Success<JobState, None>(state)),
+                state => Task.FromResult(Result.Success<JobState, JobActionError>(state)),
                 async jobError =>
                 {
                     await HandleJobStorageError(jobId, jobError);
-                    return Result<JobState, None>.Failed(default);
+                    return Result<JobState, JobActionError>.Failed(jobError is Storage.Jobs.JobError.NotFound ? JobActionError.JobNotFound : JobActionError.Unknown);
                 },
                 async exception =>
                 {
                     await HandleUnknownFailure(jobId, exception);
-                    return Result<JobState, None>.Failed(default);
+                    return Result<JobState, JobActionError>.Failed(JobActionError.Unknown);
                 });
-            if (!getJobState.TryGetResult(out var jobState))
+            if (getJobState.TryGetError(out var error))
             {
-                return Result<TResult, None>.Failed(default);
+                return Result<TResult, JobActionError>.Failed(error);
             }
-            return await DoActionOnJobGrain(jobState, doAction);
+            return await DoActionOnJobGrain(getJobState.AsT0, doAction);
         }
         catch (Exception ex)
         {
             logger.UnknownError(ex);
-            return Result<TResult, None>.Failed(default);
+            return Result<TResult, JobActionError>.Failed(JobActionError.Unknown);
         }
     }
 
-    async Task<Result<TResult, None>> DoActionOnJobGrain<TResult>(JobState jobState, Func<JobState, IJob, Task<TResult>> doAction)
+    async Task<Result<TResult, JobActionError>> DoActionOnJobGrain<TResult>(JobState jobState, Func<JobState, IJob, Task<TResult>> doAction)
     {
         try
         {
@@ -1008,14 +1009,14 @@ public partial class JobsManager(
             if (getJobGrain.TryPickT1(out var getJobGrainError, out var job))
             {
                 await HandleGetJobGrainError(jobState.Id, jobState.Type, getJobGrainError);
-                return Result<TResult, None>.Failed(default);
+                return Result<TResult, JobActionError>.Failed(JobActionError.Unknown);
             }
             return await doAction(jobState, job);
         }
         catch (Exception ex)
         {
             logger.UnknownError(ex);
-            return Result<TResult, None>.Failed(default);
+            return Result<TResult, JobActionError>.Failed(JobActionError.Unknown);
         }
     }
 

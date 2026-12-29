@@ -17,6 +17,6 @@ public class when_stopping_job_that_doesnt_exist : given.the_manager
     async Task Because() => _error = await Catch.Exception(async () => _result = await _manager.Stop(_jobId));
 
     [Fact] void should_not_fail() => _error.ShouldBeNull();
-    [Fact] void should_answer_that_it_could_not_stop_it() => (_result.TryGetError(out var refusal) ? refusal : StopJobError.JobIsCompleted).ShouldEqual(StopJobError.Unknown);
+    [Fact] void should_answer_that_the_job_was_not_found() => (_result.TryGetError(out var refusal) ? refusal : StopJobError.JobIsCompleted).ShouldEqual(StopJobError.JobNotFound);
     [Fact] void should_get_job_from_storage() => _jobStorage.Received(1).GetJob(_jobId);
 }
