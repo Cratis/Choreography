@@ -158,8 +158,8 @@ roll back a job that was already started. Storage then confirms that the job is 
 `StopJobError.JobNotFound` although its steps may still run. See [Recovery](../jobs/recovery.md).
 
 A stop confirms that a job is gone with a linearizable read. That read needs a primary that a majority of the replica set
-can reach. Without one the stop answers `StopJobError.Unknown` after at most five seconds, and a cancelled workflow run
-asks again later.
+can reach. Without one the stop answers `StopJobError.Unknown`, and a cancelled workflow run asks again later. The server gets five
+seconds for the read. When there is no primary at all, the driver first waits for its own server selection timeout.
 
 ## Connection pool
 
