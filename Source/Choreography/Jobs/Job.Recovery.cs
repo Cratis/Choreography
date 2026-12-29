@@ -63,8 +63,7 @@ public abstract partial class Job<TRequest, TJobState>
             return Result.Failed<ResumeJobSuccess, ResumeJobError>(CannotResumeJobError.JobIsNotPrepared);
         }
 
-        // Stopping a failed job stops its steps without a stop in the job's own history.
-        var restartStoppedSteps = IsRunningAfterAStop || (IsRunningFromFailedCheckpoint && State.Progress.StoppedSteps == 0);
+        var restartStoppedSteps = IsRunningAfterAStop;
         var resumable = !_hasLiveStepTracking && restartStoppedSteps
             ? await GetIdAndGrainReferenceForNonCompletedJobSteps()
             : await GetIdAndGrainReferenceJobSteps(JobStepStatus.Scheduled, JobStepStatus.Running, JobStepStatus.Unknown);

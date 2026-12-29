@@ -1,7 +1,6 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
-using System.Diagnostics;
 using Cratis.Monads;
 
 namespace Cratis.Choreography.Jobs;
@@ -11,7 +10,7 @@ public abstract partial class Job<TRequest, TJobState>
     bool _failedJobHasUndrainedSteps;
 
     bool IsRunningFromFailedCheckpoint => State.Status is JobStatus.Running &&
-        State.StatusChanges.Count > 1 && State.StatusChanges[^2].Status is JobStatus.Failed;
+        (LastStatusesWere(JobStatus.Failed, JobStatus.Running) || LastStatusesWere(JobStatus.Failed, JobStatus.Stopped, JobStatus.Running));
 
     /// <inheritdoc/>
     public async Task<Result<ResumeJobSuccess, ResumeJobError>> ResumeFailed()
@@ -24,13 +23,6 @@ public abstract partial class Job<TRequest, TJobState>
                 return Result.Failed<ResumeJobSuccess, ResumeJobError>(refusal);
             }
 
-            // A step still stopping would report its stop to the reopened job, which would count it as stopped for good.
-            if (_failedJobHasUndrainedSteps &&
-                await DrainStepsOfFailedJob(BoundedByResponseTimeout(StepStopTimeout), Stopwatch.StartNew()) is not JobDrainStatus.Completed)
-            {
-                return Result.Failed<ResumeJobSuccess, ResumeJobError>(CannotResumeJobError.JobCannotBeResumed);
-            }
-
             switch (await Admit(State.Request, "Resume"))
             {
                 case Admission.Refused:
@@ -39,7 +31,7 @@ public abstract partial class Job<TRequest, TJobState>
                     return Result.Failed<ResumeJobSuccess, ResumeJobError>(CannotResumeJobError.Unknown);
             }
 
-            var reopened = await WriteOrUndo(() => StatusChanged(JobStatus.Running), reopensTerminal: JobStatus.Failed);
+            var reopened = await ReopenFailed();
             if (reopened.TryGetException(out var exception))
             {
                 _logger.Failed(exception);
@@ -55,6 +47,51 @@ public abstract partial class Job<TRequest, TJobState>
             return Result.Failed<ResumeJobSuccess, ResumeJobError>(CannotResumeJobError.Unknown);
         }
     }
+
+    /// <summary>
+    /// Reopens the failed job as Running, in a new execution generation when its steps were stopped after it failed.
+    /// </summary>
+    /// <returns>The outcome of the write.</returns>
+    /// <remarks>
+    /// Stopping a failed job leaves it Failed, so its history does not tell that the steps were stopped. Recording that
+    /// stop here begins a new generation: a step still settling its old stop defers its start, and the report of that
+    /// stop is not counted against the reopened job.
+    /// </remarks>
+    async Task<Catch> ReopenFailed()
+    {
+        if (!_failedJobHasUndrainedSteps && !await HasStoppedSteps())
+        {
+            return await WriteOrUndo(() => StatusChanged(JobStatus.Running), reopensTerminal: JobStatus.Failed);
+        }
+
+        var (stoppedSteps, stopsCounted) = (State.Progress.StoppedSteps, State.StoppedStepsCounted);
+        var reopened = await WriteOrUndo(
+            () =>
+            {
+                ForgetCountedStops();
+                StatusChanged(JobStatus.Stopped);
+                StatusChanged(JobStatus.Running);
+            },
+            reopensTerminal: JobStatus.Failed);
+        if (reopened.TryGetException(out _))
+        {
+            (State.Progress.StoppedSteps, State.StoppedStepsCounted) = (stoppedSteps, stopsCounted);
+            return reopened;
+        }
+        _failedJobHasUndrainedSteps = false;
+        return reopened;
+    }
+
+    async Task<bool> HasStoppedSteps()
+    {
+        var stopped = await GetStepsOfThisExecution(JobStepStatus.Stopped);
+        stopped.RethrowError();
+        return stopped.AsT0.Count > 0;
+    }
+
+    bool LastStatusesWere(params JobStatus[] statuses) =>
+        State.StatusChanges.Count >= statuses.Length &&
+        State.StatusChanges.Skip(State.StatusChanges.Count - statuses.Length).Select(change => change.Status).SequenceEqual(statuses);
 
     CannotResumeJobError? CannotResumeFailed() => State.Status switch
     {
