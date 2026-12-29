@@ -1,7 +1,6 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
-using Cratis.Choreography.Jobs;
 using Cratis.Monads;
 
 namespace Cratis.Choreography.Storage.Jobs.for_IJobStorage.when_asking_whether_a_job_is_gone;
