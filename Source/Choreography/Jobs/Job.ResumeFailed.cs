@@ -1,12 +1,15 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
+using System.Diagnostics;
 using Cratis.Monads;
 
 namespace Cratis.Choreography.Jobs;
 
 public abstract partial class Job<TRequest, TJobState>
 {
+    bool _failedJobHasUndrainedSteps;
+
     bool IsRunningFromFailedCheckpoint => State.Status is JobStatus.Running &&
         State.StatusChanges.Count > 1 && State.StatusChanges[^2].Status is JobStatus.Failed;
 
@@ -19,6 +22,13 @@ public abstract partial class Job<TRequest, TJobState>
             if (CannotResumeFailed() is { } refusal)
             {
                 return Result.Failed<ResumeJobSuccess, ResumeJobError>(refusal);
+            }
+
+            // A step still stopping would report its stop to the reopened job, which would count it as stopped for good.
+            if (_failedJobHasUndrainedSteps &&
+                await DrainStepsOfFailedJob(BoundedByResponseTimeout(StepStopTimeout), Stopwatch.StartNew()) is not JobDrainStatus.Completed)
+            {
+                return Result.Failed<ResumeJobSuccess, ResumeJobError>(CannotResumeJobError.JobCannotBeResumed);
             }
 
             switch (await Admit(State.Request, "Resume"))

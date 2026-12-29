@@ -83,7 +83,8 @@ across grains.
 A stop refuses with `StopJobError.JobIsCompleted` for a finished job, `JobIsNotRunning` for one that is not running
 and `CouldNotPersistStop` when the stop could not be written, which leaves the job as it was. A failed job stays
 failed: stopping it stops any step that is still running, then refuses with `JobIsNotRunning`. If a step does not stop
-in time it refuses with `Unknown`, and you can try again. Delete calls the
+in time it refuses with `Unknown`, and you can try again. `ResumeFailed` starts the stopped steps again, and refuses
+while a step has still not stopped. Delete calls the
 job's `Remove`, which stops its steps first. It refuses a completed job with `RemoveJobError.JobIsCompleted`; kept
 terminal records go away through the retention cleanup. When the removal cannot be persisted it refuses with
 `CouldNotPersistRemoval` and can be retried. Acceptance does not promise that every step has finished its own
