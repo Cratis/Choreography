@@ -12,6 +12,7 @@ public class when_stopping_job_that_doesnt_exist : given.the_manager
     void Establish()
     {
         _jobId = Guid.Parse("24ff9a76-a590-49b7-847d-28fcc9bf1024");
+        _jobStorage.IsGone(_jobId).Returns(Task.FromResult<Cratis.Monads.Catch<bool>>(true));
     }
 
     async Task Because() => _error = await Catch.Exception(async () => _result = await _manager.Stop(_jobId));

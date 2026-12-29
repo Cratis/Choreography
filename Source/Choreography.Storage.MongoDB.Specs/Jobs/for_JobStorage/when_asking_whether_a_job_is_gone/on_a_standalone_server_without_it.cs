@@ -1,0 +1,21 @@
+// Copyright (c) Cratis. All rights reserved.
+// Licensed under the MIT license. See LICENSE file in the project root for full license information.
+
+using Cratis.Monads;
+using MongoDB.Driver.Core.Clusters;
+
+namespace Cratis.Choreography.Storage.MongoDB.Jobs.for_JobStorage.when_asking_whether_a_job_is_gone;
+
+public class on_a_standalone_server_without_it : given.a_job_storage_on_a_cluster
+{
+    Catch<bool> _result;
+
+    void Establish()
+    {
+        OnCluster(ClusterType.Standalone);
+    }
+
+    async Task Because() => _result = await _storage.IsGone(_firstJob.Id);
+
+    [Fact] void should_say_that_it_is_gone() => _result.Match(isGone => isGone, _ => false).ShouldBeTrue();
+}

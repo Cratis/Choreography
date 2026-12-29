@@ -6,11 +6,15 @@ using Cratis.Choreography.Workflows.Adapters;
 using Cratis.Choreography.Workflows.Contracts;
 using Cratis.Choreography.Workflows.Graphs;
 using Cratis.Choreography.Workflows.Runs.Coordination;
+using Cratis.Choreography.Workflows.Sweeping;
+using Cratis.Monads;
 
 namespace Cratis.Choreography.Workflows.Runs.for_WorkflowRunGrain.given;
 
 public class a_run_with_two_running_wave_jobs : a_run
 {
+    protected IJobsManager RunningJobs = null!;
+    protected IWorkflowRunIndex ActiveRuns = null!;
     protected JobId FirstJob = null!;
     protected JobId SecondJob = null!;
 
@@ -35,5 +39,10 @@ public class a_run_with_two_running_wave_jobs : a_run
         await Grain.CompleteNode(NodeExecutionKey.RootOf("quick"), WorkflowAttempt.First, WorkflowNodeOutcome.Succeeded("next", WorkflowData.Empty));
         FirstJob = Guid.Parse(CoordinatorDecision.JobFor(Key.Run, 1).Value);
         SecondJob = Guid.Parse(CoordinatorDecision.JobFor(Key.Run, 2).Value);
+
+        RunningJobs = Substitute.For<IJobsManager>();
+        RunningJobs.Stop(Arg.Any<JobId>()).Returns(Result<StopJobError>.Success());
+        ActiveRuns = Substitute.For<IWorkflowRunIndex>();
+        await Reactivate(RunningJobs, ActiveRuns);
     }
 }

@@ -3,7 +3,6 @@
 
 using Cratis.Choreography.Jobs;
 using Cratis.Monads;
-using Moq;
 
 namespace Cratis.Choreography.Workflows.Runs.for_WorkflowRunGrain.when_cancelling;
 
@@ -11,7 +10,7 @@ public class and_the_first_job_cannot_be_read : given.a_run_with_two_running_wav
 {
     Exception? _error;
 
-    void Establish() => Jobs.Setup(jobs => jobs.Stop(FirstJob)).ReturnsAsync(Result.Failed(StopJobError.Unknown));
+    void Establish() => RunningJobs.Stop(FirstJob).Returns(Result.Failed(StopJobError.Unknown));
 
     async Task Because() => _error = await Cratis.Specifications.Catch.Exception(() => Grain.Cancel("called off"));
 

@@ -221,9 +221,9 @@ public partial class JobsManager(
             }
             return Result.Success<StopJobError>();
         });
-        return outcome.Match(
-            result => result,
-            error => Result.Failed(error is JobActionError.JobNotFound ? StopJobError.JobNotFound : StopJobError.Unknown));
+        return await outcome.Match(
+            result => Task.FromResult(result),
+            async error => Result.Failed(error is JobActionError.JobNotFound && await IsGone(jobId) ? StopJobError.JobNotFound : StopJobError.Unknown));
     }
 
     /// <inheritdoc/>
@@ -970,6 +970,25 @@ public partial class JobsManager(
         .Match(
             jobType => Result<IJob, IJobTypes.GetClrTypeForError>.Success((IJob)GrainFactory.GetGrain(jobType, jobState.Id, new JobKey(_key.Scope, _key.Namespace))),
             error => error);
+
+    async Task<bool> IsGone(JobId jobId)
+    {
+        try
+        {
+            return (await _jobStorage!.IsGone(jobId)).Match(
+                isGone => isGone,
+                exception =>
+                {
+                    logger.UnknownError(exception, jobId);
+                    return false;
+                });
+        }
+        catch (Exception ex)
+        {
+            logger.UnknownError(ex, jobId);
+            return false;
+        }
+    }
 
     async Task<Result<TResult, JobActionError>> DoActionOnJobGrain<TResult>(JobId jobId, Func<JobState, IJob, Task<TResult>> doAction)
     {

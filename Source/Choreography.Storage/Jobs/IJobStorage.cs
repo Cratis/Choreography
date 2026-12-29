@@ -22,6 +22,20 @@ public interface IJobStorage
     Task<Catch<JobState, JobError>> GetJob(JobId jobId);
 
     /// <summary>
+    /// Asks whether a job is certainly gone, for a caller that gives up on the job when it is.
+    /// </summary>
+    /// <param name="jobId">The unique <see cref="JobId"/> of the job.</param>
+    /// <returns>True when storage has no such job, false when it has one, or a storage exception when it cannot tell.</returns>
+    /// <remarks>
+    /// Providers whose reads can miss a stored job, for example from a replica that lags behind, should override this
+    /// with a read that cannot. The compatibility fallback trusts what <see cref="GetJob(JobId)"/> answers.
+    /// </remarks>
+    async Task<Catch<bool>> IsGone(JobId jobId) => (await GetJob(jobId)).Match<Catch<bool>>(
+        _ => false,
+        error => error is JobError.NotFound,
+        exception => exception);
+
+    /// <summary>
     /// Gets the stored type without reading the job's request.
     /// </summary>
     /// <param name="jobId">The job identity.</param>

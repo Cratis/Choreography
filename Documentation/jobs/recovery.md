@@ -110,7 +110,7 @@ When finishing the removal fails (`OnStopped` throws, clearing the job fails, or
 
 With `JobsOptions.StepLeaseTimeout` set, a running step records a lease (its silo, activation and last heartbeat) and renews it on a state write or the checkpoint flush timer once a third of the lease timeout has passed since the last heartbeat. The watchdog restarts a step only when its owner silo is no longer part of the cluster and its lease has expired. A step without a lease, written by a release that did not know them, is left alone for one lease period after its last change and then started again, which is harmless for a step that is still running. Override `Job.GetActiveSilos` to change how cluster membership is read. The default is zero: leases are off.
 
-`Job.Stop` answers `StopJobError.CouldNotPersistStop` when the stop could not be written, and leaves the job as it was. `IJobsManager.Stop` returns that result instead of discarding it. It answers `StopJobError.JobNotFound` when storage has no such job, and `StopJobError.Unknown` when the job could not be read, because it may still be running.
+`Job.Stop` answers `StopJobError.CouldNotPersistStop` when the stop could not be written, and leaves the job as it was. `IJobsManager.Stop` returns that result instead of discarding it. It answers `StopJobError.JobNotFound` when storage confirms that the job is gone, and `StopJobError.Unknown` when the job could not be read or its absence could not be confirmed, because it may still be running. A custom `IJobStorage` whose reads can miss a stored job, for example from a lagging replica, should override `IsGone` with a read that cannot.
 
 ## Known limitation
 
