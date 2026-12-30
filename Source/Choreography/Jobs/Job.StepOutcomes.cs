@@ -80,6 +80,14 @@ public abstract partial class Job<TRequest, TJobState>
             return (true, await SaveUnsavedOutcome());
         }
 
+        // A step reports its stop before it stores it. A failed job keeps tracking the step, so a resume in between
+        // still starts it again.
+        if (stopped && State.Status is JobStatus.Failed)
+        {
+            _logger.IgnoringLateStepOutcome(stepId, State.Status);
+            return (true, null);
+        }
+
         return (await IgnoreLateStepOutcome(stepId), null);
     }
 

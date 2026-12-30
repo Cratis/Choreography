@@ -365,8 +365,15 @@ public abstract partial class Job<TRequest, TJobState>
     async Task<JobDrainStatus> DrainStepsOfFailedJob(TimeSpan timeout, Stopwatch elapsed)
     {
         var steps = await GetIdAndGrainReferenceJobSteps(JobStepStatus.Scheduled, JobStepStatus.Running, JobStepStatus.Unknown);
+
+        // A step this activation tracks can still run although its row is gone or lags behind.
+        foreach (var (stepId, step) in _jobStepGrains ?? [])
+        {
+            steps[stepId] = step;
+        }
         var drained = await DrainEach(steps, timeout, elapsed);
-        return drained.Count == steps.Count ? JobDrainStatus.Completed : JobDrainStatus.TimedOut;
+        _failedJobHasUndrainedSteps = drained.Count != steps.Count;
+        return _failedJobHasUndrainedSteps ? JobDrainStatus.TimedOut : JobDrainStatus.Completed;
     }
 
     TimeSpan BoundedByResponseTimeout(TimeSpan timeout)

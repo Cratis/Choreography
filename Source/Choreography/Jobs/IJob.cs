@@ -16,6 +16,8 @@ public interface IJob : IGrainWithGuidCompoundKey
     /// Stop a running job.
     /// <remarks>
     /// Stop is different from Remove in that a stopped Job can be Resumed while a Removed Job cannot.
+    /// A failed Job stays failed: its remaining steps are stopped, and it answers <see cref="StopJobError.JobIsNotRunning"/>
+    /// once none of them runs, or <see cref="StopJobError.Unknown"/> while one still may.
     /// </remarks>
     /// </summary>
     /// <returns>Awaitable task.</returns>
