@@ -1,6 +1,7 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
+using Cratis.Choreography.Hosting.Reminders;
 using Cratis.Choreography.Jobs;
 using Cratis.Choreography.Storage;
 using Cratis.Choreography.Storage.Patching;
@@ -43,9 +44,9 @@ public static class CratisChoreographySiloBuilderExtensions
     /// The reminder table is where that version skew bites. Pointing the 10.x <c lang="csharp">LocalReminderService</c> at the
     /// 9.x <c lang="csharp">MongoReminderTable</c> makes the reminder service stop responding: the first
     /// <c lang="csharp">RegisterOrUpdateReminder</c> never completes, the calling grain's request times out, the reminder row is
-    /// never written, and no reminder-backed grain ever ticks. Orleans' own in-memory reminder service is 10.x end
-    /// to end and works in both modes, so it is used unconditionally. Reminders then do not survive a full cluster
-    /// restart. The jobs recovery participant rehydrates durable jobs after activation and member failure, for
+    /// never written, and no reminder-backed grain ever ticks. So the 9.x table is never used. With MongoDB grain storage
+    /// reminders are kept by Choreography's own <see cref="Reminders.MongoDBReminderTable"/> and survive a full cluster
+    /// restart; with in-memory storage Orleans' in-memory reminder service is used and they do not. The jobs recovery participant rehydrates durable jobs after activation and member failure, for
     /// every key supplied by singleton IJobsManagerKeys providers. The default only knows keys seen on this silo;
     /// hosts supply a complete key catalog to recover namespaces this silo has never served.
     /// </para>
@@ -183,8 +184,16 @@ public static class CratisChoreographySiloBuilderExtensions
         }
 
         // Never the 9.x MongoDB reminder table on the 10.x runtime - it hangs the reminder service outright
-        // (see the remarks on AddCratisChoreography).
-        silo.UseInMemoryReminderService();
+        // (see the remarks on AddCratisChoreography). Durable storage gets Choreography's own table, so a reminder
+        // survives a restart of the whole cluster; the local configuration keeps them in memory with its grain state.
+        if (options.Storage == GrainStorageMode.MongoDB)
+        {
+            silo.UseCratisChoreographyMongoDBReminders(options.ConnectionString, reminderOptions => reminderOptions.DatabaseName = options.DatabaseName);
+        }
+        else
+        {
+            silo.UseInMemoryReminderService();
+        }
     }
 
     static void AddJobStorageProviders(ISiloBuilder silo)

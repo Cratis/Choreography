@@ -78,7 +78,7 @@ lives only in memory.
   retries whose time has come, and take forward a run that has been idle too long or owes a stop. The runs to ask are held in a
   small index per scope, which the runs maintain themselves.
 
-Reminders in the co-hosted silo are in memory, so they do not survive a full cluster restart; the sweep does. After a full
+With MongoDB storage the reminders are durable and survive a full cluster restart. With in-memory storage they do not, and the sweep covers that. After a full
 restart the sweep knows only the scopes its silo has served since, those in `WorkflowsOptions.Scopes` and those an
 `IWorkflowScopeSource` names. Register an `IWorkflowScopeSource` that lists every scope, every tenant for example, so a run
 waiting in a scope nothing has touched is found. The jobs recovery asks the same scopes when it restarts interrupted wave jobs.

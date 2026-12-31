@@ -33,7 +33,7 @@ builder.AddCratisChoreography(CratisChoreographyOptions.Local());
 
 With `Storage = GrainStorageMode.InMemory` the host registers `InMemoryJobsStorage` for you, unless you registered an
 `IJobsStorage` yourself. If you also turn on `Patching`, it registers `InMemoryPatchStorage` the same way, so patching works
-without any storage call. Reminders are always in memory on the co-hosted silo.
+without any storage call. Reminders are in memory too, so they are gone after a restart; with MongoDB storage they are kept in MongoDB.
 
 ## What you lose
 
