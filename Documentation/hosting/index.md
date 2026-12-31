@@ -158,6 +158,6 @@ when the silo builds its grain services. Pin the Orleans packages to one version
 
 ## Next steps
 
-- [Reminders and recovery](reminders-and-recovery.md) explains why reminders stay in memory and what recovery does on startup.
+- [Reminders and recovery](reminders-and-recovery.md) explains where reminders are kept and what recovery does on startup.
 - [Configure Orleans yourself](configure-orleans-yourself.md) shows the registrations when you build the silo without the helper.
 - [Hosting API](../reference/hosting-api.md) lists every extension method.

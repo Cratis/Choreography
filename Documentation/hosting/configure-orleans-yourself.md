@@ -40,7 +40,8 @@ builder.Host.UseOrleans(silo =>
         options.ServiceId = "my-service";
     });
     silo.Services.Configure<TypeManifestOptions>(options => options.EnableConfigurationAnalysis = false);
-    silo.UseInMemoryReminderService();
+    // Durable reminders in MongoDB. UseInMemoryReminderService() is the choice for a single local silo.
+    silo.UseCratisChoreographyMongoDBReminders("mongodb://localhost:27017");
 
     silo.Services.AddCratisChoreographySerializers();
     silo.Services.TryAddSingleton<ITypes>(_ => new Types());
@@ -76,7 +77,7 @@ app.Run();
 | `EnableConfigurationAnalysis = false` | Skips Orleans' configuration analysis, which can fail at startup on serializable types in client-facing assemblies that this silo never serializes. Optional. |
 | `ITypes`, `IJobTypes`, `IJobs`, `IJobStepThrottle`, `IOptions<JobsOptions>` | The job system's collaborators: type discovery, the job type registry, the `IJobs` entry point, the per-silo step limit and its options. |
 | `AddGrainStorage` for `jobs` and `job-steps` | Job grains persist through providers named by `WellKnownGrainStorageProviders.Jobs` and `.JobSteps`. Both read the `IJobsStorage` you register. |
-| `UseInMemoryReminderService()` | Never the MongoDB reminder table. See [Reminders and recovery](reminders-and-recovery.md). |
+| `UseCratisChoreographyMongoDBReminders(connectionString, configure?)` | Reminders in MongoDB, in the `reminders` collection of the database you name. Never the `Orleans.Providers.MongoDB` reminder table. See [Reminders and recovery](reminders-and-recovery.md). |
 | `AddCratisChoreographyJobsRecovery()` | Resumes interrupted jobs after startup and after a member failure. |
 | `AddCratisChoreographyWorkflows()` and the `workflows` provider | The workflow engine. The run grains store their facts under the grain storage provider named `workflows`, so register one. Omit both if you do not host workflows. |
 | `AddCratisChoreographyPatching()` and an `IPatchStorage` | Applies patches when the silo becomes Active. `AddCratisChoreographyPatchingServices()` registers the same services without the startup task, for a host that calls `IPatchRunner` itself. |

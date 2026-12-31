@@ -65,6 +65,9 @@ public class JobsClusterFixture : IDisposable
         });
         builder.Services.AddSingleton<ITypes>(_ => new Cratis.Types.Types());
 
+        // Reminders cannot be registered more often than this; the default of a minute would make the reminder spec wait for one.
+        builder.Services.Configure<ReminderOptions>(options => options.MinimumReminderPeriod = TimeSpan.FromSeconds(1));
+
         // The step grains resolve this from the silo, so it has to be registered before the silo starts. One
         // instance for the whole silo; each spec resets it.
         builder.Services.AddSingleton<for_JobsManager.given.TheJobStepProcessor>();
